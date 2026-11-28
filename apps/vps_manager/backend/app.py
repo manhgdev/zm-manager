@@ -475,7 +475,9 @@ def register(app):
                 except (RuntimeError,OSError) as exc:
                     raise HTTPException(422,str(exc)) from None
             active_install=any(j.get("machine_id")==ident and j.get("action")=="vps_install" and j["status"] in {"running","queued"} for j in store.all("jobs"))
-            return dict(cached["data"], active_install=active_install, checked_at=cached["checked"],
+            return dict(cached["data"], ssh_host=machine.get("host", ""), ssh_port=machine.get("port", 22),
+                        ssh_user=machine.get("user", ""), mode=machine.get("mode", "ssh"),
+                        active_install=active_install, checked_at=cached["checked"],
                         stale=time.time()-cached["checked"]>=300,
                         **catalog())
 
