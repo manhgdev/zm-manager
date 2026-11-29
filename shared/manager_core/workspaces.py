@@ -1,12 +1,14 @@
 """Per-user workspace Store registry, context-bound store proxy, and request store resolution."""
 import contextlib
 import contextvars
+import os
 import shutil
 import threading
 from pathlib import Path
 
 from fastapi import Request
 
+from .paths import DATA_DIR
 from .store import Store
 
 _ACTIVE_STORE: contextvars.ContextVar[Store | None] = contextvars.ContextVar("zm_active_store", default=None)
@@ -110,3 +112,25 @@ def current_store(request: Request | None = None) -> Store:
     if request is not None:
         return request.app.state.store
     raise RuntimeError("No active Store in context.")
+
+
+def init_app_state(app, data_dir=None, *, app_name: str):
+    """Initialize shared workspace registry, auth, job slots, and return (ws_id, store) pairs."""
+    from .auth import Auth
+    from .job_slots import JobSlots
+
+    root_dir = data_dir or os.environ.get("MONGO_MANAGER_DATA", DATA_DIR)
+    app.state.workspaces = WorkspaceRegistry(root_dir, app_name=app_name)
+    system_store = app.state.workspaces.get_store("default")
+    app.state.system_store = system_store
+    app.state.store = WorkspaceStoreProxy(app.state.workspaces)
+    app.state.auth = Auth(system_store)
+    app.state.slots = JobSlots()
+    app.state.admin_lock = threading.Lock()
+    app.state.plans = {}
+    ws_ids = ["default"] + [
+        u.get("workspace_id")
+        for u in app.state.auth.users()
+        if u.get("workspace_id") and u.get("workspace_id") != "default"
+    ]
+    return [(ws_id, app.state.workspaces.get_store(ws_id)) for ws_id in dict.fromkeys(ws_ids)]

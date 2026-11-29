@@ -20,14 +20,13 @@ from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr
 from shared.manager_core.ssh_transport import fingerprint, probe_host_key, enroll_host_key
-from shared.manager_core.auth import Auth
-from shared.manager_core.http import register_auth
+from shared.manager_core.http import import_ssh_key_response, register_auth
 from shared.manager_core.storage_api import register_storage_routes
-from shared.manager_core.job_slots import Busy, JobSlots, machine_keys
+from shared.manager_core.web_assets import render_html_page
+from shared.manager_core.job_slots import Busy, machine_keys
 from shared.manager_core.machines import Machine
-from shared.manager_core.paths import DATA_DIR
 from shared.manager_core.store import Store
-from shared.manager_core.workspaces import WorkspaceRegistry, WorkspaceStoreProxy, current_workspace_id, use_store
+from shared.manager_core.workspaces import init_app_state, current_workspace_id, use_store
 from shared.manager_core.transport import run_worker
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -405,12 +404,7 @@ def register(app):
 
     @app.post("/api/vps/ssh-keys/import")
     def import_ssh_key(body: ImportedSshKey):
-        from shared.manager_core.ssh_transport import save_ssh_key_to_store
-        try:
-            saved = save_ssh_key_to_store(app.state.store, body.filename, body.content)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        return {"path": saved["path"], "name": saved["name"], "id": saved["id"]}
+        return import_ssh_key_response(app.state.store, body.filename, body.content)
 
     @app.put("/api/vps/servers/{ident}")
     def edit_server(ident: str, body: Machine):
@@ -1200,8 +1194,17 @@ def register(app):
             raise HTTPException(404, "Không tìm thấy tác vụ truyền file.") from None
 
     @app.get("/vps/")
-    def index():
-        return FileResponse(ROOT / "frontend/index.html")
+    def index(request: Request):
+        frontend = ROOT / "frontend"
+        shared_frontend = ROOT.parents[1] / "shared" / "manager_core" / "frontend"
+        return render_html_page(
+            frontend / "index.html",
+            request,
+            canonical_path="/vps/",
+            asset_dirs=(frontend, shared_frontend),
+            app_name="ZM VPS Manager",
+            app_description="Quản lý VPS Linux tập trung: Nginx & SSL, Docker Compose, Firewall, SFTP 2 khung và SSH Terminal đa tab.",
+        )
 
     app.mount(
         "/vps/static", StaticFiles(directory=ROOT / "frontend"), name="vps-static"
@@ -1211,20 +1214,10 @@ def register(app):
 def create_app(data_dir=None):
     @asynccontextmanager
     async def lifespan(app):
-        root_dir = data_dir or os.environ.get("MONGO_MANAGER_DATA", DATA_DIR)
-        app.state.workspaces = WorkspaceRegistry(root_dir, app_name="vps")
-        system_store = app.state.workspaces.get_store("default")
-        app.state.system_store = system_store
-        app.state.store = WorkspaceStoreProxy(app.state.workspaces)
-        app.state.auth = Auth(system_store)
-        app.state.slots = JobSlots()
-        app.state.admin_lock = threading.Lock()
-        app.state.plans = {}
+        ws_stores = init_app_state(app, data_dir, app_name="vps")
         with ThreadPoolExecutor(max_workers=16) as app_pool:
             app.state.pool = app_pool
-            ws_ids = ["default"] + [u.get("workspace_id") for u in app.state.auth.users() if u.get("workspace_id") and u.get("workspace_id") != "default"]
-            for ws_id in dict.fromkeys(ws_ids):
-                ws_store = app.state.workspaces.get_store(ws_id)
+            for _, ws_store in ws_stores:
                 for job in ws_store.all("jobs"):
                     if job["action"].startswith("vps_") and job["status"] in {
                         "queued",

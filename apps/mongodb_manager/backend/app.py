@@ -30,13 +30,12 @@ from .releases import catalog
 from . import ubuntu
 from shared.manager_core.job_slots import Busy, JobSlots, machine_keys
 from shared.manager_core.store import Store
-from shared.manager_core.workspaces import WorkspaceRegistry, WorkspaceStoreProxy, current_workspace_id, use_store
-from shared.manager_core.auth import Auth
+from shared.manager_core.workspaces import init_app_state, current_workspace_id, use_store
+from shared.manager_core.http import Login, import_ssh_key_response, register_auth
 from .backup_schedule import BackupScheduler, KIND as SCHEDULES, ScheduleInput
-
-from shared.manager_core.http import Login, register_auth
 from shared.manager_core.storage_api import register_storage_routes
 from shared.manager_core.paths import DATA_DIR
+from shared.manager_core.web_assets import render_html_page
 
 ROOT = Path(__file__).resolve().parent
 
@@ -85,21 +84,11 @@ def rename_generated_machines(store):
 def create_app(data_dir=None):
     @asynccontextmanager
     async def lifespan(app):
-        root_dir = data_dir or os.environ.get("MONGO_MANAGER_DATA", DATA_DIR)
-        app.state.workspaces = WorkspaceRegistry(root_dir, app_name="mongo")
-        system_store = app.state.workspaces.get_store("default")
-        app.state.system_store = system_store
-        app.state.store = WorkspaceStoreProxy(app.state.workspaces)
-        rename_generated_machines(system_store)
-        app.state.auth = Auth(system_store)
+        ws_stores = init_app_state(app, data_dir, app_name="mongo")
+        rename_generated_machines(app.state.system_store)
         app.state.pool = ThreadPoolExecutor(max_workers=8)
-        app.state.admin_lock = threading.Lock()
-        app.state.slots = JobSlots()
-        app.state.plans = {}
         app.state.stop = threading.Event()
-        ws_ids = ["default"] + [u.get("workspace_id") for u in app.state.auth.users() if u.get("workspace_id") and u.get("workspace_id") != "default"]
-        for ws_id in dict.fromkeys(ws_ids):
-            ws_store = app.state.workspaces.get_store(ws_id)
+        for ws_id, ws_store in ws_stores:
             for job in ws_store.all("jobs"):
                 if job["status"] in {"queued", "running"}:
                     if job.get("action") == "ubuntu_upgrade":
@@ -414,12 +403,7 @@ def create_app(data_dir=None):
 
     @app.post("/api/ssh-keys/import")
     def import_ssh_key(body: dict):
-        from shared.manager_core.ssh_transport import save_ssh_key_to_store
-        try:
-            saved = save_ssh_key_to_store(app.state.store, str(body.get("filename") or "id_key"), str(body.get("content") or ""))
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        return {"path": saved["path"], "name": saved["name"], "id": saved["id"]}
+        return import_ssh_key_response(app.state.store, str(body.get("filename") or "id_key"), str(body.get("content") or ""))
 
     @app.post("/api/machines/connection-test")
     def test_machine_connection(body: dict):
@@ -1102,8 +1086,17 @@ def create_app(data_dir=None):
         return app.state.store.get("jobs", job_id)
 
     @app.get("/")
-    def index():
-        return FileResponse(ROOT.parent / "frontend" / "index.html")
+    def index(request: Request):
+        frontend = ROOT.parent / "frontend"
+        shared_frontend = ROOT.parents[2] / "shared" / "manager_core" / "frontend"
+        return render_html_page(
+            frontend / "index.html",
+            request,
+            canonical_path="/",
+            asset_dirs=(frontend, shared_frontend),
+            app_name="MongoDB Manager",
+            app_description="Quản lý MongoDB Replica Set tập trung: giám sát node, thêm/xóa member, backup & restore, duyệt dữ liệu và nâng cấp Ubuntu.",
+        )
 
     app.mount("/static", StaticFiles(directory=ROOT.parent / "frontend"), name="static")
     return app

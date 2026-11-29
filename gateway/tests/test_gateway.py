@@ -99,17 +99,24 @@ def test_seo_metadata_and_fast_cache_headers(tmp_path):
         assert mongo_html.status_code == 200
         assert 'name="description"' in mongo_html.text
         assert 'property="og:title"' in mongo_html.text
+        assert 'rel="canonical" href="http://127.0.0.1/"' in mongo_html.text
+        assert '"@type": "SoftwareApplication"' in mongo_html.text
         assert mongo_html.headers["cache-control"] == "no-cache, must-revalidate"
+        assert mongo_html.headers.get("etag")
+        assert client.get("/", headers={"If-None-Match": mongo_html.headers["etag"]}).status_code == 304
 
         vps_html = client.get("/vps/")
         assert vps_html.status_code == 200
         assert 'name="description"' in vps_html.text
         assert 'property="og:title"' in vps_html.text
+        assert 'rel="canonical" href="http://127.0.0.1/vps/"' in vps_html.text
         assert "xterm.min.js" not in vps_html.text
+        assert "?v=16" not in vps_html.text
 
         login_html = client.get("/login")
         assert login_html.status_code == 200
         assert 'content="noindex, nofollow"' in login_html.text
+        assert 'rel="canonical" href="http://127.0.0.1/login"' in login_html.text
 
         versioned_css = client.get("/static/styles.css?v=3")
         assert versioned_css.status_code == 200

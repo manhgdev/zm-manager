@@ -2,9 +2,10 @@ import hmac
 from pathlib import Path
 from typing import Literal
 from fastapi import HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 from .auth import Auth, SESSION_AGE, public_user
+from .web_assets import register_seo_routes, render_html_page
 from .workspaces import current_store, reset_active_store, set_active_store
 
 
@@ -51,12 +52,28 @@ class AuthSettingsRequest(BaseModel):
     allow_registration: bool
 
 
+def import_ssh_key_response(store, filename: str, content: str) -> dict:
+    """Validate and save an imported SSH key into the active store, returning API payload."""
+    from .ssh_transport import save_ssh_key_to_store
+
+    try:
+        saved = save_ssh_key_to_store(store, filename or "id_key", content or "")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"path": saved["path"], "name": saved["name"], "id": saved["id"]}
+
+
 def register_auth(app, stylesheet_url="/static/styles.css"):
     frontend = Path(__file__).parent / "frontend"
 
     @app.get("/login")
-    def login_page():
-        return FileResponse(frontend / "login.html")
+    def login_page(request: Request):
+        return render_html_page(
+            frontend / "login.html",
+            request,
+            canonical_path="/login",
+            asset_dirs=(frontend,),
+        )
 
     @app.get("/manager-login/styles.css")
     def login_styles():
@@ -68,74 +85,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             raise HTTPException(404)
         return FileResponse(frontend / script, media_type="application/javascript")
 
-    @app.get("/robots.txt")
-    def robots_txt(request: Request):
-        base = str(request.base_url).rstrip("/")
-        body = (
-            "User-agent: *\n"
-            "Allow: /\n"
-            "Allow: /vps/\n"
-            "Disallow: /api/\n"
-            "Disallow: /login\n"
-            f"Sitemap: {base}/sitemap.xml\n"
-        )
-        return PlainTextResponse(body)
-
-    @app.get("/sitemap.xml")
-    def sitemap_xml(request: Request):
-        base = str(request.base_url).rstrip("/")
-        xml = (
-            '<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-            f"  <url><loc>{base}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n"
-            f"  <url><loc>{base}/vps/</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>\n"
-            "</urlset>\n"
-        )
-        return Response(content=xml, media_type="application/xml")
-
-    @app.get("/manifest.webmanifest")
-    def mongo_manifest():
-        return JSONResponse(
-            {
-                "name": "MongoDB Manager",
-                "short_name": "MongoManager",
-                "description": "Quản lý MongoDB Replica Set, Backup, Restore, Dữ liệu và Nâng cấp Ubuntu tập trung.",
-                "start_url": "/",
-                "scope": "/",
-                "display": "standalone",
-                "background_color": "#f6f8f7",
-                "theme_color": "#166045",
-                "lang": "vi",
-            },
-            media_type="application/manifest+json",
-        )
-
-    @app.get("/vps/manifest.webmanifest")
-    def vps_manifest():
-        return JSONResponse(
-            {
-                "name": "ZM VPS Manager",
-                "short_name": "ZM VPS",
-                "description": "Quản lý VPS Linux, Nginx & SSL, Docker, Firewall, SFTP và SSH Terminal đa tab.",
-                "start_url": "/vps/",
-                "scope": "/vps/",
-                "display": "standalone",
-                "background_color": "#f6f8f7",
-                "theme_color": "#186b4b",
-                "lang": "vi",
-            },
-            media_type="application/manifest+json",
-        )
-
-    @app.get("/favicon.ico")
-    def favicon():
-        svg = (
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'>"
-            "<rect width='40' height='40' rx='12' fill='%23166045'/>"
-            "<path d='M20 7C8 18 13 29 20 32C28 27 31 18 20 7Z' fill='%23c9f97e'/>"
-            "</svg>"
-        )
-        return Response(content=svg, media_type="image/svg+xml")
+    register_seo_routes(app)
 
     @app.middleware("http")
     async def protect_access(request: Request, call_next):
