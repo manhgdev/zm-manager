@@ -43,7 +43,11 @@
 .ssl-renew-info code{font-size:12px;color:#52665c;background:transparent;padding:0}
 .site-tag[data-state=on],.site-tag[data-protocol=tls]{color:#166044;background:#e6f5ed}
 .site-tag[data-state=off],.site-tag[data-protocol=http]{color:#47585f;background:#edf1f3}
-.site-tag[data-state]::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.site-tag[data-state]::before,.site-tag[data-tone]::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.site-tag[data-tone=create]{color:#166044;background:#e6f5ed}
+.site-tag[data-tone=warning]{color:#85500d;background:#fff2d9}
+.site-tag[data-tone=remove]{color:#9e3035;background:#ffeded}
+.site-tag[data-tone=info]{color:#185788;background:#eaf4ff}
 .site-kind{background:#eef1fc;color:#494f89}.site-warning{color:#85500d}
 #site-list .domain-route code{flex-basis:100%}
 @container (max-width:48rem){#site-list .domain-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#site-list .domain-actions{grid-column:1/-1}}

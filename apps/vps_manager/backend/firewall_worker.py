@@ -169,35 +169,85 @@ def _iptables_rule_args(proto, lo, hi, source):
 
 
 def _sync_iptables_port(op, proto, lo, hi, source, ufw_active):
-    """Ensure Oracle/netfilter-persistent iptables INPUT rules do not block an opened port."""
+    """Ensure Oracle/netfilter-persistent iptables INPUT rules and firewalld do not block an opened port."""
+    spec = str(lo) if lo == hi else f"{lo}-{hi}"
+    if shutil.which("firewall-cmd") and run(["systemctl", "is-active", "--quiet", "firewalld"]).returncode == 0:
+        fw_rule = f'rule family="ipv4" source address="{source}" port port="{spec}" protocol="{proto}" accept' if (source and source != "any" and ":" not in source) else None
+        if op == "open":
+            emit(f"firewalld allow {proto}/{spec}")
+            if fw_rule:
+                run(["firewall-cmd", "--permanent", "--add-rich-rule=" + fw_rule])
+            else:
+                run(["firewall-cmd", "--permanent", f"--add-port={spec}/{proto}"])
+            run(["firewall-cmd", "--reload"])
+        else:
+            if fw_rule:
+                run(["firewall-cmd", "--permanent", "--remove-rich-rule=" + fw_rule])
+            else:
+                run(["firewall-cmd", "--permanent", f"--remove-port={spec}/{proto}"])
+            run(["firewall-cmd", "--reload"])
     if not shutil.which("iptables"):
-        return
+        return False
     if source and source != "any" and ":" in source:
-        return
+        return False
     rules_out = run(["iptables", "-S", "INPUT"])
     if rules_out.returncode:
-        return
+        return False
     lines = [ln.strip() for ln in rules_out.stdout.splitlines() if ln.strip()]
     changed = False
     has_oracle_reject = any(" -j REJECT" in ln and "icmp-host-prohibited" in ln for ln in lines)
     if op == "open" and ufw_active and has_oracle_reject:
         emit("Xóa rule REJECT mặc định trên iptables INPUT để UFW có hiệu lực")
-        while run(["iptables", "-D", "INPUT", "-j", "REJECT", "--reject-with", "icmp-host-prohibited"]).returncode == 0:
-            changed = True
+        numbered = run(["iptables", "-L", "INPUT", "--line-numbers", "-n"])
+        if numbered.returncode == 0:
+            nums = [int(ln.split()[0]) for ln in numbered.stdout.splitlines() if ln.strip() and ln.split()[0].isdigit() and "REJECT" in ln and "icmp-host-prohibited" in ln]
+            for num in reversed(nums):
+                if run(["iptables", "-D", "INPUT", str(num)]).returncode == 0:
+                    changed = True
+        else:
+            while run(["iptables", "-D", "INPUT", "-j", "REJECT", "--reject-with", "icmp-host-prohibited"]).returncode == 0:
+                changed = True
     elif not ufw_active:
         has_drop_or_reject = any(" -j REJECT" in ln or " -j DROP" in ln for ln in lines)
         rule = _iptables_rule_args(proto, lo, hi, source)
         if op == "open" and has_drop_or_reject:
             if run(["iptables", "-C", "INPUT", *rule]).returncode != 0:
                 pos = next((idx for idx, ln in enumerate(lines[1:], start=1) if " -j REJECT" in ln or " -j DROP" in ln), 1)
-                emit(f"iptables INSERT INPUT {pos} allow {proto}/{lo if lo == hi else f'{lo}-{hi}'}")
+                emit(f"iptables INSERT INPUT {pos} allow {proto}/{spec}")
                 if run(["iptables", "-I", "INPUT", str(pos), *rule]).returncode == 0:
                     changed = True
         elif op == "close":
             while run(["iptables", "-D", "INPUT", *rule]).returncode == 0:
                 changed = True
-    if changed and shutil.which("netfilter-persistent"):
-        run(["netfilter-persistent", "save"])
+    if changed:
+        if shutil.which("netfilter-persistent"):
+            run(["netfilter-persistent", "save"])
+        elif shutil.which("iptables-save"):
+            from pathlib import Path
+            v4 = Path("/etc/iptables/rules.v4")
+            if v4.parent.is_dir():
+                saved = run(["iptables-save"])
+                if saved.returncode == 0 and saved.stdout:
+                    v4.write_text(saved.stdout)
+    return changed
+
+
+def host_change(p):
+    """Open or close ports directly via iptables/firewalld when UFW is not installed."""
+    lo, hi = parse_range(p["port"])
+    source = norm_source(p.get("source"))
+    protected = ssh_ports(p.get("ssh_ports"))
+    op = p["op"]
+    results = []
+    for proto in p["protocols"]:
+        if proto not in {"tcp", "udp"}:
+            raise ValueError("Giao thức không hợp lệ.")
+        if op == "close" and proto == "tcp" and any(lo <= port <= hi for port in protected):
+            raise ValueError("Từ chối: dải port chứa cổng SSH " + ", ".join(map(str, protected)) + ".")
+        label = f"{proto}/{lo if lo == hi else str(lo) + '-' + str(hi)} từ {source}"
+        changed = _sync_iptables_port(op, proto, lo, hi, source, ufw_active=False)
+        results.append({"layer": "iptables", "proto": proto, "status": "created" if (op == "open" and changed) else ("removed" if changed else "exists"), "detail": ("Đã đồng bộ iptables/firewalld " if changed else "Đã kiểm tra iptables/firewalld ") + label})
+    return {"results": results}
 
 
 def exists(rules, proto, lo, hi, source, action="allow"):
@@ -260,12 +310,14 @@ def change(p):
 
 def execute(action, p):
     if action == "fw-info":
-        return {"ssh_ports": ssh_ports(p.get("ssh_ports")), "oracle": oracle()}
+        return {"ssh_ports": ssh_ports(p.get("ssh_ports")), "oracle": oracle(), "ufw_installed": bool(shutil.which("ufw"))}
     if action == "fw-status":
         state = ufw_rules() if shutil.which("ufw") else {"installed": False, "active": False, "rules": [], "error": ""}
         return {"ufw": state, "listening": listening(), "ssh_ports": ssh_ports(p.get("ssh_ports")), "oracle": oracle()}
     if action == "fw-ufw":
         return change(p)
+    if action == "fw-host":
+        return host_change(p)
     raise ValueError("Thao tác firewall không hợp lệ.")
 
 

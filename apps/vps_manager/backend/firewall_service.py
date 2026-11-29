@@ -164,6 +164,12 @@ def run_change(machine, store, ident, params, call, emit):
                                        "ssh_ports": info["ssh_ports"]})["results"]
         except (ValueError, RuntimeError) as exc:
             failures.append(str(exc))
+    elif "oci" in layers and not info.get("ufw_installed", True):
+        try:
+            results += call("fw-host", {"op": op, "port": params["port"], "protocols": protocols, "source": source if source != "0.0.0.0/0" else "any",
+                                        "ssh_ports": info["ssh_ports"]})["results"]
+        except (ValueError, RuntimeError) as exc:
+            failures.append(str(exc))
     if "oci" in layers:
         action = oci.add_rule if op == "open" else oci.remove_rule
         for proto in protocols:
