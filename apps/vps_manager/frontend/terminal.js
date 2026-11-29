@@ -216,13 +216,13 @@ function connectPane(pane,preserveScreen){
   }
   const ws=new WebSocket(termWsUrl(pane.machineId,cols,rows));
   pane.ws=ws;
-  pane.term.writeln('\x1b[90mĐang kết nối SSH tới '+pane.subtitle+'…\x1b[0m');
+  if(!preserveScreen)pane.term.writeln('\x1b[90mĐang kết nối SSH tới '+pane.subtitle+'…\x1b[0m');
   ws.onmessage=ev=>{
     if(pane.ws!==ws)return;
     let msg;try{msg=JSON.parse(ev.data);}catch{return;}
     if(msg.type==='data')pane.term.write(msg.data);
     else if(msg.type==='status'&&msg.state==='connected'){
-      pane.status='connected';pane.retryCount=0;syncPaneChrome(pane);updateTermHeader();
+      pane.status='connected';pane.retryCount=0;pane.autoReconnecting=false;syncPaneChrome(pane);updateTermHeader();
       pane.fitAddon?.fit();
       const activeWs=getActiveWorkspace();
       if(activeWs?.id===pane.workspaceId&&activeWs.activePaneId===pane.id)pane.term?.focus();
@@ -237,26 +237,35 @@ function connectPane(pane,preserveScreen){
   };
   ws.onerror=()=>{
     if(pane.ws!==ws)return;
+    if(pane.autoReconnecting)return;
     if(pane.status==='connecting')pane.term.writeln('\r\n\x1b[31m✗ '+vt('Không thể mở WebSocket SSH (kiểm tra proxy Nginx/Cloudflare cho WebSocket Upgrade).','Unable to open SSH WebSocket (check Nginx/Cloudflare WebSocket Upgrade proxy).')+'\x1b[0m');
     pane.status='error';syncPaneChrome(pane);updateTermHeader();
   };
   ws.onclose=ev=>{
     if(pane.ws!==ws)return;
-    if(ev.code===4401){managerLogin();return;}
+    if(ev.code===4401){pane.autoReconnecting=false;managerLogin();return;}
+    const scheduleRetry=()=>{
+      const tries=(pane.retryCount||0)+1;
+      if(tries<=6&&pane.el?.isConnected){
+        pane.retryCount=tries;
+        pane.autoReconnecting=true;
+        pane.status='connecting';syncPaneChrome(pane);updateTermHeader();
+        if(tries===1)pane.term.writeln('\r\n\x1b[90m⟳ '+vt('Đang kết nối lại…','Reconnecting…')+'\x1b[0m');
+        pane.reconnectTimer=setTimeout(()=>{if(pane.el?.isConnected&&termPanes.has(pane.id))connectPane(pane,true);},2000);
+        return true;
+      }
+      pane.autoReconnecting=false;
+      return false;
+    };
     if(pane.status==='connecting'){
+      if(pane.autoReconnecting&&scheduleRetry())return;
+      pane.autoReconnecting=false;
       pane.status='error';syncPaneChrome(pane);updateTermHeader();
       pane.term.writeln('\r\n\x1b[31m✗ '+vt('WebSocket bị đóng trước khi kết nối (mã '+ev.code+(ev.reason?': '+ev.reason:'')+').','WebSocket closed before connecting (code '+ev.code+(ev.reason?': '+ev.reason:'')+').')+'\x1b[0m');
     }else if(pane.status==='connected'){
-      const tries=(pane.retryCount||0)+1;
-      if(tries<=5&&pane.el?.isConnected){
-        pane.retryCount=tries;
-        pane.status='connecting';syncPaneChrome(pane);updateTermHeader();
-        pane.term.writeln('\r\n\x1b[33m['+vt('Mất kết nối WebSocket (mã '+ev.code+'). Tự kết nối lại ('+tries+'/5)…','WebSocket disconnected (code '+ev.code+'). Reconnecting ('+tries+'/5)…')+']\x1b[0m');
-        pane.reconnectTimer=setTimeout(()=>{if(pane.el?.isConnected&&termPanes.has(pane.id))connectPane(pane,true);},tries*1500);
-      }else{
-        pane.status='closed';syncPaneChrome(pane);updateTermHeader();
-        pane.term.writeln('\r\n\x1b[33m['+vt('Mất kết nối WebSocket (mã '+ev.code+'). Bấm ↻ để kết nối lại.','WebSocket disconnected (code '+ev.code+'). Click ↻ to reconnect.')+']\x1b[0m');
-      }
+      if(scheduleRetry())return;
+      pane.status='closed';syncPaneChrome(pane);updateTermHeader();
+      pane.term.writeln('\r\n\x1b[33m['+vt('Mất kết nối WebSocket (mã '+ev.code+'). Bấm ↻ để kết nối lại.','WebSocket disconnected (code '+ev.code+'). Click ↻ to reconnect.')+']\x1b[0m');
     }
   };
 }
