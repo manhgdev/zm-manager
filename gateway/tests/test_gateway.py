@@ -68,3 +68,57 @@ def test_login_assets_available_for_both_standalone_apps(tmp_path):
             assert client.get("/manager-login/session.js").status_code == 200
             css = client.get("/manager-login/styles.css")
             assert css.status_code == 200 and css.url.path == stylesheet
+
+
+def test_seo_metadata_and_fast_cache_headers(tmp_path):
+    with TestClient(
+        create_app(tmp_path),
+        base_url="http://127.0.0.1",
+        headers={"X-MongoDB-Manager": "1"},
+    ) as client:
+        robots = client.get("/robots.txt")
+        assert robots.status_code == 200
+        assert "Sitemap: http://127.0.0.1/sitemap.xml" in robots.text
+        assert "Disallow: /api/" in robots.text
+
+        sitemap = client.get("/sitemap.xml")
+        assert sitemap.status_code == 200
+        assert "application/xml" in sitemap.headers["content-type"]
+        assert "<loc>http://127.0.0.1/</loc>" in sitemap.text
+        assert "<loc>http://127.0.0.1/vps/</loc>" in sitemap.text
+
+        for manifest_path in ("/manifest.webmanifest", "/vps/manifest.webmanifest"):
+            m = client.get(manifest_path)
+            assert m.status_code == 200
+            assert m.json()["start_url"] in {"/", "/vps/"}
+            assert m.headers["cache-control"] == "public, max-age=3600"
+
+        assert client.get("/favicon.ico").status_code == 200
+
+        mongo_html = client.get("/")
+        assert mongo_html.status_code == 200
+        assert 'name="description"' in mongo_html.text
+        assert 'property="og:title"' in mongo_html.text
+        assert mongo_html.headers["cache-control"] == "no-cache, must-revalidate"
+
+        vps_html = client.get("/vps/")
+        assert vps_html.status_code == 200
+        assert 'name="description"' in vps_html.text
+        assert 'property="og:title"' in vps_html.text
+        assert "xterm.min.js" not in vps_html.text
+
+        login_html = client.get("/login")
+        assert login_html.status_code == 200
+        assert 'content="noindex, nofollow"' in login_html.text
+
+        versioned_css = client.get("/static/styles.css?v=3")
+        assert versioned_css.status_code == 200
+        assert versioned_css.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+        vendor_js = client.get("/vps/static/vendor/xterm.min.js")
+        assert vendor_js.status_code == 200
+        assert vendor_js.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+        api_status = client.get("/api/auth/status")
+        assert api_status.status_code == 200
+        assert api_status.headers["cache-control"] == "no-store"

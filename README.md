@@ -402,6 +402,8 @@ Khi phiên đăng nhập hết hạn hoặc bị đăng xuất (`HTTP 401`, WebS
 
 Thanh lệnh nhanh trên **SSH Terminal** có thêm nút `bench.sh` chạy `curl -Lso- bench.sh | bash`. Khi kết nối lại hoặc đóng khung terminal, socket cũ được ngắt sạch để không báo lỗi `WebSocket bị đóng trước khi kết nối (mã 1005)` đè lên phiên mới.
 
+Giao diện web (`/`, `/vps/`, `/login`) được tối ưu SEO và tốc độ mở trang: bổ sung thẻ meta SEO (`description`, Open Graph, Twitter Card, `robots`), các endpoint `/robots.txt`, `/sitemap.xml`, `/manifest.webmanifest`, `/vps/manifest.webmanifest` và `/favicon.ico`; bật `GZipMiddleware` cho cả `ZM VPS Manager`; cache bất biến (`max-age=31536000, immutable`) cho tài nguyên tĩnh có version (`?v=...`) và thư mục `vendor/`; nạp lười `xterm.js` (chỉ tải khi mở tab **SSH Terminal**) và gọi song song các API khởi động trên `/vps/`.
+
 Các tác vụ thay đổi hệ thống/cài đặt phần mềm trên cùng một VPS được khóa theo `machine_keys` để không chạy song song nhiều job cài gói trùng nhau trên cùng máy và không tạo nhiều banner thông báo trùng lặp. Nếu người dùng F5 tải lại trang trong khi tác vụ đang chạy, giao diện tự khôi phục banner theo dõi tiến trình và thời gian đã chạy từ server; bấm vào banner đang chạy sẽ mở popup nhật ký chi tiết và cập nhật trực tiếp theo thời gian thực.
 
 Các tài nguyên tĩnh (`.js`, `.css`) dùng `Cache-Control: no-cache, must-revalidate` (và HTML dùng `no-store`) để trình duyệt luôn nhận bản cập nhật giao diện mới nhất ngay khi reload mà không bị kẹt cache cũ.
@@ -412,7 +414,9 @@ Nhóm kit **SSL & Certbot** trong Software Center giữ gọn `certbot`, `python
 
 Khi mở port trong **Firewall**, ngoài UFW và Oracle Cloud, Manager tự động xử lý rule `REJECT --reject-with icmp-host-prohibited` mặc định trên `iptables` (hoặc chèn rule `ACCEPT` trước `REJECT` nếu UFW đang tắt/chưa cài, kể cả khi chỉ chọn lớp Oracle Cloud, và đồng bộ `firewalld`/`netfilter-persistent`) để port thông ngay từ bên ngoài; các nhãn trạng thái UFW/Oracle hiển thị màu sắc phân biệt (`Mở`, `Giới hạn IP`/`UFW tắt`, `Đóng`/`Chặn`).
 
-Khi **Copy Nginx & SSL giữa các VPS**, `nginx-import` tự kiểm tra Nginx trên VPS đích và tự tạo thư mục `sites-available`, `sites-enabled` hoặc `conf.d` nếu chưa có trước khi ghi file; danh sách **VPS đích** hiển thị nút **Cài Nginx** cho máy chưa cài Nginx (khóa ô tick và tự bỏ qua khi bấm **Chọn tất cả**), đồng thời trạng thái đang mở popup (và VPS nguồn đang chọn) được lưu trong `sessionStorage` để tự mở lại nếu bấm F5. Nút **Reload Nginx** cũng hỗ trợ chọn một hoặc nhiều VPS (hoặc **Chọn tất cả**) để chạy `nginx -t && systemctl reload nginx` hàng loạt.
+Khi **Copy Nginx & SSL giữa các VPS**, `nginx-import` tự kiểm tra Nginx trên VPS đích và tự tạo thư mục `sites-available`, `sites-enabled` hoặc `conf.d` nếu chưa có trước khi ghi file; danh sách **VPS đích** hiển thị nút **Cài Nginx** cho máy chưa cài Nginx (khóa ô tick và tự bỏ qua khi bấm **Chọn tất cả**), đồng thời trạng thái đang mở popup (và VPS nguồn đang chọn) được lưu trong `sessionStorage` để tự mở lại nếu bấm F5. Mọi popup trên toàn bộ VPS Manager (`modal(...)`, bao gồm **Copy giữa các VPS**, **Reload Nginx**, **Thêm tên miền**, **Token Cloudflare**, **Sửa file SFTP**, v.v.) đều lưu trạng thái mở và dữ liệu form đang nhập trong `sessionStorage` để tự khôi phục khi F5, chỉ xóa khi người dùng bấm đóng hoặc xác nhận.
+
+Nút **Reload Nginx** cũng hỗ trợ chọn một hoặc nhiều VPS (hoặc **Chọn tất cả**, chỉ hiện tick/bỏ tick, không hiện dấu `-` trung gian và dùng `.batch-machines-head` tách khỏi `<fieldset>/<legend>`); chỉ khi tick vào VPS hoặc bấm **Chọn tất cả** giao diện mới kiểm tra ngầm các máy chưa rõ trạng thái rồi tự động disable và bỏ qua các VPS chưa cài Nginx để tránh quét hàng loạt nặng khi vừa mở popup.
 
 Trang `/login` đặt timeout 12 giây khi kiểm tra `/api/auth/status` để không bị kẹt vô hạn ở dòng `Đang kiểm tra phiên đăng nhập…` nếu máy chủ hoặc kết nối qua proxy phản hồi chậm.
 

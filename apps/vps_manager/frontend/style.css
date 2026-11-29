@@ -52,7 +52,7 @@
 #site-list .domain-route code{flex-basis:100%}
 @container (max-width:48rem){#site-list .domain-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#site-list .domain-actions{grid-column:1/-1}}
 @container (max-width:32rem){#site-list .domain-row{grid-template-columns:minmax(0,1fr)}#site-list .domain-route code{flex-basis:auto}}
-.batch-machines{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;border:1px solid #dce7df;border-radius:8px;padding:10px;margin:0 0 12px}.batch-machines label,.batch-entry{display:flex;align-items:center;gap:8px}.batch-machines input{width:auto}.batch-entry{justify-content:space-between;padding:6px 0}
+.batch-machines{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;border:1px solid #dce7df;border-radius:8px;padding:10px;margin:0 0 12px}.batch-machines-head{grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--ink)}.batch-machines label,.batch-entry{display:flex;align-items:center;gap:8px}.batch-machines input{width:auto}.batch-entry{justify-content:space-between;padding:6px 0}
 
 #modal #popup{display:flex;flex-direction:column;max-height:calc(90dvh - 2px);min-height:0}
 .domain-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}

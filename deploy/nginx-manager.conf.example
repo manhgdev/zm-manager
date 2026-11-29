@@ -1,4 +1,9 @@
 # Place inside the HTTPS server block for the origin configured with web.manage.
+gzip on;
+gzip_vary on;
+gzip_min_length 500;
+gzip_types text/plain text/css application/javascript application/json application/xml application/manifest+json image/svg+xml;
+
 location / {
     proxy_pass http://127.0.0.1:8765;
     proxy_set_header Host $host;

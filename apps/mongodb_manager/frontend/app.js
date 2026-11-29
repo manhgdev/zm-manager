@@ -615,6 +615,8 @@ async function render(){
     }
   }
   if(!nav.some(n=>n[0]===currentRoute)&&currentRoute!=='upgrade'&&currentRoute!=='accounts')currentRoute='overview';
+  const routeLabel=nav.find(n=>n[0]===currentRoute)?.[1]||(currentRoute==='upgrade'?uiText('Phiên bản & nâng cấp'):currentRoute==='accounts'?uiText('Người dùng'):'');
+  if(routeLabel)document.title=routeLabel+' — MongoDB Manager';
   updateChrome();document.body.classList.remove('nav-open');syncSidebarToggle();
   const needsStatus=['overview','machines','replica'].includes(currentRoute);
   if(demo){currentStatus=profile()?structuredClone(demoStatus):null;statusError='';}

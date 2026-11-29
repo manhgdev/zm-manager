@@ -1,4 +1,33 @@
 // Termius-style multi-tab, free-form split-pane & broadcast SSH terminal powered by xterm.js + WebSocket PTY.
+let _xtermLoadPromise=null;
+function ensureXtermLoaded(){
+  if(window.Terminal&&window.FitAddon?.FitAddon)return Promise.resolve();
+  if(_xtermLoadPromise)return _xtermLoadPromise;
+  _xtermLoadPromise=(async()=>{
+    if(!document.querySelector('link[href*="/vps/static/vendor/xterm.css"]')){
+      const css=document.createElement('link');
+      css.rel='stylesheet';css.href='/vps/static/vendor/xterm.css';
+      document.head.append(css);
+    }
+    const loadScript=src=>new Promise((resolve,reject)=>{
+      const existing=document.querySelector('script[src="'+src+'"]');
+      if(existing){
+        if(existing.dataset.loaded==='1'){resolve();return;}
+        existing.addEventListener('load',()=>resolve(),{once:true});
+        existing.addEventListener('error',()=>reject(new Error('Failed to load '+src)),{once:true});
+        return;
+      }
+      const s=document.createElement('script');
+      s.src=src;s.async=false;
+      s.onload=()=>{s.dataset.loaded='1';resolve();};
+      s.onerror=()=>reject(new Error('Failed to load '+src));
+      document.head.append(s);
+    });
+    await loadScript('/vps/static/vendor/xterm.min.js');
+    await loadScript('/vps/static/vendor/xterm-addon-fit.min.js');
+  })().catch(err=>{_xtermLoadPromise=null;throw err;});
+  return _xtermLoadPromise;
+}
 const termWorkspaces=[];
 const termPanes=new Map();
 let activeWsId='',wsSeq=0,paneSeq=0,termFontSize=Number(localStorage.getItem('vps-term-font')||13),linkedResize=localStorage.getItem('vps-term-link-resize')!=='0';
@@ -243,7 +272,8 @@ function updateTermHeader(){
 }
 
 async function terminalPage(view,path,rev){
-  const servers=(await api('vps/servers')).slice().sort((a,b)=>String(a.name||a.host||'').localeCompare(String(b.name||b.host||''),undefined,{numeric:true,sensitivity:'base'}));
+  const [rawServers]=await Promise.all([api('vps/servers'),ensureXtermLoaded()]);
+  const servers=rawServers.slice().sort((a,b)=>String(a.name||a.host||'').localeCompare(String(b.name||b.host||''),undefined,{numeric:true,sensitivity:'base'}));
   if(rev!==revision)return;
   const hashParams=new URLSearchParams(location.hash.split('?')[1]||'');
   const reqId=hashParams.get('machine')||$('#hosts').value;

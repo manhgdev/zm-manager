@@ -15,6 +15,7 @@ from . import firewall_service, oci_firewall, sftp_service, stack_transfer
 from .terminal import run_terminal_session
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr
@@ -1236,6 +1237,7 @@ def create_app(data_dir=None):
     app = FastAPI(
         title="ZM VPS Manager", lifespan=lifespan, docs_url=None, redoc_url=None
     )
+    app.add_middleware(GZipMiddleware, minimum_size=500)
     from fastapi.exceptions import RequestValidationError
     from fastapi.responses import JSONResponse
 

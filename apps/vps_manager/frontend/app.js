@@ -24,10 +24,57 @@ async function api(path,data,method){
   else if(verb!=='GET')vpsGetCache.clear();
   return result;
 }
+const MODAL_KEY='vps-open-modal',MODAL_FORM_KEY='vps-modal-form';
+let _restoringModal=false,_lastTriggerId='',_lastTriggerAt=0;
+window.vpsModalPersist={
+  save(data){sessionStorage.setItem(MODAL_KEY,JSON.stringify({hash:location.hash||('#overview'),...data}));},
+  clear(){sessionStorage.removeItem(MODAL_KEY);sessionStorage.removeItem(MODAL_FORM_KEY);sessionStorage.removeItem('vps-copy-src');},
+  read(){try{return JSON.parse(sessionStorage.getItem(MODAL_KEY)||'null');}catch{return null;}},
+};
+document.addEventListener('click',e=>{
+  const btn=e.target.closest?.('[id]');
+  if(btn&&!btn.closest('dialog')&&btn.id!=='cancel'&&btn.id!=='modal-x'){_lastTriggerId=btn.id;_lastTriggerAt=Date.now();}
+},true);
+function saveModalFormState(){
+  const form=$('#popup');if(!form||!$('dialog')?.open)return;
+  const fields={};
+  for(const el of form.querySelectorAll('input,select,textarea')){
+    if(!el.name||el.type==='password'||el.type==='file')continue;
+    if(el.type==='checkbox')fields[el.name]=[...(fields[el.name]||[]),...(el.checked?[el.value||'on']:[])];
+    else if(el.type==='radio'){if(el.checked)fields[el.name]=el.value;}
+    else fields[el.name]=el.value;
+  }
+  sessionStorage.setItem(MODAL_FORM_KEY,JSON.stringify(fields));
+}
+function restoreModalFormState(){
+  const form=$('#popup');if(!form)return;
+  let fields=null;
+  try{fields=JSON.parse(sessionStorage.getItem(MODAL_FORM_KEY)||'null');}catch{}
+  if(!fields||typeof fields!=='object')return;
+  for(const el of form.querySelectorAll('input,select,textarea')){
+    if(!el.name||!Object.hasOwn(fields,el.name)||el.type==='password'||el.type==='file')continue;
+    const val=fields[el.name];
+    if(el.type==='checkbox')el.checked=Array.isArray(val)?val.includes(el.value||'on'):Boolean(val);
+    else if(el.type==='radio')el.checked=(el.value===val);
+    else el.value=val??'';
+  }
+}
 function modal(title,html,submit){
   $('#popup h2').textContent=title;$('#fields').innerHTML=html;onConfirm=submit;$('dialog').showModal();
+  if(!_restoringModal){
+    const cur=window.vpsModalPersist.read();
+    if(!cur||cur.hash!==(location.hash||'#overview')){
+      if(_lastTriggerId&&Date.now()-_lastTriggerAt<1500)window.vpsModalPersist.save({triggerId:_lastTriggerId});
+      else window.vpsModalPersist.save({title,html});
+    }
+  }else{
+    restoreModalFormState();
+  }
 }
 $('#cancel').onclick=$('#modal-x').onclick=()=>$('dialog').close();
+$('dialog')?.addEventListener('close',()=>{if(!_restoringModal)window.vpsModalPersist.clear();});
+$('#popup').addEventListener('input',()=>{if($('dialog')?.open&&!_restoringModal)saveModalFormState();});
+$('#popup').addEventListener('change',()=>{if($('dialog')?.open&&!_restoringModal)saveModalFormState();});
 $('#popup').onsubmit=async e=>{
   e.preventDefault();const button=e.submitter,origHtml=button.innerHTML;
   $('#fields [role=alert]')?.remove();
@@ -121,17 +168,42 @@ async function submit(action,data){
     onDone:async()=>{if(action==='hostname')await loadHosts($('#hosts').value);else await render();}
   });
 }
+const _nginxReadyCache={};
+function fetchNginxReadyCache(){
+  return api('vps/nginx-ready').then(r=>{
+    if(r&&typeof r==='object')Object.assign(_nginxReadyCache,r);
+    return _nginxReadyCache;
+  }).catch(()=>_nginxReadyCache);
+}
+async function ensureNginxReady(ids,onUpdate){
+  const todo=[...new Set(ids)].filter(id=>id&&_nginxReadyCache[id]!==true&&_nginxReadyCache[id]!==false);
+  if(!todo.length){if(onUpdate)onUpdate(_nginxReadyCache);return _nginxReadyCache;}
+  await Promise.all(todo.map(async id=>{
+    try{
+      const inv=await api('vps/machines/'+encodeURIComponent(id)+'/nginx');
+      _nginxReadyCache[id]=!inv?.diagnostics?.some(d=>String(d).includes('Cần cài Nginx'));
+    }catch{_nginxReadyCache[id]=null;}
+    if(onUpdate)onUpdate(_nginxReadyCache);
+  }));
+  return _nginxReadyCache;
+}
 function machineChoices(allChecked=false){
   const opts=Array.from($('#hosts').options);
   const allSelected=allChecked||(opts.length>0&&opts.every(o=>o.selected));
   const choices=opts.map(o=>'<label><input type="checkbox" name="machines" value="'+escapeHTML(o.value)+'" '+((allChecked||o.selected)?'checked':'')+'> '+escapeHTML(o.textContent)+'</label>');
-  return '<fieldset class="batch-machines"><legend>'+vt('Máy chủ đích','Target servers')+' · <label style="font-weight:500;cursor:pointer"><input type="checkbox" class="batch-select-all"'+(allSelected?' checked':'')+'> '+vt('Chọn tất cả','Select all')+'</label></legend>'+choices.join('')+'</fieldset>';
+  return '<div class="batch-machines"><div class="batch-machines-head"><span>'+vt('Máy chủ đích','Target servers')+' ·</span><label style="font-weight:500;cursor:pointer"><input type="checkbox" class="batch-select-all"'+(allSelected?' checked':'')+'> '+vt('Chọn tất cả','Select all')+'</label></div>'+choices.join('')+'</div>';
 }
 document.addEventListener('change',e=>{
   const fs=e.target.closest?.('.batch-machines');if(!fs)return;
-  const all=fs.querySelector('.batch-select-all'),items=[...fs.querySelectorAll('input[name="machines"]')];
-  if(e.target===all)items.forEach(c=>{c.checked=all.checked;});
-  else if(e.target.name==='machines'&&all){all.checked=items.length>0&&items.every(c=>c.checked);all.indeterminate=!all.checked&&items.some(c=>c.checked);}
+  const all=fs.querySelector('.batch-select-all'),items=[...fs.querySelectorAll('input[name="machines"]:not(:disabled)')];
+  if(e.target===all){
+    const on=all.checked;
+    items.forEach(c=>{c.checked=on;});
+    all.indeterminate=false;
+  }else if(e.target.name==='machines'&&all){
+    all.checked=items.length>0&&items.every(c=>c.checked);
+    all.indeterminate=false;
+  }
 });
 async function submitTargets(form,action,data){
   const machines=form.getAll('machines');
@@ -177,6 +249,26 @@ async function batchHistory(view,rev){
   view.prepend(panel);
 }
 const legacySnapshots=new Set();
+function tryRestoreModal(attempt=0){
+  const saved=window.vpsModalPersist.read();
+  const curHash=location.hash||'#overview';
+  if(!saved||$('dialog')?.open||(saved.hash&&saved.hash!==curHash))return;
+  if(saved.key==='nginx-copy')return;
+  if(saved.key==='site-action'&&typeof window._vpsRestoreSiteAction==='function'){
+    _restoringModal=true;window._vpsRestoreSiteAction(saved.payload);setTimeout(()=>{_restoringModal=false;},600);return;
+  }
+  if(saved.key==='sftp-edit'&&typeof window._vpsRestoreSftpEdit==='function'){
+    _restoringModal=true;window._vpsRestoreSftpEdit(saved.payload);setTimeout(()=>{_restoringModal=false;},800);return;
+  }
+  if(saved.triggerId){
+    const el=document.getElementById(saved.triggerId);
+    if(el){_restoringModal=true;el.click();setTimeout(()=>{_restoringModal=false;},600);return;}
+    if(attempt<5){setTimeout(()=>tryRestoreModal(attempt+1),250);return;}
+  }
+  if(saved.title&&saved.html){
+    _restoringModal=true;modal(saved.title,saved.html,async()=>{});setTimeout(()=>{_restoringModal=false;},300);
+  }
+}
 async function render(){
   const rev=++revision,view=$('#view'),hashBase=location.hash.slice(1).split('?')[0],savedTab=localStorage.getItem('vps-active-tab');
   const section=Object.hasOwn(titles,hashBase)?hashBase:(Object.hasOwn(titles,savedTab)?savedTab:'overview');
@@ -201,6 +293,7 @@ async function render(){
   $('#page-description').textContent=descriptions[section][vpsEnglish?1:0];
   $('#heading-actions').replaceChildren();
   $('#title').textContent=$('#crumb').textContent=vpsEnglish?(englishLabels[titles[section]]||titles[section]):titles[section];
+  document.title=$('#title').textContent+' — ZM VPS Manager';
   for(const link of document.querySelectorAll('nav a')){const active=link.hash==='#'+section;link.setAttribute('aria-current',active?'page':'false');link.classList.toggle('active',active);}
   if(section==='settings'){await settingsPageVps(view,rev);return;}
   if(section==='users'){await window.zmUsersPage({container:view,csrfToken:csrf,auth:currentAuth,en:vpsEnglish});return;}
@@ -284,6 +377,7 @@ async function render(){
       }
       if(!sites.length&&!inventory.diagnostics.length)list.textContent='Chưa có tên miền do Manager quản lý.';
       function openSite(operation,site={}){
+        window.vpsModalPersist.save({key:'site-action',payload:{action:operation,file_id:site.file_id||null}});
         if(operation==='renew-ssl'){
           const names=site.renewal_names||[];
           if(!names.length){
@@ -556,8 +650,32 @@ async function render(){
           const onlyCurrent=checked.length===1&&checked[0]===$('#hosts').value;
           confirmBtn.disabled=!checked.length||(onlyCurrent&&!currentOk);
         };
-        form.addEventListener('change',syncConfirm);
-        syncConfirm();
+        const fs=form.querySelector('.batch-machines');
+        const applyNginxDisabled=()=>{
+          if(!fs||!fs.isConnected)return;
+          for(const c of fs.querySelectorAll('input[name="machines"]')){
+            if(_nginxReadyCache[c.value]===false){
+              c.disabled=true;c.checked=false;
+              const lbl=c.closest('label');
+              if(lbl){lbl.style.opacity='.55';lbl.title=vt('Chưa cài Nginx','Nginx not installed');}
+            }
+          }
+          const all=fs.querySelector('.batch-select-all'),items=[...fs.querySelectorAll('input[name="machines"]:not(:disabled)')];
+          if(all){all.checked=items.length>0&&items.every(c=>c.checked);all.indeterminate=false;}
+          syncConfirm();
+        };
+        if(fs)fs.addEventListener('change',e=>{
+          const t=e.target;
+          setTimeout(()=>{
+            syncConfirm();
+            if(t?.name==='machines'&&t.checked)ensureNginxReady([t.value],applyNginxDisabled);
+            else if(t?.classList?.contains('batch-select-all')&&t.checked){
+              ensureNginxReady([...fs.querySelectorAll('input[name="machines"]:not(:disabled)')].map(c=>c.value),applyNginxDisabled);
+            }
+          },0);
+        });
+        applyNginxDisabled();
+        fetchNginxReadyCache().then(applyNginxDisabled);
         try{
           const res=await api(path+'/nginx/test?t='+Date.now());
           if(!box.isConnected)return;
@@ -569,7 +687,8 @@ async function render(){
         }catch(err){if(box.isConnected)box.innerHTML='<div class="callout error" style="margin:0">✗ '+escapeHTML(err.message)+'</div>';}
       };
       $('#copy-sites').onclick=()=>openNginxCopy();
-      if(sessionStorage.getItem('vps-open-modal')==='nginx-copy'&&!$('dialog')?.open)openNginxCopy();
+      window._vpsRestoreSiteAction=p=>{if(!p)return;if(p.action==='create'){openSite('create');return;}const match=groups.flat().find(r=>r.file_id===p.file_id);if(match)openSite(p.action,match);};
+      if(window.vpsModalPersist.read()?.key==='nginx-copy'&&!$('dialog')?.open)openNginxCopy();
       list.onclick=e=>{const button=e.target.closest('[data-action]');if(!button)return;const routes=groups[Number(button.closest('[data-row]').dataset.row)];const site=representative(routes);if(button.dataset.action==='renew-ssl'&&routes.filter(r=>r.https).length>1){const tls=routes.filter(r=>r.https);modal(labels['renew-ssl'],'<label class="field">Domain<select name="route">'+tls.map((r,i)=>'<option value="'+i+'">'+escapeHTML(r.domain+' · '+(r.renewal_names||[]).join(', '))+'</option>').join('')+'</select></label>',form=>{const r=tls[Number(form.get('route'))];return submit('renew-ssl',{file_id:r.file_id,domain:r.domain,revision:r.revision});});return;}if(button.dataset.action==='detail'||(button.dataset.action==='edit'&&!(site.managed&&site.port))){showWebsite(site,path,rev).catch(err=>{if(revision===rev)view.textContent=err.message;});}else openSite(button.dataset.action,site);};
       return;
     }
@@ -636,6 +755,7 @@ async function render(){
     }
     if($('#account'))$('#account').onclick=()=>accountDialog().catch(err=>modal('Tài khoản & SSH','<p>'+escapeHTML(err.message)+'</p>',async()=>{}));
   }catch(err){if(rev===revision)view.textContent=err.message;}
+  finally{if(rev===revision)setTimeout(()=>tryRestoreModal(0),50);}
 }
 $('#view').onclick=e=>{if(e.target.closest('[data-job]')){selectedJob=e.target.closest('[data-job]').dataset.job;sessionStorage.setItem('vps-selected-job',selectedJob);location.hash='jobs';render();}};
 async function loadHosts(id){
@@ -677,6 +797,7 @@ async function start(){
  if(!auth.authenticated){managerLogin();return;}
  currentAuth=auth;
  csrf=auth.csrf;
+ $('#vps-boot-loading')?.remove();
  $('#shell').hidden=false;
  $('#admin-username').textContent=auth.username;
  $('#manager-account .avatar').textContent=(auth.username||'AD').slice(0,2).toUpperCase();
@@ -700,8 +821,9 @@ async function start(){
  preview.onclick=()=>{localStorage.setItem('mongo-manager-demo',String(!previewMode));location.reload();};
  banner.hidden=!previewMode;
  banner.textContent=vpsEnglish?'Sample data · VPS actions are simulated.':'Dữ liệu minh họa · Các thao tác xem thử không thay đổi VPS.';
- const links=await api('manager-links').catch(()=>({mongo:'/'}));const url=new URL(links.mongo||'/',location.href);url.hash=sessionStorage.getItem('zm-mongo-route')||'';$('#mongo').href=$('#mobile-mongo').href=url;
+ const linksPromise=api('manager-links').catch(()=>({mongo:'/'}));
  await loadHosts(new URLSearchParams(location.search).get('machine'));
+ linksPromise.then(links=>{const url=new URL(links.mongo||'/',location.href);url.hash=sessionStorage.getItem('zm-mongo-route')||'';$('#mongo').href=$('#mobile-mongo').href=url;});
  resumeActiveJobs();
 }
 $('#language').value=vpsEnglish?'en':'vi';
@@ -749,15 +871,26 @@ function openNginxCopy(){
         trackJobBanner(row.job,{prefix:name+' · '});
       }
     });
-  sessionStorage.setItem('vps-open-modal','nginx-copy');
-  $('dialog')?.addEventListener('close',()=>{sessionStorage.removeItem('vps-open-modal');sessionStorage.removeItem('vps-copy-src');},{once:true});
+  window.vpsModalPersist.save({key:'nginx-copy'});
   const srcSel=$('#copy-src'),srcList=$('#copy-src-sites'),tgtList=$('#copy-targets'),tgtAll=$('#copy-targets-all');
   const savedSrc=sessionStorage.getItem('vps-copy-src');
   if(savedSrc&&[...srcSel.options].some(o=>o.value===savedSrc))srcSel.value=savedSrc;
   const reissueBox=$('#popup').elements.reissue_ssl,emailWrap=$('#copy-ssl-email-wrap');
   if(reissueBox&&emailWrap){reissueBox.onchange=()=>{emailWrap.hidden=!reissueBox.checked;};reissueBox.onchange();}
-  if(tgtAll)tgtAll.onchange=()=>{tgtList.querySelectorAll('input[name="target_machines"]:not(:disabled)').forEach(c=>{c.checked=tgtAll.checked;});};
-  let nginxReady={};
+  if(tgtAll)tgtAll.onchange=()=>{
+    const picked=[];
+    tgtList.querySelectorAll('input[name="target_machines"]:not(:disabled)').forEach(c=>{c.checked=tgtAll.checked;if(c.checked)picked.push(c.value);});
+    if(picked.length)ensureNginxReady(picked,r=>{nginxReady=r;if(tgtList.isConnected)renderTargets();});
+  };
+  tgtList.onchange=e=>{
+    const t=e.target;
+    if(tgtAll){
+      const en=[...tgtList.querySelectorAll('input[name="target_machines"]:not(:disabled)')];
+      tgtAll.checked=en.length>0&&en.every(c=>c.checked);tgtAll.indeterminate=false;
+    }
+    if(t?.name==='target_machines'&&t.checked)ensureNginxReady([t.value],r=>{nginxReady=r;if(tgtList.isConnected)renderTargets();});
+  };
+  let nginxReady=_nginxReadyCache;
   function renderTargets(){
     const sId=srcSel.value;
     const prevChecked=new Set([...tgtList.querySelectorAll('input[name="target_machines"]:checked')].map(c=>c.value));
@@ -770,7 +903,10 @@ function openNginxCopy(){
         +(missing?'<button type="button" class="button small copy-install-nginx" data-id="'+escapeHTML(o.value)+'" data-name="'+escapeHTML(o.textContent)+'" data-tone="warning" title="'+escapeHTML(vt('Chưa cài Nginx — bấm để cài','Nginx not installed — click to install'))+'" style="flex:0 0 auto;white-space:nowrap;padding:2px 8px;min-height:24px;font-size:11px">'+escapeHTML(vt('Cài Nginx','Install Nginx'))+'</button>':(unchecked?'<button type="button" class="button small copy-check-nginx" data-id="'+escapeHTML(o.value)+'" data-name="'+escapeHTML(o.textContent)+'" style="flex:0 0 auto;white-space:nowrap;padding:2px 8px;min-height:24px;font-size:11px">'+escapeHTML(vt('Kiểm tra','Check'))+'</button>':''))
         +'</div>';
     }).join('')||'<small>'+vt('Không có VPS đích khác.','No other servers.')+'</small>';
-    if(tgtAll)tgtAll.checked=false;
+    if(tgtAll){
+      const en=[...tgtList.querySelectorAll('input[name="target_machines"]:not(:disabled)')];
+      tgtAll.checked=en.length>0&&en.every(c=>c.checked);tgtAll.indeterminate=false;
+    }
   }
   tgtList.onclick=async e=>{
     const chk=e.target.closest('.copy-check-nginx');
@@ -802,20 +938,9 @@ function openNginxCopy(){
       }
     }
   };
-  api('vps/nginx-ready').then(r=>{
+  fetchNginxReadyCache().then(r=>{
     nginxReady=r||{};
     if(tgtList.isConnected)renderTargets();
-  }).catch(async()=>{
-    const targets=opts.filter(o=>o.value&&o.value!==srcSel.value);
-    await Promise.all(targets.map(async o=>{
-      try{
-        const inv=await api('vps/machines/'+encodeURIComponent(o.value)+'/nginx');
-        nginxReady[o.value]=!inv?.diagnostics?.some(d=>String(d).includes('Cần cài Nginx'));
-      }catch{
-        nginxReady[o.value]=null;
-      }
-      if(tgtList.isConnected)renderTargets();
-    }));
   });
   async function loadSrc(){
     renderTargets();

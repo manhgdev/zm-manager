@@ -362,6 +362,7 @@ async function sftpPage(view,path,rev){
   }
 
   function openEditorModal(pane,entry){
+    if(window.vpsModalPersist)window.vpsModalPersist.save({key:'sftp-edit',payload:{machineId:pane.machineId,path:entry.path,name:entry.name}});
     api('vps/machines/'+encodeURIComponent(pane.machineId)+'/sftp/file?path='+encodeURIComponent(entry.path)).then(data=>{
       const lines=String(data.content||'').split(/\r?\n/);
       const maxChars=lines.reduce((m,l)=>Math.max(m,l.length),Math.min(90,String(data.path||'').length+24));
@@ -379,6 +380,7 @@ async function sftpPage(view,path,rev){
       modal(vt('Không mở được file','Cannot open file'),'<div class="callout error">'+escapeHTML(err.message)+'</div>',async()=>{});
     });
   }
+  window._vpsRestoreSftpEdit=p=>{if(p?.machineId&&p?.path)openEditorModal({machineId:p.machineId,cwd:p.path.replace(/\/[^/]+$/,'')||'/'},{path:p.path,name:p.name||p.path.split('/').pop()});};
 
   function openChmodModal(pane,entry){
     const modeNum=entry.mode??0o644;
