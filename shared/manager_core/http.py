@@ -1,6 +1,7 @@
 import hmac
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -100,7 +101,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             return denied("Host hoặc giao thức không được phép. Dùng localhost hoặc domain HTTPS đã cấu hình.")
         if request.url.path.startswith("/api/"):
             origin = request.headers.get("origin")
-            if origin and origin != str(request.base_url).rstrip("/"):
+            if origin and urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower():
                 return denied("Origin không hợp lệ.")
             if request.headers.get("x-mongodb-manager") != "1":
                 return denied("Thiếu header ứng dụng.")
