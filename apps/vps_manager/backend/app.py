@@ -368,6 +368,24 @@ def register(app):
     def clusters():
         return [{"id": p["id"], "name": p.get("name", p["id"])} for p in app.state.store.all("profiles")]
 
+    @app.get("/api/vps/nginx-ready")
+    def nginx_ready():
+        overviews = {ov["id"]: (ov.get("data") or {}) for ov in app.state.store.all("vps-overviews")}
+        out = {}
+        for m in app.state.store.all("machines"):
+            data = overviews.get(m["id"])
+            if not data:
+                out[m["id"]] = None
+                continue
+            pkgs = data.get("packages") or {}
+            if "nginx" in pkgs:
+                out[m["id"]] = bool(pkgs.get("nginx"))
+            elif data.get("nginx") == "active":
+                out[m["id"]] = True
+            else:
+                out[m["id"]] = None
+        return out
+
     @app.patch("/api/vps/servers/{ident}/cluster")
     def set_server_cluster(ident: str, body: dict):
         record("machines", ident)

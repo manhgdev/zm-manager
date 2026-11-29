@@ -129,7 +129,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         else:
             response = await call_next(request)
         is_static = request.url.path.startswith(("/static/", "/vps/static/", "/manager-login/"))
-        response.headers["Cache-Control"] = "public, max-age=300" if is_static else "no-store"
+        response.headers["Cache-Control"] = "no-cache, must-revalidate" if is_static else "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers['X-Frame-Options'] = 'DENY'

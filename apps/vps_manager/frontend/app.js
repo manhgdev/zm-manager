@@ -569,6 +569,7 @@ async function render(){
         }catch(err){if(box.isConnected)box.innerHTML='<div class="callout error" style="margin:0">✗ '+escapeHTML(err.message)+'</div>';}
       };
       $('#copy-sites').onclick=()=>openNginxCopy();
+      if(sessionStorage.getItem('vps-open-modal')==='nginx-copy'&&!$('dialog')?.open)openNginxCopy();
       list.onclick=e=>{const button=e.target.closest('[data-action]');if(!button)return;const routes=groups[Number(button.closest('[data-row]').dataset.row)];const site=representative(routes);if(button.dataset.action==='renew-ssl'&&routes.filter(r=>r.https).length>1){const tls=routes.filter(r=>r.https);modal(labels['renew-ssl'],'<label class="field">Domain<select name="route">'+tls.map((r,i)=>'<option value="'+i+'">'+escapeHTML(r.domain+' · '+(r.renewal_names||[]).join(', '))+'</option>').join('')+'</select></label>',form=>{const r=tls[Number(form.get('route'))];return submit('renew-ssl',{file_id:r.file_id,domain:r.domain,revision:r.revision});});return;}if(button.dataset.action==='detail'||(button.dataset.action==='edit'&&!(site.managed&&site.port))){showWebsite(site,path,rev).catch(err=>{if(revision===rev)view.textContent=err.message;});}else openSite(button.dataset.action,site);};
       return;
     }
@@ -722,7 +723,7 @@ function openNginxCopy(){
     +'</section>'
     +'<section class="copy-pane"><h3>'+vt('2. VPS đích','2. Target servers')+' · <label style="font-weight:500;font-size:12px;cursor:pointer"><input type="checkbox" id="copy-targets-all"> '+vt('Chọn tất cả','Select all')+'</label></h3>'
     +'<div id="copy-targets" class="copy-list"></div>'
-    +'<label><input type="checkbox" name="overwrite"> '+vt('Ghi đè nếu file .conf đã tồn tại','Overwrite existing .conf files')+'</label>'
+    +'<label style="border-top:1px solid var(--line);padding-top:8px;margin-top:2px;display:flex;align-items:center;gap:8px;font-size:13px"><input type="checkbox" name="overwrite"> '+vt('Ghi đè nếu file .conf đã tồn tại','Overwrite existing .conf files')+'</label>'
     +'</section></div><pre id="copy-conf-preview" class="nginx-highlight" hidden style="margin-top:12px;max-height:240px;overflow:auto;font-size:12px"></pre>',
     async form=>{
       const file_ids=form.getAll('file_ids'),target_machines=form.getAll('target_machines');
@@ -748,15 +749,74 @@ function openNginxCopy(){
         trackJobBanner(row.job,{prefix:name+' · '});
       }
     });
+  sessionStorage.setItem('vps-open-modal','nginx-copy');
+  $('dialog')?.addEventListener('close',()=>{sessionStorage.removeItem('vps-open-modal');sessionStorage.removeItem('vps-copy-src');},{once:true});
   const srcSel=$('#copy-src'),srcList=$('#copy-src-sites'),tgtList=$('#copy-targets'),tgtAll=$('#copy-targets-all');
+  const savedSrc=sessionStorage.getItem('vps-copy-src');
+  if(savedSrc&&[...srcSel.options].some(o=>o.value===savedSrc))srcSel.value=savedSrc;
   const reissueBox=$('#popup').elements.reissue_ssl,emailWrap=$('#copy-ssl-email-wrap');
   if(reissueBox&&emailWrap){reissueBox.onchange=()=>{emailWrap.hidden=!reissueBox.checked;};reissueBox.onchange();}
-  if(tgtAll)tgtAll.onchange=()=>{tgtList.querySelectorAll('input[name="target_machines"]').forEach(c=>{c.checked=tgtAll.checked;});};
+  if(tgtAll)tgtAll.onchange=()=>{tgtList.querySelectorAll('input[name="target_machines"]:not(:disabled)').forEach(c=>{c.checked=tgtAll.checked;});};
+  let nginxReady={};
   function renderTargets(){
     const sId=srcSel.value;
-    tgtList.innerHTML=opts.filter(o=>o.value!==sId).map(o=>'<label><input type="checkbox" name="target_machines" value="'+escapeHTML(o.value)+'"> '+escapeHTML(o.textContent)+'</label>').join('')||'<small>'+vt('Không có VPS đích khác.','No other servers.')+'</small>';
+    const prevChecked=new Set([...tgtList.querySelectorAll('input[name="target_machines"]:checked')].map(c=>c.value));
+    tgtList.innerHTML=opts.filter(o=>o.value!==sId).map(o=>{
+      const state=Object.hasOwn(nginxReady,o.value)?nginxReady[o.value]:undefined;
+      const missing=state===false,unchecked=state===null;
+      const keepChecked=!missing&&prevChecked.has(o.value);
+      return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 0">'
+        +'<label style="flex:1;min-width:0;'+(missing?'opacity:.6':'')+'"><input type="checkbox" name="target_machines" value="'+escapeHTML(o.value)+'"'+(missing?' disabled':'')+(keepChecked?' checked':'')+'> '+escapeHTML(o.textContent)+'</label>'
+        +(missing?'<button type="button" class="button small copy-install-nginx" data-id="'+escapeHTML(o.value)+'" data-name="'+escapeHTML(o.textContent)+'" data-tone="warning" title="'+escapeHTML(vt('Chưa cài Nginx — bấm để cài','Nginx not installed — click to install'))+'" style="flex:0 0 auto;white-space:nowrap;padding:2px 8px;min-height:24px;font-size:11px">'+escapeHTML(vt('Cài Nginx','Install Nginx'))+'</button>':(unchecked?'<button type="button" class="button small copy-check-nginx" data-id="'+escapeHTML(o.value)+'" data-name="'+escapeHTML(o.textContent)+'" style="flex:0 0 auto;white-space:nowrap;padding:2px 8px;min-height:24px;font-size:11px">'+escapeHTML(vt('Kiểm tra','Check'))+'</button>':''))
+        +'</div>';
+    }).join('')||'<small>'+vt('Không có VPS đích khác.','No other servers.')+'</small>';
     if(tgtAll)tgtAll.checked=false;
   }
+  tgtList.onclick=async e=>{
+    const chk=e.target.closest('.copy-check-nginx');
+    if(chk){
+      const mid=chk.dataset.id,mname=chk.dataset.name||mid;
+      chk.disabled=true;chk.textContent=vt('Đang kiểm tra…','Checking…');
+      try{
+        const ov=await api('vps/machines/'+encodeURIComponent(mid)+'?refresh=true');
+        nginxReady[mid]=Boolean(ov?.packages?.nginx||ov?.nginx==='active');
+        if(tgtList.isConnected)renderTargets();
+      }catch(err){
+        chk.disabled=false;chk.textContent=vt('Kiểm tra','Check');
+        let p=$('#fields [role=alert]');if(!p){p=document.createElement('p');p.setAttribute('role','alert');$('#fields').append(p);}p.textContent=mname+': '+err.message;
+      }
+      return;
+    }
+    const btn=e.target.closest('.copy-install-nginx');if(!btn)return;
+    const mid=btn.dataset.id,mname=btn.dataset.name||mid;
+    btn.disabled=true;btn.textContent=vt('Đang cài Nginx…','Installing Nginx…');
+    try{
+      const job=await api('vps/machines/'+encodeURIComponent(mid)+'/install',{packages:['nginx']});
+      trackJobBanner(job.id,{prefix:mname+' · ',onDone:async()=>{nginxReady[mid]=true;if(tgtList.isConnected)renderTargets();}});
+    }catch(err){
+      if(err.job){
+        trackJobBanner(err.job,{prefix:mname+' · ',onDone:async()=>{nginxReady[mid]=true;if(tgtList.isConnected)renderTargets();}});
+      }else{
+        btn.disabled=false;btn.textContent=vt('Cài Nginx','Install Nginx');
+        let p=$('#fields [role=alert]');if(!p){p=document.createElement('p');p.setAttribute('role','alert');$('#fields').append(p);}p.textContent=mname+': '+err.message;
+      }
+    }
+  };
+  api('vps/nginx-ready').then(r=>{
+    nginxReady=r||{};
+    if(tgtList.isConnected)renderTargets();
+  }).catch(async()=>{
+    const targets=opts.filter(o=>o.value&&o.value!==srcSel.value);
+    await Promise.all(targets.map(async o=>{
+      try{
+        const inv=await api('vps/machines/'+encodeURIComponent(o.value)+'/nginx');
+        nginxReady[o.value]=!inv?.diagnostics?.some(d=>String(d).includes('Cần cài Nginx'));
+      }catch{
+        nginxReady[o.value]=null;
+      }
+      if(tgtList.isConnected)renderTargets();
+    }));
+  });
   async function loadSrc(){
     renderTargets();
     srcList.textContent=vt('Đang đọc danh sách site…','Loading sites…');
@@ -774,7 +834,7 @@ function openNginxCopy(){
       if(pre.isConnected)pre.textContent=d.source||vt('(Trống)','(Empty)');
     }catch(err){if(pre.isConnected)pre.textContent='✗ '+err.message;}
   };
-  srcSel.onchange=()=>{$('#copy-conf-preview').hidden=true;loadSrc();};
+  srcSel.onchange=()=>{sessionStorage.setItem('vps-copy-src',srcSel.value);$('#copy-conf-preview').hidden=true;loadSrc();};
   loadSrc();
 }
 

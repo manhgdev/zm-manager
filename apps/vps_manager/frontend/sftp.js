@@ -363,6 +363,11 @@ async function sftpPage(view,path,rev){
 
   function openEditorModal(pane,entry){
     api('vps/machines/'+encodeURIComponent(pane.machineId)+'/sftp/file?path='+encodeURIComponent(entry.path)).then(data=>{
+      const lines=String(data.content||'').split(/\r?\n/);
+      const maxChars=lines.reduce((m,l)=>Math.max(m,l.length),Math.min(90,String(data.path||'').length+24));
+      const editorWidth=Math.min(1180,Math.max(660,Math.round(maxChars*8+92)));
+      const dlg=$('dialog');
+      if(dlg)dlg.style.setProperty('--sftp-editor-w',editorWidth+'px');
       modal(vt('Sửa file: ','Edit file: ')+entry.name,
         '<div class="sftp-editor-meta"><code>'+escapeHTML(data.path)+'</code><span>'+sftpFmtBytes(data.size)+' · '+escapeHTML(data.octal||'')+'</span></div>'
         +'<textarea name="content" class="sftp-editor-area" spellcheck="false">'+escapeHTML(data.content)+'</textarea>',
