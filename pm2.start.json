@@ -9,7 +9,7 @@
       "autorestart": true,
       "stop_exit_codes": [0],
       "restart_delay": 3000,
-      "kill_timeout": 180000
+      "kill_timeout": 8000
     }
   ]
 }
