@@ -89,6 +89,21 @@ def test_sftp_crud_editor_chmod_upload_download_and_transfer(tmp_path):
         assert up.status_code == 200
         assert up.json()["size"] == 14
 
+        # 5b. Chunked SFTP upload (offset=0 then offset=6)
+        up_c1 = client.post(
+            f"/api/vps/machines/{m1}/sftp/upload",
+            params={"path": str(root_a / "app"), "filename": "chunked.txt", "offset": 0},
+            content=b"hello ",
+        )
+        assert up_c1.status_code == 200
+        up_c2 = client.post(
+            f"/api/vps/machines/{m1}/sftp/upload",
+            params={"path": str(root_a / "app"), "filename": "chunked.txt", "offset": 6},
+            content=b"cloudflare!",
+        )
+        assert up_c2.status_code == 200
+        assert (root_a / "app/chunked.txt").read_bytes() == b"hello cloudflare!"
+
         dl_file = client.get(f"/api/vps/machines/{m1}/sftp/download", params={"paths": [str(root_a / "app/config.json")]})
         assert dl_file.status_code == 200
         assert dl_file.content == b'{"port": 8080}'

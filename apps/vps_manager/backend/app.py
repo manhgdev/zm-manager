@@ -568,22 +568,48 @@ def register(app):
         return {"bundles": items}
 
     @app.post("/api/vps/docker/bundles/upload")
-    async def upload_bundle(request: Request, filename: str = Query(default="zm-stack.tar.gz", max_length=128)):
+    async def upload_bundle(
+        request: Request,
+        filename: str = Query(default="zm-stack.tar.gz", max_length=128),
+        upload_id: str = Query(default="", max_length=64),
+        offset: int = Query(default=0, ge=0),
+        final: bool = Query(default=True),
+    ):
         raw_name = Path(filename or "zm-stack.tar.gz").name
         safe_stem = "".join(c if c.isalnum() or c in "-_" else "-" for c in raw_name.removesuffix(".tar.gz").removesuffix(".tgz"))[:48].strip("-") or "stack"
-        bundle_id = f"{safe_stem}-{uuid4().hex[:8]}.tar.gz"
         bdir = workspace_bundles_dir()
+        safe_uid = "".join(c for c in (upload_id or "") if c.isalnum() or c in "-_")[:48]
+        part_path = (bdir / f".upload-{safe_uid}.part") if safe_uid else None
+        bundle_id = f"{safe_stem}-{uuid4().hex[:8]}.tar.gz"
         dest = stack_transfer.safe_bundle_path(bdir, bundle_id)
         try:
-            with dest.open("wb") as out:
-                async for chunk in request.stream():
-                    if chunk:
-                        out.write(chunk)
+            if part_path is not None:
+                mode = "r+b" if (offset > 0 and part_path.exists()) else "wb"
+                written = 0
+                with part_path.open(mode) as out:
+                    if offset > 0:
+                        out.seek(offset)
+                    async for chunk in request.stream():
+                        if chunk:
+                            out.write(chunk)
+                            written += len(chunk)
+                if not final:
+                    return {"upload_id": safe_uid, "offset": offset + written}
+                part_path.replace(dest)
+            else:
+                with dest.open("wb") as out:
+                    async for chunk in request.stream():
+                        if chunk:
+                            out.write(chunk)
             return stack_transfer.inspect_bundle(dest)
         except ValueError as exc:
+            if part_path is not None:
+                part_path.unlink(missing_ok=True)
             dest.unlink(missing_ok=True)
             raise HTTPException(422, str(exc)) from None
         except Exception as exc:
+            if part_path is not None:
+                part_path.unlink(missing_ok=True)
             dest.unlink(missing_ok=True)
             raise HTTPException(500, f"Tải lên thất bại: {exc}") from None
 
@@ -1143,10 +1169,11 @@ def register(app):
         request: Request,
         path: str = Query(default="~", max_length=4096),
         filename: str = Query(min_length=1, max_length=255),
+        offset: int = Query(default=0, ge=0),
     ):
         try:
             return await sftp_service.upload_from_request_stream(
-                sftp_machine(ident), path, filename, request, store=app.state.store
+                sftp_machine(ident), path, filename, request, offset=offset, store=app.state.store
             )
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None

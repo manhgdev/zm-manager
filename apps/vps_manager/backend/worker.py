@@ -815,10 +815,13 @@ def website_config(domain, port, params):
     elif kind == "gRPC":
         body = f"location {location} {{ grpc_pass grpc://{backend}; }}"
     elif kind in {"proxy","WebSocket","SSE"}:
-        options = {"proxy":"", "WebSocket":'proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";',
-                   "SSE":"proxy_buffering off;\n        proxy_cache off;\n        proxy_read_timeout 1h;"}[kind]
+        options = {
+            "proxy": "proxy_read_timeout 60s;",
+            "WebSocket": 'proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_read_timeout 3600s;\n        proxy_buffering off;',
+            "SSE": "proxy_buffering off;\n        proxy_cache off;\n        proxy_read_timeout 1h;",
+        }[kind]
         body = (f"location {location} {{\n        proxy_pass http://{backend};\n        proxy_http_version 1.1;\n"
-                "        proxy_set_header Host $host;\n        proxy_set_header X-Forwarded-Proto $scheme;\n"
+                "        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-Proto $scheme;\n"
                 f"        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        {options}\n    }}")
     else:
         raise ValueError("Kiểu website không hợp lệ.")

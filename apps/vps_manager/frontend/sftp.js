@@ -275,40 +275,65 @@ async function sftpPage(view,path,rev){
     return list;
   }
 
+  function sendSftpChunk(machineId,destDir,filename,offset,blob,wsHeaders,onProgress){
+    return new Promise((resolve,reject)=>{
+      const xhr=new XMLHttpRequest();
+      const url='/api/vps/machines/'+encodeURIComponent(machineId)+'/sftp/upload?path='+encodeURIComponent(destDir)+'&filename='+encodeURIComponent(filename)+'&offset='+offset;
+      xhr.open('POST',url,true);
+      xhr.setRequestHeader('X-MongoDB-Manager','1');
+      xhr.setRequestHeader('X-CSRF-Token',csrf);
+      for(const [k,v]of Object.entries(wsHeaders))xhr.setRequestHeader(k,v);
+      xhr.upload.onprogress=ev=>{if(ev.lengthComputable&&onProgress)onProgress(ev.loaded);};
+      xhr.onload=()=>{
+        if(xhr.status>=200&&xhr.status<300){resolve();}
+        else{
+          let msg='HTTP '+xhr.status;
+          try{msg=JSON.parse(xhr.responseText).detail||msg;}catch{}
+          reject(new Error(msg));
+        }
+      };
+      xhr.onerror=()=>reject(new Error(vt('Lỗi mạng khi tải lên','Network error')));
+      xhr.send(blob);
+    });
+  }
+
   function uploadFilesToPane(pane,files){
     if(!files?.length)return;
     if(previewMode){
       modal(vt('Chế độ xem thử','Preview mode'),'<p>'+vt('Đang xem dữ liệu minh họa. Chuyển sang dữ liệu thật để tải file lên VPS.','Preview mode uses sample data. Switch to live data to upload files.')+'</p>',async()=>{});
       return;
     }
+    const CHUNK_BYTES=20*1024*1024;
     const destDir=pane.cwd||'~';
     const wsHeaders=window.zmWorkspaceHelper?window.zmWorkspaceHelper.headers():{};
     for(const file of files){
       const xfer={id:'x-'+(++sftpXferSeq),label:'↑ '+file.name+' → '+serverName(pane.machineId),detail:destDir,loaded:0,total:file.size||1,status:'running'};
       sftpTransfers.push(xfer);
       renderDrawer();
-      const xhr=new XMLHttpRequest();
-      const url='/api/vps/machines/'+encodeURIComponent(pane.machineId)+'/sftp/upload?path='+encodeURIComponent(destDir)+'&filename='+encodeURIComponent(file.name);
-      xhr.open('POST',url,true);
-      xhr.setRequestHeader('X-MongoDB-Manager','1');
-      xhr.setRequestHeader('X-CSRF-Token',csrf);
-      for(const [k,v]of Object.entries(wsHeaders))xhr.setRequestHeader(k,v);
-      xhr.upload.onprogress=ev=>{
-        if(ev.lengthComputable){xfer.loaded=ev.loaded;xfer.total=ev.total;xfer.detail=sftpFmtBytes(ev.loaded)+' / '+sftpFmtBytes(ev.total);renderDrawer();}
-      };
-      xhr.onload=()=>{
-        if(xhr.status>=200&&xhr.status<300){
+      (async()=>{
+        try{
+          if(file.size===0){
+            await sendSftpChunk(pane.machineId,destDir,file.name,0,file,wsHeaders,()=>{});
+          }else{
+            for(let offset=0;offset<file.size;offset+=CHUNK_BYTES){
+              const slice=file.slice(offset,Math.min(file.size,offset+CHUNK_BYTES));
+              await sendSftpChunk(pane.machineId,destDir,file.name,offset,slice,wsHeaders,loaded=>{
+                xfer.loaded=offset+loaded;
+                xfer.detail=sftpFmtBytes(xfer.loaded)+' / '+sftpFmtBytes(file.size);
+                renderDrawer();
+              });
+              xfer.loaded=Math.min(file.size,offset+slice.size);
+              xfer.detail=sftpFmtBytes(xfer.loaded)+' / '+sftpFmtBytes(file.size);
+              renderDrawer();
+            }
+          }
           xfer.status='succeeded';xfer.loaded=xfer.total;xfer.detail=destDir+' · '+sftpFmtBytes(file.size);
           loadPane(pane,pane.cwd);
-        }else{
-          let msg='HTTP '+xhr.status;
-          try{msg=JSON.parse(xhr.responseText).detail||msg;}catch{}
-          xfer.status='failed';xfer.detail=msg;
+        }catch(err){
+          xfer.status='failed';xfer.detail=err.message;
         }
         renderDrawer();
-      };
-      xhr.onerror=()=>{xfer.status='failed';xfer.detail=vt('Lỗi mạng khi tải lên','Network error');renderDrawer();};
-      xhr.send(file);
+      })();
     }
   }
 

@@ -343,7 +343,9 @@ def _safe_filename(filename: str) -> str:
     return base
 
 
-async def upload_from_request_stream(machine: dict, dest_dir: str, filename: str, request, store=None) -> dict:
+async def upload_from_request_stream(
+    machine: dict, dest_dir: str, filename: str, request, offset: int = 0, store=None
+) -> dict:
     safe_name = _safe_filename(filename)
 
     def _open_writer():
@@ -355,7 +357,11 @@ async def upload_from_request_stream(machine: dict, dest_dir: str, filename: str
             sftp = client.open_sftp()
         target_dir, _ = _resolve_path(sftp, dest_dir)
         remote_path = posixpath.join(target_dir, safe_name)
-        handle = sftp.open(remote_path, "wb")
+        if offset > 0:
+            handle = sftp.open(remote_path, "r+b")
+            handle.seek(offset)
+        else:
+            handle = sftp.open(remote_path, "wb")
         return client, sftp, handle, remote_path
 
     client, sftp, handle, remote_path = await asyncio.to_thread(_open_writer)

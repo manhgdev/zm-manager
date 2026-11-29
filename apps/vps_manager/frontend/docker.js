@@ -188,10 +188,22 @@ async function renderPortableStack(body,path,rev,guideHtml=''){
     btn.disabled=true;uploadMsg.textContent=vt('Đang tải lên…','Uploading…');
     try{
       const wsHeaders=window.zmWorkspaceHelper?window.zmWorkspaceHelper.headers():{};
-      const res=await fetch('/api/vps/docker/bundles/upload?'+new URLSearchParams({filename:file.name}),{method:'POST',headers:{'Content-Type':'application/gzip','X-MongoDB-Manager':'1','X-CSRF-Token':csrf,...wsHeaders},body:file});
-      if(res.status===401){managerLogin();throw new Error('HTTP 401');}
-      const data=await res.json();
-      if(!res.ok)throw new Error(data.detail||vt('Tải lên thất bại','Upload failed'));
+      const CHUNK_BYTES=20*1024*1024;
+      const uploadId=file.size>CHUNK_BYTES?(Date.now().toString(36)+Math.random().toString(36).slice(2,8)):'';
+      let data=null;
+      for(let offset=0;offset<Math.max(file.size,1);offset+=CHUNK_BYTES){
+        const end=Math.min(file.size,offset+CHUNK_BYTES);
+        const slice=file.size?file.slice(offset,end):file;
+        const isFinal=!uploadId||end>=file.size;
+        const q=new URLSearchParams({filename:file.name});
+        if(uploadId){q.set('upload_id',uploadId);q.set('offset',String(offset));q.set('final',isFinal?'true':'false');}
+        if(file.size>CHUNK_BYTES)uploadMsg.textContent=vt('Đang tải lên… ','Uploading… ')+Math.round((offset/file.size)*100)+'%';
+        const res=await fetch('/api/vps/docker/bundles/upload?'+q.toString(),{method:'POST',headers:{'Content-Type':'application/gzip','X-MongoDB-Manager':'1','X-CSRF-Token':csrf,...wsHeaders},body:slice});
+        if(res.status===401){managerLogin();throw new Error('HTTP 401');}
+        data=await res.json();
+        if(!res.ok)throw new Error(data.detail||vt('Tải lên thất bại','Upload failed'));
+        if(isFinal)break;
+      }
       uploadMsg.textContent='';uploadForm.reset();
       await loadBundles();
     }catch(err){uploadMsg.textContent=err.message;}
