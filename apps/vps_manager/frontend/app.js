@@ -60,7 +60,7 @@ function restoreModalFormState(){
   }
 }
 function modal(title,html,submit){
-  const submitBtn=$('#popup [type=submit]');if(submitBtn)submitBtn.disabled=false;
+  const submitBtn=$('#popup [type=submit]');if(submitBtn){submitBtn.disabled=false;submitBtn.textContent=vt('Xác nhận','Confirm');}
   $('#popup h2').textContent=title;$('#fields').innerHTML=html;onConfirm=submit;$('dialog').showModal();
   if(!_restoringModal){
     const cur=window.vpsModalPersist.read();

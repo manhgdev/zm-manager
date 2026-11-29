@@ -30,11 +30,14 @@ function softwareToolbarHtml(activeTab,tr,extraHtml=''){
       ${tabBtn('repository',tr('Kho phần mềm','Repository'))}
     </div>
     ${extraHtml}
+    <button type="button" class="button small" data-tone="warning" id="sc-upgrade-vps">${tr('Nâng cấp máy chủ','Upgrade server')}</button>
     <button type="button" class="button small" data-tone="configure" id="pkg-maintain">${tr('Bảo trì gói','Package maintenance')}</button>
   </header>`;
 }
 
 function bindPackageMaintenance(){
+  const upg=$('#sc-upgrade-vps');
+  if(upg&&typeof openVpsUpgradeModal==='function')upg.onclick=()=>openVpsUpgradeModal({host:$('#hosts').selectedOptions[0]?.textContent||''});
   const btn=$('#pkg-maintain');
   if(!btn)return;
   btn.onclick=()=>{

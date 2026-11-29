@@ -1283,6 +1283,8 @@ def uninstall_catalog(requested,entries,apt,dnf,user):
 MAINTENANCE = {
     "update-index":"Cập nhật danh mục gói",
     "upgrade-packages":"Nâng cấp các gói hệ thống",
+    "dist-upgrade":"Nâng cấp toàn diện hệ thống (full-upgrade)",
+    "ubuntu-release":"Nâng cấp phiên bản Ubuntu LTS",
     "refresh-ca":"Làm mới kho chứng chỉ CA",
     "repair-ca":"Cài lại OpenSSL và chứng chỉ CA",
 }
@@ -1292,10 +1294,27 @@ def package_maintenance(task,apt,dnf):
     if task not in MAINTENANCE or not (apt or dnf):
         raise ValueError("Thao tác bảo trì chưa được hỗ trợ.")
     event(MAINTENANCE[task])
-    if task in {"update-index","upgrade-packages","repair-ca"}:
+    if task in {"update-index","upgrade-packages","dist-upgrade","ubuntu-release","repair-ca"}:
         command([apt,"-o","APT::Update::Error-Mode=any","update"] if apt else [dnf,"makecache"],timeout=900)
     if task=="upgrade-packages":
         command([apt,"-o","DPkg::Lock::Timeout=120","--no-remove","-y","upgrade"] if apt else [dnf,"-y","upgrade"],timeout=3600)
+    if task=="dist-upgrade":
+        command([apt,"-o","DPkg::Lock::Timeout=120","-y","full-upgrade"] if apt else [dnf,"-y","upgrade","--refresh"],timeout=3600)
+        if apt:
+            command([apt,"-y","autoremove"],timeout=900)
+    if task=="ubuntu-release":
+        if not apt:
+            raise ValueError("Nâng cấp Ubuntu LTS chỉ hỗ trợ hệ thống dùng APT (Ubuntu).")
+        command([apt,"-o","DPkg::Lock::Timeout=120","-y","full-upgrade"],timeout=3600)
+        if not shutil.which("do-release-upgrade"):
+            command([apt,"-o","DPkg::Lock::Timeout=120","-y","install","ubuntu-release-upgrader-core"],timeout=600)
+        chk = command(["do-release-upgrade","-c"],check=False,timeout=120)
+        if "No new release found" in chk:
+            event("Ubuntu hiện tại đã là phiên bản mới nhất, không có bản LTS mới hơn.")
+            return {"operation":task,"status":"up-to-date"}
+        command(["do-release-upgrade","-f","DistUpgradeViewNonInteractive"],timeout=5400)
+        if os.path.exists("/var/run/reboot-required"):
+            event("Đã nâng cấp xong — cần khởi động lại VPS để hoàn tất kernel/OS mới.")
     if task=="repair-ca":
         command([apt,"-y","--no-remove","install","--reinstall","openssl","ca-certificates"] if apt else [dnf,"-y","reinstall","openssl","ca-certificates"],timeout=1200)
     if task in {"refresh-ca","repair-ca"}:

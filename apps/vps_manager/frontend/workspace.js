@@ -64,6 +64,100 @@ function hostnameControls(view,path){
   input.oninput=()=>input.setCustomValidity('');
 }
 
+async function mongoUpgradeApi(path,data){
+  const wsHeaders=window.zmWorkspaceHelper?window.zmWorkspaceHelper.headers():{};
+  const res=await fetch('/api/'+path,{method:data?'POST':'GET',headers:{'Content-Type':'application/json','X-MongoDB-Manager':'1','X-CSRF-Token':csrf,...wsHeaders},body:data?JSON.stringify(data):undefined});
+  if(res.status===401){managerLogin();throw new Error('HTTP 401');}
+  const result=await res.json();
+  if(!res.ok)throw new Error(typeof result.detail==='string'?result.detail:'Yêu cầu thất bại ('+res.status+')');
+  return result;
+}
+function showMongoUpgradeJob(initialJob){
+  let job=initialJob,timer=null;
+  const renderJob=()=>{
+    const up=job.upgrade_progress||{};
+    const pct=Number.isFinite(up.percent)?Math.max(0,Math.min(100,up.percent)):null;
+    const logs=(job.events||[]).map(e=>e.message).filter(Boolean).join('\n')||'…';
+    const statusMap={queued:vt('Đang chờ','Queued'),running:vt('Đang chạy','Running'),succeeded:vt('Hoàn tất','Completed'),failed:vt('Có lỗi','Failed'),interrupted:vt('Gián đoạn','Interrupted')};
+    const body=`<div class="upgrade-form"><div class="form-grid">
+      <div class="upgrade-host"><strong>${escapeHTML(job.target||'VPS')}</strong><span>${escapeHTML(statusMap[job.status]||job.status)}${up.phase?' · '+escapeHTML(up.phase):''}</span></div>
+      ${up.ssh_waiting?`<div class="callout">${escapeHTML(vt('Đang chờ VPS khởi động lại và mở lại SSH…','Waiting for VPS reboot and SSH reconnect…'))}</div>`:''}
+      ${pct!==null?`<div><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><span>${escapeHTML(up.detail||up.phase||'')}</span><strong>${pct.toFixed(0)}%</strong></div><progress max="100" value="${pct}" style="width:100%"></progress></div>`:''}
+      ${job.error?`<div class="callout error" style="white-space:pre-wrap">${escapeHTML(job.error)}</div>`:''}
+      <pre style="margin:0;max-height:260px;overflow:auto;font-size:11.5px;background:#0d131a;color:#e6edf3;padding:10px;border-radius:8px">${escapeHTML(logs)}</pre>
+    </div></div>`;
+    const isFailed=job.status==='failed';
+    modal(vt('Nâng cấp Ubuntu · ','Ubuntu Upgrade · ')+escapeHTML(job.target||''),body,async()=>{
+      if(isFailed){
+        const resumed=await mongoUpgradeApi('jobs/'+encodeURIComponent(job.id)+'/resume',{});
+        showMongoUpgradeJob(resumed);
+        return false;
+      }
+    });
+    const setBtn=txt=>setTimeout(()=>{const sub=$('#popup [type=submit]');if(sub)sub.textContent=txt;},0);
+    setBtn(isFailed?vt('Tiếp tục nâng','Resume upgrade'):vt('Đóng','Close'));
+  };
+  renderJob();
+  if(['queued','running'].includes(job.status)){
+    timer=setInterval(async()=>{
+      if(!$('dialog')?.open){clearInterval(timer);return;}
+      try{
+        job=await mongoUpgradeApi('jobs/'+encodeURIComponent(job.id));
+        if(!$('dialog')?.open){clearInterval(timer);return;}
+        renderJob();
+        if(!['queued','running'].includes(job.status)){clearInterval(timer);vpsGetCache.clear();}
+      }catch{}
+    },2000);
+  }
+}
+async function openVpsUpgradeModal(info){
+  const machineId=$('#hosts').value;
+  const hostName=info?.host||$('#hosts').selectedOptions[0]?.textContent||'VPS';
+  const subText=[info?.ssh_host||(info?.mode==='local'?'127.0.0.1':''),info?.os,info?.arch].filter(Boolean).join(' · ');
+  try{
+    const active=await mongoUpgradeApi('machines/'+encodeURIComponent(machineId)+'/active-upgrade?action=ubuntu_upgrade');
+    if(active){showMongoUpgradeJob(active);return;}
+  }catch{}
+  let ltsMap={jammy:'22.04',noble:'24.04',resolute:'26.04'};
+  try{const rel=await mongoUpgradeApi('releases');if(rel?.lts)ltsMap=rel.lts;}catch{}
+  const opts=[`<option value="auto">${vt('Bản LTS kế tiếp (khuyên dùng)','Next LTS release (recommended)')}</option>`,
+    ...Object.entries(ltsMap).filter(([,ver])=>parseFloat(ver)>=20.04).map(([code,ver])=>`<option value="${escapeHTML(code)}">Ubuntu ${escapeHTML(ver)} LTS</option>`)].join('');
+  modal(vt('Nâng cấp Ubuntu','Upgrade Ubuntu'),
+    `<div class="upgrade-form"><div class="form-grid">
+      <div class="upgrade-host"><strong>${escapeHTML(hostName)}</strong>${subText?`<span>${escapeHTML(subText)}</span>`:''}</div>
+      <label class="field">${vt('Ubuntu đích','Target Ubuntu')}<select name="target">${opts}</select>
+        <small>${vt('Hệ thống sẽ kiểm tra phiên bản Ubuntu, APT, dung lượng và lộ trình nâng trước khi thực thi.','System checks current Ubuntu, APT, disk space and upgrade path before running.')}</small>
+      </label>
+    </div></div>`,
+    async form=>{
+      const target=String(form.get('target')||'auto');
+      const plan=await mongoUpgradeApi('plans',{action:'ubuntu_upgrade',machine_id:machineId,profile_id:'',params:{target}});
+      const u=plan.ubuntu||{};
+      const rows=[
+        [vt('Ubuntu hiện tại','Current Ubuntu'),u.os||info?.os||'—'],
+        [vt('Kiến trúc CPU','CPU architecture'),u.arch||info?.arch||'—'],
+        ...(u.version||u.series?[[u.version?vt('MongoDB đã cài','Installed MongoDB'):vt('MongoDB dự định cài','Planned MongoDB'),u.version||u.series]]:[]),
+        ...(u.service_state?[[vt('Trạng thái dịch vụ','Service status'),u.service_state]]:[]),
+        [vt('Lộ trình Ubuntu','Ubuntu release path'),u.route||vt('Đã ở bản mới nhất / Chưa xác minh','Up to date / Unverified')],
+      ].map(([k,v])=>`<div class="review-row"><span>${escapeHTML(k)}</span><strong>${escapeHTML(v)}</strong></div>`).join('');
+      const canRun=!u.blocked&&Array.isArray(u.path)&&u.path.length>0;
+      const noticesHtml=(plan.notices||[]).length?`<div class="callout${u.blocked?' error':''}">${plan.notices.map(escapeHTML).join('<br>')}</div>`:'';
+      const confirmHtml=canRun?`<label class="field checkbox"><input type="checkbox" name="backup_confirmed" required> ${vt('Tôi đã có bản sao lưu có thể phục hồi','I have a recoverable backup')}</label>`:'';
+      modal(vt('Ubuntu trên ','Ubuntu on ')+escapeHTML(plan.target||hostName),
+        `<div class="upgrade-form"><div class="form-grid"><div class="review-params">${rows}</div>${noticesHtml}${confirmHtml}</div></div>`,
+        async f2=>{
+          if(!canRun)return;
+          const job=await mongoUpgradeApi('jobs',{plan_id:plan.id,confirmation:'',backup_confirmed:!!f2.get('backup_confirmed')});
+          showMongoUpgradeJob(job);
+          return false;
+        });
+      setTimeout(()=>{const sub=$('#popup [type=submit]');if(sub)sub.textContent=canRun?vt('Nâng Ubuntu','Upgrade Ubuntu'):vt('Đóng','Close');},0);
+      return false;
+    });
+  const sub=$('#popup [type=submit]');
+  if(sub)sub.textContent=vt('Kiểm tra trước khi nâng','Check before upgrade');
+}
+
 function overviewPage(view,info,path,{live=true}={}){
   const gib=n=>(n/2**30).toFixed(1)+' GiB';
   const resource=(label,value,caption,ratio)=>`<section><small>${label}</small><strong>${escapeHTML(value)}</strong>
@@ -91,7 +185,7 @@ function overviewPage(view,info,path,{live=true}={}){
     ['servers',vt('Máy chủ & Cài đặt','Servers & Settings'),vt('Danh sách VPS, lưu trữ & phân quyền','VPS inventory, storage & roles')],
   ].map(([hash,title,sub])=>`<a href="#${hash}" style="display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:1px solid var(--line,#e2e8f0);border-radius:8px;background:#fafcfa;text-decoration:none;color:inherit"><span style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:600;color:var(--green,#2f6e49)"><span>${title}</span><span>→</span></span><span style="font-size:12px;color:#576e60">${escapeHTML(sub)}</span></a>`).join('');
   const ipText=info.mode==='local'?'127.0.0.1':(info.ssh_host||'');
-  view.innerHTML=`<article class="vps-box"><header class="vps-machine"><div><h2>${escapeHTML(info.host)}${ipText?` <small style="font-weight:500;font-size:13px;color:var(--muted)">(${escapeHTML(ipText)})</small>`:''}</h2><p>${escapeHTML([info.os,info.arch,info.manager].filter(Boolean).join(' · '))}</p></div><button class="button small" data-tone="configure" id="account">${vt('Tài khoản & SSH','Account & SSH')}</button></header>
+  view.innerHTML=`<article class="vps-box"><header class="vps-machine"><div><h2>${escapeHTML(info.host)}${ipText?` <small style="font-weight:500;font-size:13px;color:var(--muted)">(${escapeHTML(ipText)})</small>`:''}</h2><p>${escapeHTML([info.os,info.arch,info.manager].filter(Boolean).join(' · '))}</p></div><div class="actions"><button type="button" class="button small" data-tone="warning" id="ov-upgrade-vps">${vt('Nâng cấp máy chủ','Upgrade server')}</button><button class="button small" data-tone="configure" id="account">${vt('Tài khoản & SSH','Account & SSH')}</button></div></header>
     <form class="hostname-form"><label>${vt('Hostname mới','New hostname')}<input name="hostname" required maxlength="63" placeholder="web-01" autocomplete="off" autocapitalize="none" spellcheck="false"></label><button type="submit" class="button small" data-tone="configure">${vt('Đổi hostname','Change hostname')}</button><output class="hostname-status" aria-live="polite"></output></form>
     <div class="overview-meters" id="ov-meters">${renderMeters(info)}</div><div class="overview-system" id="ov-system">${renderUptime(info)}</div></article>
     <div class="overview-panels">${panel('ov-processes',vt('Tác vụ đang chạy · CPU & RAM','Running processes · CPU & RAM'),'terminal','SSH Terminal','<span class="ov-live"><i></i>Live · 10s</span>')}
@@ -100,6 +194,7 @@ function overviewPage(view,info,path,{live=true}={}){
     <section class="vps-box overview-panel" style="grid-column:1/-1"><header><h2>${vt('Công cụ & dịch vụ trên VPS','VPS tools & services')}</h2><a href="#software">${vt('Mở Software Center','Open Software Center')} →</a></header><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;padding:12px 16px">${quickSummary}</div></section></div>`;
   if(!hostnameChanges.get(path)?.running && hostnameChanges.get(path)?.name!==info.host)hostnameChanges.delete(path);
   hostnameControls(view,path);
+  if($('#ov-upgrade-vps'))$('#ov-upgrade-vps').onclick=()=>openVpsUpgradeModal(info);
   const row=(title,value,job)=>`<${job?'button type="button" data-job="'+escapeHTML(job)+'"':'div'} class="overview-row"><strong>${escapeHTML(title)}</strong><span>${escapeHTML(value)}</span></${job?'button':'div'}>`;
   const renderProcs=list=>{
     if(!list.length)return escapeHTML(vt('Không có dữ liệu tiến trình.','No process data available.'));
