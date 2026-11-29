@@ -92,6 +92,7 @@ function createWorkspace(machines,title){
 function disposePane(paneId){
   const pane=termPanes.get(paneId);
   if(!pane)return;
+  if(pane.reconnectTimer){clearTimeout(pane.reconnectTimer);pane.reconnectTimer=0;}
   if(pane.ws){
     const old=pane.ws;pane.ws=null;
     old.onmessage=old.onerror=old.onclose=null;
@@ -176,15 +177,16 @@ function syncPaneChrome(pane){
   }
 }
 
-function connectPane(pane){
+function connectPane(pane,preserveScreen){
   if(!pane?.term)return;
+  if(pane.reconnectTimer){clearTimeout(pane.reconnectTimer);pane.reconnectTimer=0;}
   if(pane.ws){
     const old=pane.ws;pane.ws=null;
     old.onmessage=old.onerror=old.onclose=null;
     try{old.close();}catch{}
   }
   pane.status='connecting';
-  pane.term.reset();
+  if(!preserveScreen)pane.term.reset();
   pane.fitAddon?.fit();
   syncPaneChrome(pane);
   const cols=pane.term.cols||80,rows=pane.term.rows||24;
@@ -220,7 +222,7 @@ function connectPane(pane){
     let msg;try{msg=JSON.parse(ev.data);}catch{return;}
     if(msg.type==='data')pane.term.write(msg.data);
     else if(msg.type==='status'&&msg.state==='connected'){
-      pane.status='connected';syncPaneChrome(pane);updateTermHeader();
+      pane.status='connected';pane.retryCount=0;syncPaneChrome(pane);updateTermHeader();
       pane.fitAddon?.fit();
       const activeWs=getActiveWorkspace();
       if(activeWs?.id===pane.workspaceId&&activeWs.activePaneId===pane.id)pane.term?.focus();
@@ -245,7 +247,16 @@ function connectPane(pane){
       pane.status='error';syncPaneChrome(pane);updateTermHeader();
       pane.term.writeln('\r\n\x1b[31m✗ '+vt('WebSocket bị đóng trước khi kết nối (mã '+ev.code+(ev.reason?': '+ev.reason:'')+').','WebSocket closed before connecting (code '+ev.code+(ev.reason?': '+ev.reason:'')+').')+'\x1b[0m');
     }else if(pane.status==='connected'){
-      pane.status='closed';syncPaneChrome(pane);updateTermHeader();
+      const tries=(pane.retryCount||0)+1;
+      if(tries<=5&&pane.el?.isConnected){
+        pane.retryCount=tries;
+        pane.status='connecting';syncPaneChrome(pane);updateTermHeader();
+        pane.term.writeln('\r\n\x1b[33m['+vt('Mất kết nối WebSocket (mã '+ev.code+'). Tự kết nối lại ('+tries+'/5)…','WebSocket disconnected (code '+ev.code+'). Reconnecting ('+tries+'/5)…')+']\x1b[0m');
+        pane.reconnectTimer=setTimeout(()=>{if(pane.el?.isConnected&&termPanes.has(pane.id))connectPane(pane,true);},tries*1500);
+      }else{
+        pane.status='closed';syncPaneChrome(pane);updateTermHeader();
+        pane.term.writeln('\r\n\x1b[33m['+vt('Mất kết nối WebSocket (mã '+ev.code+'). Bấm ↻ để kết nối lại.','WebSocket disconnected (code '+ev.code+'). Click ↻ to reconnect.')+']\x1b[0m');
+      }
     }
   };
 }
