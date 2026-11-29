@@ -170,21 +170,24 @@ function overviewPage(view,info,path,{live=true}={}){
   });
 }
 
+function openJobDetail(job){
+  const labels={queued:vt('Đang chờ','Queued'),running:vt('Đang chạy','Running'),succeeded:vt('Hoàn tất','Completed'),failed:vt('Có lỗi','Failed'),interrupted:vt('Gián đoạn','Interrupted')};
+  const fmtDate=s=>s?new Date(s).toLocaleString(vpsEnglish?'en-GB':'vi-VN',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
+  const logs=(job.events||[]).map(e=>e.message).filter(Boolean).join('\n')||'…';
+  const errHtml=job.error?'<div class="callout error" style="margin-top:10px">'+escapeHTML(job.error)+'</div>':'';
+  const resHtml=job.result?'<pre style="margin-top:10px;max-height:220px;overflow:auto">'+escapeHTML(JSON.stringify(job.result,null,2))+'</pre>':'';
+  modal(escapeHTML(job.label||'Tác vụ')+' · '+(labels[job.status]||job.status),
+    '<p><strong>'+escapeHTML(job.target||'')+'</strong> · '+escapeHTML(fmtDate(job.created_at))+'</p>'
+    +'<pre id="live-job-log" data-job-modal="'+escapeHTML(job.id)+'" style="max-height:280px;overflow:auto">'+escapeHTML(logs)+'</pre>'+errHtml+resHtml,
+    async()=>{});
+}
 function jobsPage(view,jobs,id){
   const labels={queued:vt('Đang chờ','Queued'),running:vt('Đang chạy','Running'),succeeded:vt('Hoàn tất','Completed'),failed:vt('Có lỗi','Failed'),interrupted:vt('Gián đoạn','Interrupted')};
   const badgeCls={queued:'warn',running:'blue',succeeded:'success',failed:'error',interrupted:'error'};
   const fmtDate=s=>s?new Date(s).toLocaleString(vpsEnglish?'en-GB':'vi-VN',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
   const refBtn=document.createElement('button');refBtn.type='button';refBtn.className='button';refBtn.dataset.tone='info';refBtn.textContent=vt('Làm mới','Refresh');refBtn.onclick=()=>render();
   if(!$('#heading-actions').querySelector('.jobs-refresh')){refBtn.classList.add('jobs-refresh');$('#heading-actions').append(refBtn);}
-  const openDetail=job=>{
-    const logs=(job.events||[]).map(e=>e.message).filter(Boolean).join('\n')||'…';
-    const errHtml=job.error?'<div class="callout error" style="margin-top:10px">'+escapeHTML(job.error)+'</div>':'';
-    const resHtml=job.result?'<pre style="margin-top:10px;max-height:220px;overflow:auto">'+escapeHTML(JSON.stringify(job.result,null,2))+'</pre>':'';
-    modal(escapeHTML(job.label)+' · '+(labels[job.status]||job.status),
-      '<p><strong>'+escapeHTML(job.target||'')+'</strong> · '+escapeHTML(fmtDate(job.created_at))+'</p>'
-      +'<pre style="max-height:280px;overflow:auto">'+escapeHTML(logs)+'</pre>'+errHtml+resHtml,
-      async()=>{});
-  };
+  const openDetail=openJobDetail;
   if(!jobs.length){
     view.innerHTML='<section class="panel"><div class="panel-head"><div><h2>'+vt('Tác vụ','Jobs')+'</h2></div></div><div class="panel-body"><p style="color:var(--muted);margin:0">'+vt('Chưa có tác vụ nào cho máy này.','No jobs recorded for this server.')+'</p></div></section>';
     return;

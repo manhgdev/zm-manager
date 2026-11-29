@@ -49,8 +49,15 @@ async function trackJobBanner(jobId,{prefix='',onDone}={}){
   const stack=vpsToastStack();
   if(stack.querySelector('.fw-job-banner[data-job="'+CSS.escape(jobId)+'"]'))return;
   const banner=document.createElement('div');banner.className='fw-job-banner';banner.dataset.job=jobId;
+  banner.style.cursor='pointer';banner.title=vt('Bấm để xem chi tiết tác vụ','Click to view job details');
   banner.innerHTML='<span class="spinner"></span><span></span><button type="button" class="banner-close" aria-label="Đóng">×</button>';
-  banner.querySelector('.banner-close').onclick=()=>banner.remove();
+  let latestJob=null;
+  banner.querySelector('.banner-close').onclick=e=>{e.stopPropagation();banner.remove();};
+  banner.onclick=async e=>{
+    if(e.target.closest('.banner-close'))return;
+    const j=latestJob||await api('vps/jobs/'+encodeURIComponent(jobId)).catch(()=>null);
+    if(j&&typeof openJobDetail==='function')openJobDetail(j);
+  };
   stack.append(banner);
   const spin=banner.querySelector('.spinner'),msg=banner.querySelector('span:not(.spinner)');
   if(spin)spin.hidden=false;
@@ -59,6 +66,12 @@ async function trackJobBanner(jobId,{prefix='',onDone}={}){
   for(let i=0;i<600;i++){
     const j=await api('vps/jobs/'+encodeURIComponent(jobId)).catch(()=>null);
     if(j){
+      latestJob=j;
+      const liveLog=$('#live-job-log[data-job-modal="'+CSS.escape(jobId)+'"]');
+      if(liveLog&&$('dialog')?.open){
+        liveLog.textContent=(j.events||[]).map(e=>e.message).filter(Boolean).join('\n')||'…';
+        liveLog.scrollTop=liveLog.scrollHeight;
+      }
       const last=j.events?.at(-1)?.message;
       const started=j.created_at?Date.parse(j.created_at):NaN;
       const elapsed=Number.isFinite(started)?Math.max(1,Math.round((Date.now()-started)/1000)):(i+1);
