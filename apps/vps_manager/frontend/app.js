@@ -60,6 +60,7 @@ function restoreModalFormState(){
   }
 }
 function modal(title,html,submit){
+  const submitBtn=$('#popup [type=submit]');if(submitBtn)submitBtn.disabled=false;
   $('#popup h2').textContent=title;$('#fields').innerHTML=html;onConfirm=submit;$('dialog').showModal();
   if(!_restoringModal){
     const cur=window.vpsModalPersist.read();
@@ -846,7 +847,7 @@ function openNginxCopy(){
     +'<section class="copy-pane"><h3>'+vt('2. VPS đích','2. Target servers')+' · <label style="font-weight:500;font-size:12px;cursor:pointer"><input type="checkbox" id="copy-targets-all"> '+vt('Chọn tất cả','Select all')+'</label></h3>'
     +'<div id="copy-targets" class="copy-list"></div>'
     +'<label style="border-top:1px solid var(--line);padding-top:8px;margin-top:2px;display:flex;align-items:center;gap:8px;font-size:13px"><input type="checkbox" name="overwrite"> '+vt('Ghi đè nếu file .conf đã tồn tại','Overwrite existing .conf files')+'</label>'
-    +'</section></div><pre id="copy-conf-preview" class="nginx-highlight" hidden style="margin-top:12px;max-height:240px;overflow:auto;font-size:12px"></pre>',
+    +'</section></div>',
     async form=>{
       const file_ids=form.getAll('file_ids'),target_machines=form.getAll('target_machines');
       if(!file_ids.length)throw new Error(vt('Chọn ít nhất một site để copy.','Select at least one site.'));
@@ -948,18 +949,33 @@ function openNginxCopy(){
     try{
       const inv=await api('vps/machines/'+encodeURIComponent(srcSel.value)+'/nginx');
       const seen=new Set(),unique=inv.sites.filter(x=>{if(seen.has(x.file_id))return false;seen.add(x.file_id);return true;});
-      srcList.innerHTML=unique.map(x=>'<div style="display:flex;align-items:center;justify-content:space-between;gap:6px"><label style="flex:1;min-width:0"><input type="checkbox" name="file_ids" value="'+escapeHTML(x.file_id)+'"> <strong>'+escapeHTML(x.domain)+'</strong> <small>'+escapeHTML(x.source.split('/').pop())+'</small></label><button type="button" class="icon-button copy-preview-btn" data-fid="'+escapeHTML(x.file_id)+'" title="'+vt('Xem file .conf','View .conf')+'" aria-label="'+vt('Xem file .conf','View .conf')+'"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button></div>').join('')||'<small>'+vt('Chưa có site Nginx nào.','No Nginx sites found.')+'</small>';
+      srcList.innerHTML=unique.map(x=>'<div style="display:flex;align-items:center;justify-content:space-between;gap:6px"><label style="flex:1;min-width:0"><input type="checkbox" name="file_ids" value="'+escapeHTML(x.file_id)+'"> <strong>'+escapeHTML(x.domain)+'</strong> <small>'+escapeHTML(x.source.split('/').pop())+'</small></label><button type="button" class="icon-button copy-preview-btn" data-fid="'+escapeHTML(x.file_id)+'" data-name="'+escapeHTML(x.domain)+'" data-file="'+escapeHTML(x.source)+'" title="'+vt('Xem file .conf','View .conf')+'" aria-label="'+vt('Xem file .conf','View .conf')+'"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button></div>').join('')||'<small>'+vt('Chưa có site Nginx nào.','No Nginx sites found.')+'</small>';
     }catch(err){srcList.textContent=err.message;}
   }
   srcList.onclick=async e=>{
     const btn=e.target.closest('.copy-preview-btn');if(!btn)return;
-    const pre=$('#copy-conf-preview');pre.hidden=false;pre.textContent=vt('Đang đọc file .conf…','Loading .conf…');
+    const dlg=document.createElement('dialog');
+    dlg.className='conf-preview-dialog';
+    dlg.innerHTML='<div class="modal-header"><div><h2>'+escapeHTML(btn.dataset.name||'.conf')+'</h2><p class="mono" style="margin:4px 0 0;font-size:11.5px;color:#5c7065">'+escapeHTML(btn.dataset.file||'')+'</p></div><button type="button" class="icon-button conf-preview-close" aria-label="'+vt('Đóng','Close')+'">×</button></div>'
+      +'<div class="modal-body" style="padding-top:12px"><pre class="conf-preview-code">'+escapeHTML(vt('Đang đọc file .conf…','Loading .conf…'))+'</pre></div>'
+      +'<div class="modal-footer"><button type="button" class="button conf-preview-copy" disabled>'+vt('Copy nội dung','Copy')+'</button><button type="button" class="button primary conf-preview-close">'+vt('Đóng','Close')+'</button></div>';
+    document.body.append(dlg);
+    dlg.querySelectorAll('.conf-preview-close').forEach(b=>b.onclick=()=>dlg.close());
+    dlg.addEventListener('close',()=>dlg.remove(),{once:true});
+    dlg.showModal();
+    const pre=dlg.querySelector('.conf-preview-code'),copyBtn=dlg.querySelector('.conf-preview-copy');
     try{
       const d=await api('vps/machines/'+encodeURIComponent(srcSel.value)+'/nginx/'+encodeURIComponent(btn.dataset.fid)+'/detail');
-      if(pre.isConnected)pre.textContent=d.source||vt('(Trống)','(Empty)');
-    }catch(err){if(pre.isConnected)pre.textContent='✗ '+err.message;}
+      if(!dlg.isConnected)return;
+      const text=d.source||vt('(Trống)','(Empty)');
+      pre.textContent=text;
+      if(d.source){
+        copyBtn.disabled=false;
+        copyBtn.onclick=async()=>{try{await navigator.clipboard.writeText(d.source);copyBtn.textContent=vt('Đã copy','Copied');setTimeout(()=>{if(copyBtn.isConnected)copyBtn.textContent=vt('Copy nội dung','Copy');},1500);}catch{}};
+      }
+    }catch(err){if(dlg.isConnected)pre.textContent='✗ '+err.message;}
   };
-  srcSel.onchange=()=>{sessionStorage.setItem('vps-copy-src',srcSel.value);$('#copy-conf-preview').hidden=true;loadSrc();};
+  srcSel.onchange=()=>{sessionStorage.setItem('vps-copy-src',srcSel.value);loadSrc();};
   loadSrc();
 }
 
