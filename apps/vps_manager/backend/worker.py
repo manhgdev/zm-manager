@@ -827,7 +827,8 @@ def website_config(domain, port, params):
         raise ValueError("Kiểu website không hợp lệ.")
     options = []
     if params.get("gzip"):
-        options += ["gzip on;", "gzip_types text/plain text/css application/json application/javascript;"]
+        options += ["gzip on;", "gzip_vary on;", "gzip_proxied any;", "gzip_min_length 256;", "gzip_comp_level 5;",
+                    "gzip_types text/plain text/css application/json application/javascript;"]
     if params.get("brotli"):
         options += ["brotli on;"]
     if params.get("allow_ips"):
