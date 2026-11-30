@@ -449,6 +449,41 @@ async function deployPage(view, path, rev) {
   if (rev !== revision) return;
 
   const apps = data.apps || [];
+  let liveUsedPorts = Array.isArray(data.used_ports) ? data.used_ports : [];
+  const buildUsedPortMap = (excludeAppId = '') => {
+    const map = new Map();
+    for (const a of apps) {
+      if (excludeAppId && a.id === excludeAppId) continue;
+      if ((a.runtime_mode || 'none') === 'none') continue;
+      const p = Number(a.port);
+      if (Number.isInteger(p) && p > 0) {
+        map.set(p, {owner: a.name || a.service_name || 'App', source: 'app'});
+      }
+    }
+    for (const item of liveUsedPorts) {
+      const p = Number(item?.port);
+      if (!Number.isInteger(p) || p < 1 || p > 65535) continue;
+      const proc = (item.process || '').trim();
+      if (excludeAppId) {
+        const own = apps.find(a => a.id === excludeAppId);
+        if (own && Number(own.port) === p && !map.has(p)) continue;
+      }
+      if (map.has(p)) {
+        const prev = map.get(p);
+        if (proc && !prev.owner.includes(proc)) prev.owner += ` · ${proc}`;
+      } else {
+        map.set(p, {owner: proc || vt('Tiến trình trên VPS', 'Listening on VPS'), source: 'live'});
+      }
+    }
+    return map;
+  };
+  const pickAvailablePort = (preferred, excludeAppId = '') => {
+    const map = buildUsedPortMap(excludeAppId);
+    let cand = Number(preferred) || 3000;
+    if (cand < 1024 && map.has(cand)) cand = 3000;
+    while (map.has(cand) && cand < 65535) cand++;
+    return cand;
+  };
   const runningCount = apps.filter(a => ['running', 'ready'].includes(a.live?.state)).length;
   const stoppedCount = apps.filter(a => ['stopped', 'error', 'missing', 'unbuilt'].includes(a.live?.state)).length;
 
@@ -725,16 +760,27 @@ async function deployPage(view, path, rev) {
 
   function openDeployModal(initial = {}) {
     const isEdit = Boolean(initial.app_id);
+    const excludeId = initial.app_id || '';
     const presetKey = initial.project_type || 'node_ssr';
     const preset = DEPLOY_PRESETS[presetKey] || DEPLOY_PRESETS.node_ssr;
     const initSource = initial.source_type || 'git';
     const initPm = initial.package_manager || preset.pm;
     const initRt = initial.runtime_mode || preset.runtime;
-    const initPort = Number(initial.port || preset.port || 3000);
+    const rawInitPort = Number(initial.port || preset.port || 3000);
+    let portAutoChangedFrom = 0;
+    let initPort = rawInitPort;
+    if (!isEdit && !initial.port) {
+      const picked = pickAvailablePort(rawInitPort, '');
+      if (picked !== rawInitPort) {
+        initPort = picked;
+        portAutoChangedFrom = rawInitPort;
+      }
+    }
     const hasGitAuth = Boolean(initial.git_username || initial.has_git_token);
     const hasCustomSys = Boolean((initial.run_user || '').trim() || (Array.isArray(initial.preserve_paths) && initial.preserve_paths.join(',') !== '.env'));
     let currentUploadId = initial.upload_id || '';
     let cmdsEditedByUser = isEdit;
+    let portEditedByUser = isEdit || Boolean(initial.port);
     let currentStep = initial._openAdvanced ? 3 : 1;
 
     const stepsMeta = [
@@ -849,7 +895,11 @@ async function deployPage(view, path, rev) {
           <label class="field" id="dp-out-wrap">${vt('Thư mục Output / Root tĩnh', 'Output / Document root')}<input name="output_dir" value="${escapeHTML(initial.output_dir ?? preset.output)}" placeholder="dist / build / public / ."></label>
           <label class="field" id="dp-df-wrap" hidden>${vt('Tệp Dockerfile', 'Dockerfile path')}<input name="dockerfile_path" value="${escapeHTML(initial.dockerfile_path || 'Dockerfile')}" placeholder="Dockerfile"></label>
           <label class="field" id="dp-cmp-wrap" hidden>${vt('Tệp Compose', 'Compose file')}<input name="compose_file" value="${escapeHTML(initial.compose_file || 'compose.yaml')}" placeholder="compose.yaml"></label>
-          <label class="field" id="dp-port-wrap">${vt('Port ứng dụng', 'App port')}<input name="port" type="number" min="1" max="65535" value="${initPort}"></label>
+          <div class="field" id="dp-port-wrap">
+            <span>${vt('Port ứng dụng', 'App port')}</span>
+            <input name="port" type="number" min="1" max="65535" value="${initPort}">
+            <div id="dp-port-hint" class="deploy-port-hint" hidden></div>
+          </div>
           <label class="field" id="dp-cport-wrap" hidden>${vt('Port trong Container', 'Container port')}<input name="container_port" type="number" min="1" max="65535" value="${Number(initial.container_port || initPort)}"></label>
         </div>
 
@@ -1018,15 +1068,64 @@ async function deployPage(view, path, rev) {
       const pt = DEPLOY_PRESETS[els.project_type.value]?.label[vpsEnglish ? 1 : 0] || els.project_type.value;
       const pm = els.package_manager.value;
       const rt = els.runtime_mode.value;
-      const where = rt === 'none' ? (els.output_dir.value.trim() || '.') : ':' + (els.port.value || 3000);
+      const pNum = Number(els.port.value || 3000);
+      const conflict = rt !== 'none' ? buildUsedPortMap(excludeId).get(pNum) : null;
+      const where = rt === 'none' ? (els.output_dir.value.trim() || '.') : ':' + pNum;
       box.innerHTML = `
         <strong>${escapeHTML(els.name.value.trim() || 'my-web-app')} → <code>${escapeHTML(els.target_dir.value.trim() || '/var/www/my-web-app')}</code></strong>
         <div class="deploy-wiz-summary-meta">
           <span>📦 ${escapeHTML(srcLabels[els.source_type.value] || els.source_type.value)}</span>
           <span>⚙️ ${escapeHTML(pt)}${pm !== 'none' ? ' · ' + escapeHTML(pm) : ''}</span>
-          <span>🚀 ${escapeHTML(rtLabels[rt] || rt)} (${escapeHTML(where)})</span>
+          <span>🚀 ${escapeHTML(rtLabels[rt] || rt)} (${escapeHTML(where)})${conflict ? ` · <strong style="color:#85500d">⚠ ${vt('Trùng port:', 'Port in use:')} ${escapeHTML(conflict.owner)}</strong>` : ''}</span>
         </div>
       `;
+    }
+
+    function renderPortHint() {
+      const hint = $('#dp-port-hint');
+      if (!hint) return;
+      if (els.runtime_mode.value === 'none') {
+        hint.hidden = true;
+        return;
+      }
+      const val = Number(els.port.value);
+      const map = buildUsedPortMap(excludeId);
+      if (!Number.isInteger(val) || val < 1 || val > 65535) {
+        hint.hidden = true;
+        return;
+      }
+      const busy = map.get(val);
+      if (busy) {
+        const freePort = pickAvailablePort(val < 1024 ? 3000 : val + 1, excludeId);
+        hint.hidden = false;
+        hint.className = 'deploy-port-hint is-busy';
+        hint.innerHTML = `<span>⚠ ${vt(`Port ${val} đang dùng (${busy.owner})`, `Port ${val} is in use (${busy.owner})`)}</span><button type="button" class="deploy-port-fix-btn" id="dp-use-free-port">${vt('Dùng port trống:', 'Use free:')} ${freePort}</button>`;
+        hint.querySelector('#dp-use-free-port').onclick = () => {
+          els.port.value = freePort;
+          if (els.container_port) els.container_port.value = els.container_port.value || freePort;
+          portAutoChangedFrom = 0;
+          portEditedByUser = true;
+          renderPortHint();
+          saveModalFormState();
+        };
+        return;
+      }
+      if (portAutoChangedFrom && val !== portAutoChangedFrom && map.has(portAutoChangedFrom)) {
+        hint.hidden = false;
+        hint.className = 'deploy-port-hint is-free';
+        hint.textContent = `✓ ${vt(`Tự chọn port trống ${val} (port ${portAutoChangedFrom} đã có dịch vụ dùng).`, `Auto-picked free port ${val} (port ${portAutoChangedFrom} is already occupied).`)}`;
+        return;
+      }
+      if (isEdit && val === Number(initial.port)) {
+        hint.hidden = false;
+        hint.className = 'deploy-port-hint is-free';
+        hint.textContent = `✓ ${vt(`Port ${val} đang gắn cho dự án này.`, `Port ${val} is assigned to this project.`)}`;
+        return;
+      }
+      const busyList = Array.from(map.keys()).filter(p => p >= 1024).sort((a, b) => a - b).slice(0, 5);
+      hint.hidden = false;
+      hint.className = 'deploy-port-hint is-free';
+      hint.textContent = `✓ ${vt(`Port ${val} chưa thấy sử dụng`, `Port ${val} appears available`)}${busyList.length ? ` · ${vt('Đang dùng:', 'In use:')} ${busyList.join(', ')}` : ''}`;
     }
 
     function syncSubmitLabel() {
@@ -1140,13 +1239,24 @@ async function deployPage(view, path, rev) {
       els.build_cmd.value = p.build;
       els.start_cmd.value = p.start;
       els.output_dir.value = p.output;
-      els.port.value = p.port;
-      els.container_port.value = p.port;
+      if (!portEditedByUser) {
+        const picked = pickAvailablePort(p.port, excludeId);
+        portAutoChangedFrom = picked !== p.port ? p.port : 0;
+        els.port.value = picked;
+        els.container_port.value = p.port;
+      }
       cmdsEditedByUser = false;
       const pill = $('#dp-preset-pill');
       if (pill) pill.textContent = '⚡ ' + vt('Mẫu đã chọn:', 'Selected preset:') + ' ' + p.label[vpsEnglish ? 1 : 0];
       syncRuntimeFields();
+      renderPortHint();
     };
+
+    els.port.addEventListener('input', () => {
+      portAutoChangedFrom = 0;
+      portEditedByUser = true;
+      renderPortHint();
+    });
 
     els.package_manager.onchange = () => {
       if (!cmdsEditedByUser) {
@@ -1160,9 +1270,13 @@ async function deployPage(view, path, rev) {
       syncRuntimeFields();
     };
 
-    els.runtime_mode.onchange = syncRuntimeFields;
+    els.runtime_mode.onchange = () => {
+      syncRuntimeFields();
+      renderPortHint();
+    };
     els.deploy_now.onchange = syncSubmitLabel;
     syncRuntimeFields();
+    renderPortHint();
     showStep(currentStepRef);
 
     // Auto-suggest target_dir when typing project name in new deployment
@@ -1183,6 +1297,33 @@ async function deployPage(view, path, rev) {
       });
     };
 
+    const applyDetectedSuggestion = s => {
+      if (!s) return;
+      els.project_type.value = s.project_type;
+      els.package_manager.value = s.package_manager;
+      els.runtime_mode.value = s.runtime_mode;
+      els.install_cmd.value = s.install_cmd || '';
+      els.build_cmd.value = s.build_cmd || '';
+      els.start_cmd.value = s.start_cmd || '';
+      els.output_dir.value = s.output_dir || '.';
+      if (s.port && !portEditedByUser) {
+        const picked = pickAvailablePort(s.port, excludeId);
+        portAutoChangedFrom = picked !== s.port ? s.port : 0;
+        els.port.value = picked;
+        els.container_port.value = s.port;
+      }
+      if (s.dockerfile_path) els.dockerfile_path.value = s.dockerfile_path;
+      if (s.compose_file) els.compose_file.value = s.compose_file;
+      syncRuntimeFields();
+      renderPortHint();
+      const pill = $('#dp-preset-pill');
+      const matchedLabel = DEPLOY_PRESETS[s.project_type]?.label[vpsEnglish ? 1 : 0];
+      if (pill && matchedLabel) pill.textContent = '✓ ' + vt('Nhận diện:', 'Detected:') + ' ' + matchedLabel;
+      if (s.env_example_keys?.length && !els.env_content.value.trim()) {
+        els.env_content.value = s.env_example_keys.map(k => `${k}=`).join('\n');
+      }
+    };
+
     $('#dp-detect-btn').onclick = async () => {
       const btn = $('#dp-detect-btn');
       const banner = $('#dp-inspect-banner');
@@ -1195,34 +1336,17 @@ async function deployPage(view, path, rev) {
           run_user: els.run_user.value.trim(),
         }));
         if (!banner.isConnected) return;
+        if (Array.isArray(res.used_ports)) liveUsedPorts = res.used_ports;
         const installedTools = Object.entries(res.tools || {}).filter(([, v]) => Boolean(v)).map(([k, v]) => `${k}${v.length < 18 ? ' ' + v : ''}`);
         const s = res.suggestion;
         if (s) {
-          els.project_type.value = s.project_type;
-          els.package_manager.value = s.package_manager;
-          els.runtime_mode.value = s.runtime_mode;
-          els.install_cmd.value = s.install_cmd || '';
-          els.build_cmd.value = s.build_cmd || '';
-          els.start_cmd.value = s.start_cmd || '';
-          els.output_dir.value = s.output_dir || '.';
-          if (s.port) {
-            els.port.value = s.port;
-            els.container_port.value = s.port;
-          }
-          if (s.dockerfile_path) els.dockerfile_path.value = s.dockerfile_path;
-          if (s.compose_file) els.compose_file.value = s.compose_file;
-          syncRuntimeFields();
-          const pill = $('#dp-preset-pill');
-          const matchedLabel = DEPLOY_PRESETS[s.project_type]?.label[vpsEnglish ? 1 : 0];
-          if (pill && matchedLabel) pill.textContent = '✓ ' + vt('Nhận diện:', 'Detected:') + ' ' + matchedLabel;
-          if (s.env_example_keys?.length && !els.env_content.value.trim()) {
-            els.env_content.value = s.env_example_keys.map(k => `${k}=`).join('\n');
-          }
+          applyDetectedSuggestion(s);
           banner.innerHTML = `✓ ${vt('Nhận diện:', 'Detected:')} <strong>${escapeHTML(s.framework)}</strong> · ${escapeHTML(s.package_manager)} → ${escapeHTML(s.runtime_mode)}`
             + (s.has_dockerfile ? ` · Dockerfile` : '')
             + (s.has_compose ? ` · Compose` : '')
             + (installedTools.length ? `<br><small>${vt('Công cụ sẵn có:', 'Installed tools:')} ${escapeHTML(installedTools.join(', '))}</small>` : '');
         } else {
+          renderPortHint();
           banner.innerHTML = (res.exists ? vt('Thư mục hiện chưa có tệp cấu hình để nhận diện.', 'Directory has no recognized manifest yet.') : vt('Thư mục chưa tồn tại (sẽ tự tạo khi deploy).', 'Directory does not exist yet (will be created on deploy).'))
             + (installedTools.length ? `<br><small>${vt('Công cụ sẵn có:', 'Installed tools:')} ${escapeHTML(installedTools.join(', '))}</small>` : '');
         }
@@ -1240,19 +1364,31 @@ async function deployPage(view, path, rev) {
         if (upStatus.isConnected) upStatus.textContent = vt('Đang tải lên… ', 'Uploading… ') + pct + '%';
       });
       currentUploadId = info.id;
+      if (info.suggestion && !cmdsEditedByUser) {
+        applyDetectedSuggestion(info.suggestion);
+      }
       if (upStatus.isConnected) {
-        upStatus.textContent = `✓ ${info.id} · ${info.file_count} files` + (info.has_single_root ? ` (root: ${info.single_root})` : '');
+        upStatus.textContent = `✓ ${info.id} · ${info.file_count} files`
+          + (info.has_single_root ? ` (root: ${info.single_root})` : '')
+          + (info.suggestion ? ` · ${vt('Nhận diện:', 'Detected:')} ${info.suggestion.framework}` : '');
       }
     };
     fInput.onchange = () => {
-      if (fInput.files[0]) handleUpload(fInput.files[0], fInput.files[0].name).catch(e => {upStatus.textContent = '✗ ' + e.message;});
+      const file = fInput.files[0];
+      fInput.value = '';
+      if (file) handleUpload(file, file.name).catch(e => {upStatus.textContent = '✗ ' + e.message;});
     };
-    dBtn.onclick = () => dInput.click();
+    dBtn.onclick = () => {
+      dInput.value = '';
+      dInput.click();
+    };
     dInput.onchange = async () => {
-      if (!dInput.files.length) return;
+      const pickedFiles = Array.from(dInput.files || []);
+      dInput.value = '';
+      if (!pickedFiles.length) return;
       try {
         upStatus.textContent = vt('Đang đóng gói thư mục…', 'Packing folder…');
-        const packed = await buildTarBlobFromFiles(dInput.files, $('#dp-up-skip').checked);
+        const packed = await buildTarBlobFromFiles(pickedFiles, $('#dp-up-skip').checked);
         await handleUpload(packed.blob, 'folder-upload.tar');
       } catch (err) {
         if (upStatus.isConnected) upStatus.textContent = '✗ ' + err.message;

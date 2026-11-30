@@ -334,8 +334,8 @@ def register(app):
     @app.post("/api/vps/machines/{ident}/password",status_code=202)
     def password_change(ident: str,body: PasswordChange):
         machine=record("machines",ident)
-        if machine["mode"]!="ssh" or machine["user"]=="root" or machine.get("ssh_auth","key")!="key":
-            raise HTTPException(422,"Chọn hồ sơ SSH key của tài khoản thường có sudo.")
+        if machine["mode"]!="ssh":
+            raise HTTPException(422,"Chỉ hỗ trợ đặt mật khẩu cho máy kết nối SSH.")
         return queue_job(ident,"password",body,machine)
 
     @app.post("/api/vps/machines/{ident}/hostname",status_code=202)
@@ -940,38 +940,39 @@ def register(app):
         machine = record("machines", ident)
         apps = [a for a in app.state.store.all("vps-apps") if a.get("machine_id") == ident]
         statuses = {}
+        used_ports = []
         status_error = ""
-        if apps:
-            try:
-                res = worker(
-                    machine,
-                    "deploy-status",
-                    {
-                        "apps": [
-                            {
-                                "id": a["id"],
-                                "runtime_mode": a.get("runtime_mode", "none"),
-                                "service_name": a.get("service_name", ""),
-                                "target_dir": a.get("target_dir", ""),
-                                "output_dir": a.get("output_dir", "."),
-                                "compose_file": a.get("compose_file", "compose.yaml"),
-                                "run_user": a.get("run_user", ""),
-                                "port": a.get("port", 3000),
-                            }
-                            for a in apps
-                        ]
-                    },
-                    lambda _: None,
-                )
-                statuses = res.get("statuses") or {}
-            except (OSError, ValueError, RuntimeError) as exc:
-                status_error = str(exc)
+        try:
+            res = worker(
+                machine,
+                "deploy-status",
+                {
+                    "apps": [
+                        {
+                            "id": a["id"],
+                            "runtime_mode": a.get("runtime_mode", "none"),
+                            "service_name": a.get("service_name", ""),
+                            "target_dir": a.get("target_dir", ""),
+                            "output_dir": a.get("output_dir", "."),
+                            "compose_file": a.get("compose_file", "compose.yaml"),
+                            "run_user": a.get("run_user", ""),
+                            "port": a.get("port", 3000),
+                        }
+                        for a in apps
+                    ]
+                },
+                lambda _: None,
+            )
+            statuses = res.get("statuses") or {}
+            used_ports = res.get("used_ports") or []
+        except (OSError, ValueError, RuntimeError) as exc:
+            status_error = str(exc)
         items = []
         for rec in apps:
             pub = deploy_service.public_app_record(rec)
             pub["live"] = statuses.get(rec["id"]) or {"state": "unknown", "detail": status_error or "Chưa kiểm tra"}
             items.append(pub)
-        return {"apps": items, "status_error": status_error}
+        return {"apps": items, "used_ports": used_ports, "status_error": status_error}
 
     @app.get("/api/vps/apps/{app_id}/env")
     def deploy_read_env(app_id: str):

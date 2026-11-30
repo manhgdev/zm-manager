@@ -68,11 +68,13 @@ async function previewVps(path,data){
         return {
           exists:true,is_dir:true,empty:false,is_git:true,git_remote:'https://github.com/demo/next-shop.git',git_branch:'main',git_commit:'9f2c1a4',has_env:true,
           tools:{git:'2.43.0',node:'v22.14.0',npm:'10.9.2',bun:'1.2.4',yarn:'1.22.22',pnpm:'10.4.1',pm2:'5.4.3',docker:'28.0.1',compose:'2.33.1',python3:'3.12.3',php:'8.3.6',composer:'2.8.5',go:'go1.23.6',cargo:'1.85.0',rustc:'1.85.0',deno:'2.2.4',java:'21.0.6',dotnet:'8.0.406',ruby:'3.3.7',nginx:'1.24.0',unzip:'6.0'},
+          used_ports:[{port:22,process:'sshd'},{port:80,process:'nginx'},{port:443,process:'nginx'},{port:3000,process:'node'},{port:5173,process:'bun'},{port:8080,process:'axum_gateway'},{port:27017,process:'mongod'}],
           suggestion:{project_type:'node_ssr',package_manager:'pnpm',runtime_mode:'pm2',install_cmd:'pnpm install',build_cmd:'pnpm run build',start_cmd:'pnpm run start',output_dir:'.',port:3000,nginx_kind:'proxy',framework:'Next.js SSR',has_dockerfile:true,has_compose:false,env_example_keys:['NODE_ENV','PORT','MONGODB_URI']}
         };
       }
       case machine+'/apps':return {
         status_error:'',
+        used_ports:[{port:22,process:'sshd'},{port:80,process:'nginx'},{port:443,process:'nginx'},{port:3000,process:'node'},{port:5173,process:'bun'},{port:8080,process:'axum_gateway'},{port:27017,process:'mongod'}],
         apps:[
           {id:'demo-api',machine_id:'demo',name:'api-express-v2',service_name:'zm-app-api-express-demo01',target_dir:'/var/www/api-express',source_type:'git',git_url:'https://github.com/zm-demo/api-express.git',git_branch:'main',last_commit:'9f2c1a4',project_type:'node_ssr',package_manager:'pnpm',runtime_mode:'pm2',install_cmd:'pnpm install',build_cmd:'pnpm run build',start_cmd:'pnpm run start',output_dir:'.',port:3000,nginx_domain:'api.example.test',env_count:4,has_git_token:false,live:{state:'running',detail:'PM2 · online (restarts: 0)',dir_exists:true,port_listening:true,git_commit:'9f2c1a4'}},
           {id:'demo-rust',machine_id:'demo',name:'rust-axum-gateway',service_name:'zm-app-rust-axum-demo06',target_dir:'/opt/rust-axum-gateway',source_type:'git',git_url:'https://github.com/zm-demo/rust-axum.git',git_branch:'main',last_commit:'b3e7c90',project_type:'rust',package_manager:'cargo',runtime_mode:'systemd',install_cmd:'cargo fetch',build_cmd:'cargo build --release',start_cmd:'./target/release/axum_gateway',output_dir:'.',port:8080,nginx_domain:'rust.example.test',env_count:3,has_git_token:false,live:{state:'running',detail:'systemd · active (running) · PID 3190',dir_exists:true,port_listening:true,git_commit:'b3e7c90'}},

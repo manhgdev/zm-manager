@@ -8,6 +8,20 @@ const escapeHTML=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 let csrf='',currentAuth=null,revision=0,selectedJob=sessionStorage.getItem('vps-selected-job')||'',onConfirm;
 const previewMode=localStorage.getItem('mongo-manager-demo')==='true';
 const vpsGetCache=new Map();
+const _vpsScriptCache=new Map();
+function ensureVpsScript(file){
+  if(_vpsScriptCache.has(file))return _vpsScriptCache.get(file);
+  const appTag=document.querySelector('script[src*="/vps/static/app.js"]');
+  const ver=appTag?new URL(appTag.src,location.href).search:'';
+  const p=new Promise((resolve,reject)=>{
+    const s=document.createElement('script');
+    s.src='/vps/static/'+file+ver;s.async=false;
+    s.onload=resolve;s.onerror=()=>{_vpsScriptCache.delete(file);reject(new Error('Không tải được '+file));};
+    document.head.append(s);
+  });
+  _vpsScriptCache.set(file,p);
+  return p;
+}
 async function api(path,data,method){
   if(previewMode && path!=='vps/catalog' && path.startsWith('vps/'))return previewVps(path,data);
   const verb=method||(data?'POST':'GET');
@@ -316,7 +330,7 @@ async function render(){
   try{
     if(section==='git'){await gitPage(view,path,rev);return;}
     if(section==='docker'){await dockerPage(view,path,rev);return;}
-    if(section==='deploy'){await deployPage(view,path,rev);return;}
+    if(section==='deploy'){await ensureVpsScript('deploy.js');if(rev!==revision)return;await deployPage(view,path,rev);return;}
     if(section==='servers'){await serversPage(view,path,rev);return;}
     if(section==='firewall'){await firewallPage(view,path,rev);return;}
     if(section==='terminal'){await terminalPage(view,path,rev);return;}

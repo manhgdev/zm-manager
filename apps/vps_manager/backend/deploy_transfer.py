@@ -3,14 +3,31 @@ from __future__ import annotations
 
 import re
 import tarfile
+import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
+
+from . import deploy_worker
 
 UPLOAD_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{1,128}$")
 ALLOWED_SUFFIXES = (".tar.gz", ".tgz", ".tar", ".zip")
 MAX_ARCHIVE_ENTRIES = 60_000
 MAX_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
+MAX_MANIFEST_BYTES = 262_144
+MANIFEST_NAMES = {
+    "package.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
+    "next.config.js", "next.config.mjs", "next.config.ts", "angular.json",
+    "composer.json", "artisan", "requirements.txt", "pyproject.toml", "manage.py",
+    "go.mod", "Cargo.toml", "Trunk.toml", "deno.json", "deno.jsonc",
+    "pom.xml", "build.gradle", "build.gradle.kts", "gradlew",
+    "Gemfile", "_config.yml", "mkdocs.yml", "hugo.toml", "hugo.yaml", "hugo.json",
+    "Dockerfile", "dockerfile", "compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml",
+    "ecosystem.config.js", "ecosystem.config.cjs", "ecosystem.config.mjs",
+    "index.html", "main.ts", "server.ts", "app.ts", "mod.ts", "main.js",
+    ".env.example", ".env.sample",
+}
+NESTED_MANIFESTS = {("public", "index.php"), ("bin", "rails"), ("app", "main.py"), ("dist", "index.html"), ("build", "index.html")}
 
 
 def archive_suffix(filename: str) -> str:
@@ -64,6 +81,44 @@ def _detect_single_root(top_entries: list[tuple[str, bool]]) -> tuple[bool, str]
     return True, root_name
 
 
+def _is_detect_candidate(rel_parts: tuple[str, ...]) -> bool:
+    if len(rel_parts) == 1:
+        name = rel_parts[0]
+        return name in MANIFEST_NAMES or name.endswith((".csproj", ".php"))
+    if len(rel_parts) == 2:
+        return rel_parts in NESTED_MANIFESTS
+    return False
+
+
+def _collect_manifest_sample(samples: list, rel_parts: tuple[str, ...], size: int, is_symlink: bool, read_fn) -> None:
+    if is_symlink or int(size or 0) > MAX_MANIFEST_BYTES or len(rel_parts) > 3:
+        return
+    cand_tail = rel_parts[1:] if len(rel_parts) >= 2 else rel_parts
+    if _is_detect_candidate(rel_parts) or _is_detect_candidate(cand_tail):
+        data = read_fn()
+        if data is not None:
+            samples.append((rel_parts, data))
+
+
+def _detect_suggestion_from_samples(samples: list[tuple[tuple[str, ...], bytes]], single_root: str) -> dict | None:
+    picked: list[tuple[tuple[str, ...], bytes]] = []
+    for parts, data in samples:
+        sub = parts[1:] if single_root and parts and parts[0] == single_root else parts
+        if sub and _is_detect_candidate(sub):
+            picked.append((sub, data))
+    if not picked:
+        return None
+    with tempfile.TemporaryDirectory(prefix="zm-arc-detect-") as tmpdir:
+        root = Path(tmpdir).resolve()
+        for sub, data in picked:
+            dest = root.joinpath(*sub).resolve()
+            if not dest.is_relative_to(root):
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        return deploy_worker.detect_from_files(root)
+
+
 def inspect_archive(archive_path: Path) -> dict:
     """Validate an uploaded archive (.zip, .tar.gz, .tgz, .tar) and summarize its structure."""
     if not archive_path.is_file():
@@ -72,6 +127,7 @@ def inspect_archive(archive_path: Path) -> dict:
     file_count = 0
     total_size = 0
     top_entries: list[tuple[str, bool]] = []
+    samples: list[tuple[tuple[str, ...], bytes]] = []
 
     if suffix == ".zip":
         try:
@@ -94,6 +150,7 @@ def inspect_archive(archive_path: Path) -> dict:
                     is_dir = info.is_dir()
                     if not is_dir:
                         file_count += 1
+                        _collect_manifest_sample(samples, rel.parts, info.file_size, is_symlink, lambda: zf.read(info))
                     top_entries.append((rel.parts[0], True if len(rel.parts) > 1 else is_dir))
         except zipfile.BadZipFile as exc:
             raise ValueError(f"Tệp ZIP không hợp lệ: {exc}") from None
@@ -122,12 +179,20 @@ def inspect_archive(archive_path: Path) -> dict:
                         raise ValueError("Kích thước giải nén vượt quá giới hạn cho phép (2 GiB).")
                     if member.isfile():
                         file_count += 1
+                        _collect_manifest_sample(
+                            samples,
+                            rel.parts,
+                            member.size,
+                            False,
+                            lambda: (f := tar.extractfile(member)) and f.read(),
+                        )
                     top_entries.append((rel.parts[0], True if len(rel.parts) > 1 else member.isdir()))
         except (tarfile.TarError, EOFError, OSError) as exc:
             raise ValueError(f"Tệp archive không hợp lệ: {exc}") from None
         fmt = "tar.gz" if suffix in {".tar.gz", ".tgz"} else "tar"
 
     has_single_root, single_root = _detect_single_root(top_entries)
+    suggestion = _detect_suggestion_from_samples(samples, single_root if has_single_root else "")
     return {
         "id": archive_path.name,
         "size": archive_path.stat().st_size,
@@ -136,4 +201,5 @@ def inspect_archive(archive_path: Path) -> dict:
         "uncompressed_size": total_size,
         "has_single_root": has_single_root,
         "single_root": single_root,
+        "suggestion": suggestion,
     }

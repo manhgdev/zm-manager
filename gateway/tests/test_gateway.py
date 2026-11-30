@@ -111,6 +111,7 @@ def test_seo_metadata_and_fast_cache_headers(tmp_path):
         assert 'property="og:title"' in vps_html.text
         assert 'rel="canonical" href="http://127.0.0.1/vps/"' in vps_html.text
         assert "xterm.min.js" not in vps_html.text
+        assert "deploy.js" not in vps_html.text
         assert "?v=16" not in vps_html.text
 
         login_html = client.get("/login")

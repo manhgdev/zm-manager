@@ -1,17 +1,18 @@
 const vt=(vi,en)=>vpsEnglish?en:vi;
 
 async function accountDialog(){
-  const path=endpoint(), rev=revision, btn=$('#account')||$('#settings-account'), orig=btn?.textContent;
+  const path=endpoint(), rev=revision, btn=$('#account')||$('#settings-account'), orig=btn?.innerHTML;
   if(btn){btn.disabled=true;btn.textContent=vt('Đang tải…','Loading…');}
   let state;
   try{state=await api(path+'/account');}
-  finally{if(btn){btn.disabled=false;if(orig)btn.textContent=orig;}}
+  finally{if(btn){btn.disabled=false;if(orig)btn.innerHTML=orig;}}
   if(rev!==revision)return;
   const target=state.user+'@'+state.host+':'+state.port;
-  const canChange=state.sudo&&state.user!=='root'&&state.auth==='key';
+  const isRoot=state.user==='root';
+  const canChange=Boolean(state.sudo);
   const fields='<p><strong>'+escapeHTML(target)+'</strong> · '+escapeHTML(state.auth)+'</p><p>sudo -n · '+(state.sudo?'✓':'—')+'　 SSH PasswordAuthentication · '+escapeHTML(state.password||'—')+'</p>';
-  if(!canChange){modal('Tài khoản & SSH',fields+'<p>Chọn user thường dùng SSH key và có quyền sudo -n để đặt mật khẩu.</p>',async()=>{});return;}
-  modal('Tài khoản & SSH',fields+'<div class="form-grid"><label class="field">Mật khẩu Linux mới<input name="password" type="password" autocomplete="new-password" required></label><label class="field">Nhập lại mật khẩu<input name="repeat" type="password" autocomplete="new-password" required></label></div><p><label><input id="show-secret" type="checkbox"> Hiện mật khẩu</label></p><p><label><input name="enable" type="checkbox"> Cho phép user này đăng nhập SSH bằng mật khẩu</label></p><p><label><input name="set_root" type="checkbox"> '+vt('Đặt mật khẩu này cho cả root (và cho phép SSH root nếu bật ở trên)','Also set this password for root (and allow root SSH if enabled above)')+'</label></p>',async form=>{
+  if(!canChange){modal('Tài khoản & SSH',fields+'<p>'+vt('Tài khoản SSH hiện tại chưa có quyền root hoặc sudo -n để đặt mật khẩu.','Current SSH user lacks root or sudo -n privileges to set passwords.')+'</p>',async()=>{});return;}
+  modal('Tài khoản & SSH',fields+'<div class="form-grid"><label class="field">Mật khẩu Linux mới<input name="password" type="password" autocomplete="new-password" required></label><label class="field">Nhập lại mật khẩu<input name="repeat" type="password" autocomplete="new-password" required></label></div><p><label><input id="show-secret" type="checkbox"> Hiện mật khẩu</label></p><p><label><input name="enable" type="checkbox"> '+(isRoot?vt('Cho phép root đăng nhập SSH bằng mật khẩu','Allow root SSH password login'):vt('Cho phép user này đăng nhập SSH bằng mật khẩu','Allow SSH password login for this user'))+'</label></p>'+(isRoot?'':'<p><label><input name="set_root" type="checkbox"> '+vt('Đặt mật khẩu này cho cả root (và cho phép SSH root nếu bật ở trên)','Also set this password for root (and allow root SSH if enabled above)')+'</label></p>'),async form=>{
     if(form.get('password')!==form.get('repeat'))throw new Error('Hai mật khẩu chưa khớp.');
     await submit('password',{password:form.get('password'),enable:form.has('enable'),set_root:form.has('set_root')});
   });
@@ -110,48 +111,127 @@ function showMongoUpgradeJob(initialJob){
     },2000);
   }
 }
+function showMultiUbuntuUpgradeJobs(initialJobs){
+  let jobs=initialJobs.slice(),timer=null;
+  const statusMap={queued:vt('Đang chờ','Queued'),running:vt('Đang chạy','Running'),succeeded:vt('Hoàn tất','Completed'),failed:vt('Có lỗi','Failed'),interrupted:vt('Gián đoạn','Interrupted')};
+  const renderAll=()=>{
+    const body='<div class="upgrade-form" style="display:grid;gap:10px;max-height:58vh;overflow:auto">'+jobs.map((job,idx)=>{
+      const up=job.upgrade_progress||{};
+      const pct=Number.isFinite(up.percent)?Math.max(0,Math.min(100,up.percent)):null;
+      const tone=job.status==='succeeded'?'#15803d':job.status==='failed'?'#b91c1c':'#1f3f2e';
+      const detail=job.error?`<small style="color:#b91c1c;display:block;margin-top:4px">${escapeHTML(job.error)}</small>`:(up.ssh_waiting?`<small style="color:#92400e;display:block;margin-top:4px">${escapeHTML(vt('Đang chờ VPS khởi động lại và mở lại SSH…','Waiting for VPS reboot and SSH reconnect…'))}</small>`:'');
+      return `<div style="border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:#fafcfb">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <strong>${escapeHTML(job.target||'VPS')}</strong>
+          <span style="font-size:11.5px;font-weight:600;color:${tone}">${escapeHTML(statusMap[job.status]||job.status)}${up.phase?' · '+escapeHTML(up.phase):''}${pct!==null?' ('+pct.toFixed(0)+'%)':''}</span>
+        </div>
+        ${pct!==null?`<progress max="100" value="${pct}" style="width:100%;margin-top:6px"></progress>`:''}
+        ${detail}
+        <div style="margin-top:6px;display:flex;justify-content:flex-end"><button type="button" class="button small multi-up-log" data-idx="${idx}">${vt('Chi tiết / Log','Details / Log')}</button></div>
+      </div>`;
+    }).join('')+'</div>';
+    modal(vt('Tiến trình nâng cấp Ubuntu (','Ubuntu Upgrade Progress (')+jobs.length+' VPS)',body,async()=>{});
+    setTimeout(()=>{
+      const sub=$('#popup [type=submit]');if(sub)sub.textContent=vt('Đóng','Close');
+      for(const b of document.querySelectorAll('.multi-up-log')){
+        b.onclick=()=>{const j=jobs[Number(b.dataset.idx)];if(j){if(timer)clearInterval(timer);showMongoUpgradeJob(j);}};
+      }
+    },0);
+  };
+  renderAll();
+  timer=setInterval(async()=>{
+    if(!$('dialog')?.open){clearInterval(timer);return;}
+    const active=jobs.filter(j=>['queued','running'].includes(j.status));
+    if(!active.length){clearInterval(timer);vpsGetCache.clear();return;}
+    await Promise.allSettled(jobs.map(async(j,i)=>{
+      if(!['queued','running'].includes(j.status))return;
+      try{jobs[i]=await mongoUpgradeApi('jobs/'+encodeURIComponent(j.id));}catch{}
+    }));
+    if($('dialog')?.open)renderAll();
+  },2500);
+}
+
 async function openVpsUpgradeModal(info){
-  const machineId=$('#hosts').value;
+  const curId=$('#hosts').value;
   const hostName=info?.host||$('#hosts').selectedOptions[0]?.textContent||'VPS';
   const subText=[info?.ssh_host||(info?.mode==='local'?'127.0.0.1':''),info?.os,info?.arch].filter(Boolean).join(' · ');
-  try{
-    const active=await mongoUpgradeApi('machines/'+encodeURIComponent(machineId)+'/active-upgrade?action=ubuntu_upgrade');
-    if(active){showMongoUpgradeJob(active);return;}
-  }catch{}
   let ltsMap={jammy:'22.04',noble:'24.04',resolute:'26.04'};
   try{const rel=await mongoUpgradeApi('releases');if(rel?.lts)ltsMap=rel.lts;}catch{}
   const opts=[`<option value="auto">${vt('Bản LTS kế tiếp (khuyên dùng)','Next LTS release (recommended)')}</option>`,
     ...Object.entries(ltsMap).filter(([,ver])=>parseFloat(ver)>=20.04).map(([code,ver])=>`<option value="${escapeHTML(code)}">Ubuntu ${escapeHTML(ver)} LTS</option>`)].join('');
+  const choicesHtml=typeof machineChoices==='function'?machineChoices(false):'';
   modal(vt('Nâng cấp Ubuntu','Upgrade Ubuntu'),
     `<div class="upgrade-form"><div class="form-grid">
       <div class="upgrade-host"><strong>${escapeHTML(hostName)}</strong>${subText?`<span>${escapeHTML(subText)}</span>`:''}</div>
+      ${choicesHtml}
       <label class="field">${vt('Ubuntu đích','Target Ubuntu')}<select name="target">${opts}</select>
         <small>${vt('Hệ thống sẽ kiểm tra phiên bản Ubuntu, APT, dung lượng và lộ trình nâng trước khi thực thi.','System checks current Ubuntu, APT, disk space and upgrade path before running.')}</small>
       </label>
     </div></div>`,
     async form=>{
       const target=String(form.get('target')||'auto');
-      const plan=await mongoUpgradeApi('plans',{action:'ubuntu_upgrade',machine_id:machineId,profile_id:'',params:{target}});
-      const u=plan.ubuntu||{};
-      const rows=[
-        [vt('Ubuntu hiện tại','Current Ubuntu'),u.os||info?.os||'—'],
-        [vt('Kiến trúc CPU','CPU architecture'),u.arch||info?.arch||'—'],
-        ...(u.version||u.series?[[u.version?vt('MongoDB đã cài','Installed MongoDB'):vt('MongoDB dự định cài','Planned MongoDB'),u.version||u.series]]:[]),
-        ...(u.service_state?[[vt('Trạng thái dịch vụ','Service status'),u.service_state]]:[]),
-        [vt('Lộ trình Ubuntu','Ubuntu release path'),u.route||vt('Đã ở bản mới nhất / Chưa xác minh','Up to date / Unverified')],
-      ].map(([k,v])=>`<div class="review-row"><span>${escapeHTML(k)}</span><strong>${escapeHTML(v)}</strong></div>`).join('');
-      const canRun=!u.blocked&&Array.isArray(u.path)&&u.path.length>0;
-      const noticesHtml=(plan.notices||[]).length?`<div class="callout${u.blocked?' error':''}">${plan.notices.map(escapeHTML).join('<br>')}</div>`:'';
-      const confirmHtml=canRun?`<label class="field checkbox"><input type="checkbox" name="backup_confirmed" required> ${vt('Tôi đã có bản sao lưu có thể phục hồi','I have a recoverable backup')}</label>`:'';
-      modal(vt('Ubuntu trên ','Ubuntu on ')+escapeHTML(plan.target||hostName),
-        `<div class="upgrade-form"><div class="form-grid"><div class="review-params">${rows}</div>${noticesHtml}${confirmHtml}</div></div>`,
+      const picked=form.getAll('machines').filter(Boolean);
+      const ids=picked.length?picked:[curId].filter(Boolean);
+      if(!ids.length)throw new Error(vt('Chọn ít nhất một máy chủ.','Select at least one server.'));
+      if(ids.length===1){
+        const mId=ids[0];
+        const active=await mongoUpgradeApi('machines/'+encodeURIComponent(mId)+'/active-upgrade?action=ubuntu_upgrade').catch(()=>null);
+        if(active){showMongoUpgradeJob(active);return false;}
+        const mName=window.vpsHostsById?.get(mId)?.name||hostName;
+        const plan=await mongoUpgradeApi('plans',{action:'ubuntu_upgrade',machine_id:mId,profile_id:'',params:{target}});
+        const u=plan.ubuntu||{};
+        const rows=[
+          [vt('Ubuntu hiện tại','Current Ubuntu'),u.os||(mId===curId?info?.os:'')||'—'],
+          [vt('Kiến trúc CPU','CPU architecture'),u.arch||(mId===curId?info?.arch:'')||'—'],
+          ...(u.version||u.series?[[u.version?vt('MongoDB đã cài','Installed MongoDB'):vt('MongoDB dự định cài','Planned MongoDB'),u.version||u.series]]:[]),
+          ...(u.service_state?[[vt('Trạng thái dịch vụ','Service status'),u.service_state]]:[]),
+          [vt('Lộ trình Ubuntu','Ubuntu release path'),u.route||vt('Đã ở bản mới nhất / Chưa xác minh','Up to date / Unverified')],
+        ].map(([k,v])=>`<div class="review-row"><span>${escapeHTML(k)}</span><strong>${escapeHTML(v)}</strong></div>`).join('');
+        const canRun=!u.blocked&&Array.isArray(u.path)&&u.path.length>0;
+        const noticesHtml=(plan.notices||[]).length?`<div class="callout${u.blocked?' error':''}">${plan.notices.map(escapeHTML).join('<br>')}</div>`:'';
+        const confirmHtml=canRun?`<label class="field checkbox"><input type="checkbox" name="backup_confirmed" required> ${vt('Tôi đã có bản sao lưu có thể phục hồi','I have a recoverable backup')}</label>`:'';
+        modal(vt('Ubuntu trên ','Ubuntu on ')+escapeHTML(plan.target||mName),
+          `<div class="upgrade-form"><div class="form-grid"><div class="review-params">${rows}</div>${noticesHtml}${confirmHtml}</div></div>`,
+          async f2=>{
+            if(!canRun)return;
+            const job=await mongoUpgradeApi('jobs',{plan_id:plan.id,confirmation:'',backup_confirmed:!!f2.get('backup_confirmed')});
+            showMongoUpgradeJob(job);
+            return false;
+          });
+        setTimeout(()=>{const sub=$('#popup [type=submit]');if(sub)sub.textContent=canRun?vt('Nâng Ubuntu','Upgrade Ubuntu'):vt('Đóng','Close');},0);
+        return false;
+      }
+      const checked=await Promise.all(ids.map(async mId=>{
+        const m=window.vpsHostsById?.get(mId)||{id:mId,name:mId};
+        try{
+          const active=await mongoUpgradeApi('machines/'+encodeURIComponent(mId)+'/active-upgrade?action=ubuntu_upgrade').catch(()=>null);
+          if(active)return {m,active};
+          const plan=await mongoUpgradeApi('plans',{action:'ubuntu_upgrade',machine_id:mId,profile_id:'',params:{target}});
+          const u=plan.ubuntu||{};
+          const ready=!u.blocked&&Array.isArray(u.path)&&u.path.length>0;
+          return {m,plan,u,ready};
+        }catch(err){return {m,error:err.message};}
+      }));
+      const runnable=checked.filter(x=>x.ready&&x.plan);
+      const summaryRows=checked.map(x=>{
+        const badge=typeof hostOsBadge==='function'?hostOsBadge(x.m,'xs'):'';
+        let statusHtml='';
+        if(x.active)statusHtml=`<span class="badge warn">${escapeHTML(vt('Đang nâng cấp','Upgrading'))}</span>`;
+        else if(x.error)statusHtml=`<span class="badge error">${escapeHTML(x.error)}</span>`;
+        else if(x.ready)statusHtml=`<span class="badge success">${escapeHTML(x.u.route||vt('Sẵn sàng','Ready'))}</span>`;
+        else statusHtml=`<span class="badge">${escapeHTML((x.plan?.notices||[])[0]||vt('Không cần / Bị chặn','Skipped / Blocked'))}</span>`;
+        return `<div class="review-row" style="align-items:center"><span style="display:flex;align-items:center;gap:6px">${badge}<strong>${escapeHTML(x.m.name)}</strong> <small style="color:var(--muted)">${escapeHTML(x.u?.os||'')}</small></span><span>${statusHtml}</span></div>`;
+      }).join('');
+      const confirmHtml=runnable.length?`<label class="field checkbox" style="margin-top:8px"><input type="checkbox" name="backup_confirmed" required> ${vt('Tôi đã có bản sao lưu có thể phục hồi','I have a recoverable backup')}</label>`:'';
+      modal(vt('Kiểm tra nâng cấp Ubuntu (','Ubuntu Upgrade Plan (')+runnable.length+'/'+checked.length+' VPS)',
+        `<div class="upgrade-form"><div class="review-params" style="max-height:48vh;overflow:auto">${summaryRows}</div>${confirmHtml}</div>`,
         async f2=>{
-          if(!canRun)return;
-          const job=await mongoUpgradeApi('jobs',{plan_id:plan.id,confirmation:'',backup_confirmed:!!f2.get('backup_confirmed')});
-          showMongoUpgradeJob(job);
+          if(!runnable.length)return;
+          const started=await Promise.all(runnable.map(x=>mongoUpgradeApi('jobs',{plan_id:x.plan.id,confirmation:'',backup_confirmed:!!f2.get('backup_confirmed')})));
+          showMultiUbuntuUpgradeJobs(started);
           return false;
         });
-      setTimeout(()=>{const sub=$('#popup [type=submit]');if(sub)sub.textContent=canRun?vt('Nâng Ubuntu','Upgrade Ubuntu'):vt('Đóng','Close');},0);
+      setTimeout(()=>{const sub=$('#popup [type=submit]');if(sub)sub.textContent=runnable.length?(vt('Nâng Ubuntu (','Upgrade Ubuntu (')+runnable.length+' VPS)'):vt('Đóng','Close');},0);
       return false;
     });
   const sub=$('#popup [type=submit]');
@@ -195,6 +275,7 @@ function overviewPage(view,info,path,{live=true}={}){
   if(!hostnameChanges.get(path)?.running && hostnameChanges.get(path)?.name!==info.host)hostnameChanges.delete(path);
   hostnameControls(view,path);
   if($('#ov-upgrade-vps'))$('#ov-upgrade-vps').onclick=()=>openVpsUpgradeModal(info);
+  if($('#account'))$('#account').onclick=()=>accountDialog().catch(err=>modal(vt('Tài khoản & SSH','Account & SSH'),'<p>'+escapeHTML(err.message)+'</p>',async()=>{}));
   const row=(title,value,job)=>`<${job?'button type="button" data-job="'+escapeHTML(job)+'"':'div'} class="overview-row"><strong>${escapeHTML(title)}</strong><span>${escapeHTML(value)}</span></${job?'button':'div'}>`;
   const renderProcs=list=>{
     if(!list.length)return escapeHTML(vt('Không có dữ liệu tiến trình.','No process data available.'));

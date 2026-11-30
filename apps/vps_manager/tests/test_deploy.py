@@ -1264,4 +1264,296 @@ def test_real_local_subprocess_worker_ipc_end_to_end(tmp_path, monkeypatch):
         assert not target_dir.exists()
 
 
+def test_probe_used_ports_and_api_port_visibility(tmp_path, monkeypatch):
+    import socket
+    import subprocess as sp
+    import apps.vps_manager.backend.app as module
+
+    # 1. Verify Linux `ss -H -ltnp` parsing
+    ss_out = (
+        'LISTEN 0 4096 127.0.0.1:3000 0.0.0.0:* users:(("node",pid=101,fd=20))\n'
+        'LISTEN 0 511 *:80 0.0.0.0:* users:(("nginx",pid=102,fd=6))\n'
+        'LISTEN 0 4096 [::1]:8080 [::]:* users:(("axum_gateway",pid=103,fd=12))\n'
+    )
+    monkeypatch.setattr(deploy_worker.shutil, "which", lambda cmd: "/usr/bin/ss" if cmd == "ss" else None)
+    monkeypatch.setattr(deploy_worker.subprocess, "run", lambda *a, **k: sp.CompletedProcess(a[0], 0, ss_out, ""))
+    parsed_ss = deploy_worker.probe_used_ports()
+    assert parsed_ss == [
+        {"port": 80, "process": "nginx"},
+        {"port": 3000, "process": "node"},
+        {"port": 8080, "process": "axum_gateway"},
+    ]
+
+    # 2. Real listening socket probe on host (without mocking)
+    monkeypatch.undo()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        bound_port = int(srv.getsockname()[1])
+        live_ports = {item["port"] for item in deploy_worker.probe_used_ports()}
+        if deploy_worker.shutil.which("ss") or deploy_worker.shutil.which("lsof"):
+            assert bound_port in live_ports
+
+    # 3. API returns used_ports from both /apps (even when apps == []) and /deploy/inspect
+    def fake_worker(machine, action, params, emit):
+        if action == "deploy-status":
+            return {"statuses": {}, "used_ports": [{"port": 3000, "process": "node"}, {"port": 27017, "process": "mongod"}]}
+        if action == "deploy-inspect":
+            return {
+                "exists": False,
+                "is_dir": False,
+                "empty": True,
+                "is_git": False,
+                "git_remote": "",
+                "git_branch": "",
+                "git_commit": "",
+                "has_env": False,
+                "tools": {"git": "2.43.0"},
+                "used_ports": [{"port": 3000, "process": "node"}, {"port": 8080, "process": "cargo-app"}],
+                "suggestion": None,
+            }
+        return {"ok": True}
+
+    monkeypatch.setattr(module, "worker", fake_worker)
+    with TestClient(create_app(tmp_path / "data"), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()
+        headers = {"X-CSRF-Token": auth["csrf"]}
+        ident = client.post("/api/vps/machines", json={"name": "PortVPS", "mode": "local"}, headers=headers).json()["id"]
+
+        apps_res = client.get(f"/api/vps/machines/{ident}/apps")
+        assert apps_res.status_code == 200
+        assert apps_res.json()["used_ports"] == [{"port": 3000, "process": "node"}, {"port": 27017, "process": "mongod"}]
+
+        insp_res = client.get(f"/api/vps/machines/{ident}/deploy/inspect", params={"path": ""})
+        assert insp_res.status_code == 200
+        assert {"port": 8080, "process": "cargo-app"} in insp_res.json()["used_ports"]
+
+
+def test_real_upload_zip_and_browser_folder_tar_deploy_and_run_app(tmp_path, monkeypatch):
+    import getpass
+    import re
+    import shutil
+    import subprocess as sp
+    import sys
+    from shared.manager_core import transport
+    import apps.vps_manager.backend.app as module
+
+    user = getpass.getuser()
+
+    if not shutil.which("node"):
+        pytest.skip("node not installed")
+
+    # 1. Generate real folder .tar using the exact JS buildTarBlobFromFiles implementation from deploy.js
+    deploy_js_path = Path(__file__).resolve().parents[1] / "frontend" / "deploy.js"
+    js_src = deploy_js_path.read_text(encoding="utf-8")
+    m = re.search(
+        r"function deployEncodeUtf8[\s\S]*?return \{blob: new Blob\(chunks, \{type: 'application/x-tar'\}\), fileCount: kept\};\n\}",
+        js_src,
+    )
+    assert m, "buildTarBlobFromFiles snippet not found in deploy.js"
+
+    server_js_v1 = (
+        'const http = require("http");\n'
+        'const fs = require("fs");\n'
+        'const port = Number(process.env.PORT);\n'
+        'const title = process.env.APP_TITLE || "MissingTitle";\n'
+        'const deepTxt = fs.readFileSync("sub_' + ("x" * 95) + '/deep.txt", "utf8");\n'
+        'const utfTxt = fs.readFileSync("tài-liệu/ghi-chú.txt", "utf8");\n'
+        'http.createServer((req, res) => {\n'
+        '  if (req.url === "/api/status") {\n'
+        '    res.writeHead(200, {"Content-Type": "application/json"});\n'
+        '    return res.end(JSON.stringify({ok: true, title, deepTxt, utfTxt, port}));\n'
+        '  }\n'
+        '  res.writeHead(200, {"Content-Type": "text/html; charset=utf-8"});\n'
+        '  res.end("<h1>Uploaded Folder Live: " + title + "</h1>");\n'
+        '}).listen(port, "127.0.0.1");\n'
+    )
+    pkg_json = json.dumps({
+        "name": "folder-live-demo",
+        "dependencies": {"express": "^4.19.0"},
+        "scripts": {"start": "node server.js"},
+    })
+    node_script = (
+        f"const vt = (a, b) => a;\n{m.group(0)}\n"
+        "(async () => {\n"
+        "  const files = [\n"
+        f"    {{ name: 'package.json', webkitRelativePath: 'my-folder-web/package.json', arrayBuffer: async () => Buffer.from({json.dumps(pkg_json)}) }},\n"
+        f"    {{ name: 'server.js', webkitRelativePath: 'my-folder-web/server.js', arrayBuffer: async () => Buffer.from({json.dumps(server_js_v1)}) }},\n"
+        "    { name: '.env.example', webkitRelativePath: 'my-folder-web/.env.example', arrayBuffer: async () => Buffer.from('APP_TITLE=DemoFolderApp\\n') },\n"
+        "    { name: 'deep.txt', webkitRelativePath: 'my-folder-web/sub_" + ("x" * 95) + "/deep.txt', arrayBuffer: async () => Buffer.from('deep-ok') },\n"
+        "    { name: 'ghi-chú.txt', webkitRelativePath: 'my-folder-web/tài-liệu/ghi-chú.txt', arrayBuffer: async () => Buffer.from('utf8-ok') },\n"
+        "    { name: 'junk.js', webkitRelativePath: 'my-folder-web/node_modules/pkg/index.js', arrayBuffer: async () => Buffer.from('skip') },\n"
+        "    { name: 'HEAD', webkitRelativePath: 'my-folder-web/.git/HEAD', arrayBuffer: async () => Buffer.from('skip') },\n"
+        "  ];\n"
+        "  const out = await buildTarBlobFromFiles(files, true);\n"
+        "  process.stdout.write(Buffer.from(await out.blob.arrayBuffer()));\n"
+        "})();\n"
+    )
+    proc = sp.run(["node", "-e", node_script], capture_output=True, check=True)
+    folder_tar_bytes = proc.stdout
+
+    # 2. Build Rust ZIP archive to verify upload auto-detect on .zip as well
+    rust_zip = tmp_path / "rust-up.zip"
+    _make_zip(rust_zip, {
+        "rust-svc/Cargo.toml": b'[package]\nname = "zip-axum"\n[dependencies]\naxum = "0.8"\n',
+        "rust-svc/src/main.rs": b"fn main() {}\n",
+    })
+
+    monkeypatch.setattr(transport.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(
+        deploy_worker,
+        "start_runtime",
+        lambda p, td, u, sec: {"runtime": "pm2", "runner": str(deploy_worker.write_pm2_runner(td, p["start_cmd"], p["port"], u))},
+    )
+
+    # Real deploy-worker runner script executes sync_source + start_cmd -> writes .zm-run.py without requiring pm2 daemon on macOS
+    real_worker_fn = module.worker
+
+    def local_worker_no_pm2(machine, action, params, emit):
+        if action == "deploy-run":
+            app_params = dict(params)
+            app_params.setdefault("login_user", user)
+            return deploy_worker.deploy_run(app_params)
+        if action == "deploy-status":
+            return {"statuses": {a["id"]: {"state": "running", "detail": "Live test"} for a in params["apps"]}, "used_ports": []}
+        return real_worker_fn(machine, action, params, emit)
+
+    monkeypatch.setattr(module, "worker", local_worker_no_pm2)
+
+    target_dir = tmp_path / "uploaded-folder-live"
+    app_port = _reserve_free_port()
+
+    with TestClient(create_app(tmp_path / "data"), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()
+        headers = {"X-CSRF-Token": auth["csrf"]}
+        ident = client.post("/api/vps/machines", json={"name": "UploadHost", "mode": "local"}, headers=headers).json()["id"]
+
+        # Verify ZIP upload auto-detection on Rust archive
+        up_rust = client.post(
+            "/api/vps/deploy/uploads?filename=rust-up.zip&final=true",
+            headers={**headers, "Content-Type": "application/octet-stream"},
+            content=rust_zip.read_bytes(),
+        )
+        assert up_rust.status_code == 200
+        rust_info = up_rust.json()
+        assert rust_info["has_single_root"] is True and rust_info["single_root"] == "rust-svc"
+        assert rust_info["suggestion"]["project_type"] == "rust"
+        assert rust_info["suggestion"]["framework"] == "Rust (Axum)"
+
+        # Chunked upload of the browser-generated folder TAR (2 parts)
+        mid = len(folder_tar_bytes) // 2
+        c1 = client.post(
+            "/api/vps/deploy/uploads?filename=folder-upload.tar&upload_id=upfolder1&offset=0&final=false",
+            headers={**headers, "Content-Type": "application/octet-stream"},
+            content=folder_tar_bytes[:mid],
+        )
+        assert c1.status_code == 200
+        c2 = client.post(
+            f"/api/vps/deploy/uploads?filename=folder-upload.tar&upload_id=upfolder1&offset={mid}&final=true",
+            headers={**headers, "Content-Type": "application/octet-stream"},
+            content=folder_tar_bytes[mid:],
+        )
+        assert c2.status_code == 200
+        folder_info = c2.json()
+        assert folder_info["file_count"] == 5  # skipped node_modules and .git
+        assert folder_info["single_root"] == "my-folder-web"
+        assert folder_info["suggestion"]["framework"] == "Express"
+        assert folder_info["suggestion"]["env_example_keys"] == ["APP_TITLE"]
+
+        # Deploy uploaded folder app via API
+        dep = client.post(
+            f"/api/vps/machines/{ident}/apps",
+            headers=headers,
+            json={
+                "name": "uploaded-folder-app",
+                "target_dir": str(target_dir),
+                "source_type": "upload",
+                "upload_id": folder_info["id"],
+                "strip_root": True,
+                "project_type": folder_info["suggestion"]["project_type"],
+                "package_manager": folder_info["suggestion"]["package_manager"],
+                "runtime_mode": "pm2",
+                "start_cmd": "node server.js",
+                "port": app_port,
+                "env_content": "APP_TITLE=LiveFolderV1",
+                "auto_install_tools": False,
+            },
+        )
+        assert dep.status_code == 202
+        jid = dep.json()["id"]
+        app_id = dep.json()["app"]["id"]
+        for _ in range(100):
+            job = client.get(f"/api/vps/jobs/{jid}").json()
+            if job["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.02)
+        assert job["status"] == "succeeded", job
+        assert not (target_dir / "node_modules").exists()
+        assert not (target_dir / ".git").exists()
+
+        # Actually launch the deployed app from uploaded folder & test HTTP HTML + API endpoints
+        import urllib.request
+
+        proc_srv = sp.Popen([sys.executable, str(target_dir / ".zm-run.py")], cwd="/", stdout=sp.PIPE, stderr=sp.STDOUT, start_new_session=True)
+        try:
+            html_body = ""
+            api_json = {}
+            for _ in range(80):
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{app_port}/", timeout=0.5) as r:
+                        html_body = r.read().decode("utf-8")
+                    with urllib.request.urlopen(f"http://127.0.0.1:{app_port}/api/status", timeout=0.5) as r2:
+                        api_json = json.loads(r2.read().decode("utf-8"))
+                    break
+                except Exception:
+                    time.sleep(0.1)
+            assert "<h1>Uploaded Folder Live: LiveFolderV1</h1>" in html_body
+            assert api_json == {"ok": True, "title": "LiveFolderV1", "deepTxt": "deep-ok", "utfTxt": "utf8-ok", "port": app_port}
+        finally:
+            import os, signal
+            try:
+                os.killpg(os.getpgid(proc_srv.pid), signal.SIGKILL)
+            except OSError:
+                pass
+            proc_srv.wait(timeout=5)
+
+        # Now test Redeploy updating the app using an uploaded .zip (v2) while preserving .env
+        zip_v2 = tmp_path / "update-v2.zip"
+        server_js_v2 = (
+            'const http = require("http");\n'
+            'const port = Number(process.env.PORT);\n'
+            'http.createServer((req, res) => {\n'
+            '  res.writeHead(200, {"Content-Type": "text/html; charset=utf-8"});\n'
+            '  res.end("<h1>Updated ZIP V2: " + process.env.APP_TITLE + "</h1>");\n'
+            '}).listen(port, "127.0.0.1");\n'
+        ).encode()
+        _make_zip(zip_v2, {
+            "v2-wrap/package.json": json.dumps({"name": "zip-v2", "scripts": {"start": "node server.js"}}).encode(),
+            "v2-wrap/server.js": server_js_v2,
+        })
+        up_v2 = client.post(
+            "/api/vps/deploy/uploads?filename=update-v2.zip&final=true",
+            headers={**headers, "Content-Type": "application/octet-stream"},
+            content=zip_v2.read_bytes(),
+        )
+        assert up_v2.status_code == 200
+        redep = client.post(f"/api/vps/apps/{app_id}/deploy", headers=headers, json={"upload_id": up_v2.json()["id"]})
+        assert redep.status_code == 202
+        rjid = redep.json()["id"]
+        for _ in range(100):
+            rjob = client.get(f"/api/vps/jobs/{rjid}").json()
+            if rjob["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.02)
+        assert rjob["status"] == "succeeded", rjob
+
+        v2_port = _reserve_free_port()
+        # Update port for live check or verify existing .env kept on disk + run server v2
+        runner_v2 = deploy_worker.write_pm2_runner(target_dir, "node server.js", v2_port, user)
+        html_v2 = _run_zm_runner_and_fetch(runner_v2, v2_port, "Updated ZIP V2: LiveFolderV1")
+        assert "<h1>Updated ZIP V2: LiveFolderV1</h1>" in html_v2
+
+
+
+
 

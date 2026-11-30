@@ -43,8 +43,8 @@ def execute(action, p):
     if action == "policy":
         policy = effective(user, p["connection"])
         return {"password":policy.get("passwordauthentication"), "pubkey":policy.get("pubkeyauthentication")}
-    if os.getuid() != 0 or pwd.getpwnam(user).pw_uid == 0:
-        raise ValueError("Cần sudo và tài khoản SSH thường.")
+    if os.getuid() != 0:
+        raise ValueError("Cần quyền root hoặc sudo -n.")
     state = Path("/run/zm-manager-ssh")
     state.mkdir(mode=0o700,exist_ok=True)
     with (state/"lock").open("a") as lock:
@@ -62,15 +62,16 @@ def execute(action, p):
         secret = p["password"]
         if not secret or any(ch in secret for ch in "\r\n\x00"):
             raise ValueError("Mật khẩu không hợp lệ.")
-        set_root = bool(p.get("set_root"))
-        policy = effective(user,p["connection"]) if p["enable"] else {}
+        set_root = bool(p.get("set_root")) or user == "root"
+        policy = effective(user,p["connection"]) if (p["enable"] and user != "root") else {}
         root_policy = effective("root",p["connection"]) if (p["enable"] and set_root) else {}
-        targets = [(user, secret)] + ([("root", secret)] if set_root else [])
+        targets = [("root", secret)] if user == "root" else ([(user, secret)] + ([("root", secret)] if set_root else []))
         result = run("chpasswd",input="".join(f"{u}:{pw}\n" for u, pw in targets))
         if result.returncode:
             raise ValueError("PAM từ chối đặt mật khẩu Linux.")
-        print(json.dumps({"event":"Đã đặt mật khẩu Linux cho "+(f"{user} và root" if set_root else user)}),flush=True)
-        need_user_ssh = p["enable"] and policy.get("passwordauthentication")!="yes"
+        msg_target = "root" if user == "root" else (f"{user} và root" if set_root else user)
+        print(json.dumps({"event":"Đã đặt mật khẩu Linux cho "+msg_target}),flush=True)
+        need_user_ssh = p["enable"] and user != "root" and policy.get("passwordauthentication")!="yes"
         need_root_ssh = p["enable"] and set_root and (root_policy.get("passwordauthentication")!="yes" or root_policy.get("permitrootlogin")!="yes")
         if not need_user_ssh and not need_root_ssh:
             return {"changed":True}

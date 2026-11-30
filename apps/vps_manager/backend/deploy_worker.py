@@ -727,9 +727,42 @@ def detect_from_files(target_dir: Path) -> dict:
     return suggestion
 
 
+def _record_port(ports: dict[int, str], raw_port: str, proc_name: str = "") -> None:
+    if not raw_port.isdigit():
+        return
+    pnum = int(raw_port)
+    if 1 <= pnum <= 65535 and (pnum not in ports or (proc_name and not ports[pnum])):
+        ports[pnum] = proc_name
+
+
+def probe_used_ports() -> list[dict]:
+    """Return sorted listening TCP ports on the host with optional process names."""
+    ports: dict[int, str] = {}
+    if shutil.which("ss"):
+        proc = subprocess.run(["ss", "-H", "-ltnp"], capture_output=True, text=True, errors="replace", timeout=10)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            proc = subprocess.run(["ss", "-H", "-ltn"], capture_output=True, text=True, errors="replace", timeout=10)
+        for line in (proc.stdout or "").splitlines():
+            cols = line.split()
+            if len(cols) < 4:
+                continue
+            pm = re.search(r'\(\("([^"]+)"', line)
+            _record_port(ports, cols[3].rpartition(":")[2], pm.group(1) if pm else "")
+    elif shutil.which("lsof"):
+        proc = subprocess.run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"], capture_output=True, text=True, errors="replace", timeout=10)
+        cur_cmd = ""
+        for line in (proc.stdout or "").splitlines():
+            if line.startswith("c"):
+                cur_cmd = line[1:].strip()[:48]
+            elif line.startswith("n"):
+                _record_port(ports, line[1:].rpartition(":")[2], cur_cmd)
+    return [{"port": k, "process": v} for k, v in sorted(ports.items())]
+
+
 def inspect_path(p: dict) -> dict:
     run_user = validate_run_user(p.get("run_user") or p.get("login_user") or "root")
     tools = probe_tools(run_user)
+    used_ports = probe_used_ports()
     raw_dir = (p.get("target_dir") or "").strip()
     info = {
         "exists": False,
@@ -741,6 +774,7 @@ def inspect_path(p: dict) -> dict:
         "git_commit": "",
         "has_env": False,
         "tools": tools,
+        "used_ports": used_ports,
         "suggestion": None,
     }
     if not raw_dir:
@@ -1286,9 +1320,10 @@ def deploy_status(p: dict) -> dict:
     apps = p.get("apps") or []
     login_user = p.get("login_user") or "root"
     users = [login_user, "root", *[a.get("run_user") or "" for a in apps]]
-    pm2_map = _scan_pm2_all(users)
-    docker_map = _scan_docker_containers()
-    compose_map = _scan_compose_projects()
+    pm2_map = _scan_pm2_all(users) if any(a.get("runtime_mode") == "pm2" for a in apps) else {}
+    docker_map = _scan_docker_containers() if any(a.get("runtime_mode") == "dockerfile" for a in apps) else {}
+    compose_map = _scan_compose_projects() if any(a.get("runtime_mode") == "docker_compose" for a in apps) else {}
+    used_ports = probe_used_ports()
     statuses = {}
 
     for app in apps:
@@ -1356,7 +1391,7 @@ def deploy_status(p: dict) -> dict:
             "port_listening": port_up,
             "git_commit": git_commit,
         }
-    return {"statuses": statuses}
+    return {"statuses": statuses, "used_ports": used_ports}
 
 
 def deploy_control(p: dict) -> dict:
