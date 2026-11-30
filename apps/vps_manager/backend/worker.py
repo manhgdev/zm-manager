@@ -816,13 +816,15 @@ def website_config(domain, port, params):
         body = f"location {location} {{ grpc_pass grpc://{backend}; }}"
     elif kind in {"proxy","WebSocket","SSE"}:
         options = {
-            "proxy": "proxy_read_timeout 60s;",
+            "proxy": 'proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_connect_timeout 10s;\n        proxy_send_timeout 3600s;\n        proxy_read_timeout 3600s;',
             "WebSocket": 'proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_read_timeout 3600s;\n        proxy_buffering off;',
             "SSE": "proxy_buffering off;\n        proxy_cache off;\n        proxy_read_timeout 1h;",
         }[kind]
-        body = (f"location {location} {{\n        proxy_pass http://{backend};\n        proxy_http_version 1.1;\n"
+        srv_extra = "client_max_body_size 0;\n    keepalive_timeout 75s;\n    tcp_nodelay on;\n    " if kind == "proxy" else ""
+        next_up = "\n        proxy_next_upstream error timeout invalid_header http_500 http_502 http_503 http_504;\n        proxy_next_upstream_tries 2;" if prefix else ""
+        body = (f"{srv_extra}location {location} {{\n        proxy_pass http://{backend};\n        proxy_http_version 1.1;\n"
                 "        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-Proto $scheme;\n"
-                f"        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        {options}\n    }}")
+                f"        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        {options}{next_up}\n    }}")
     else:
         raise ValueError("Kiểu website không hợp lệ.")
     options = []
