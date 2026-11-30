@@ -198,6 +198,40 @@ function deployCommandsForPm(presetKey, pm) {
   return null;
 }
 
+function inferRepoNameFromGitUrl(url) {
+  const raw = String(url || '').trim().replace(/\/+$/, '');
+  if (!raw) return '';
+  let host = '';
+  let pathPart = '';
+  const schemeIdx = raw.indexOf('://');
+  if (schemeIdx !== -1) {
+    const rest = raw.slice(schemeIdx + 3);
+    const slashIdx = rest.indexOf('/');
+    if (slashIdx === -1) return '';
+    host = rest.slice(0, slashIdx).split('@').pop().split(':')[0].toLowerCase();
+    pathPart = rest.slice(slashIdx + 1);
+  } else if (raw.includes(':')) {
+    const colonIdx = raw.indexOf(':');
+    host = raw.slice(0, colonIdx).split('@').pop().toLowerCase();
+    pathPart = raw.slice(colonIdx + 1);
+  } else {
+    return '';
+  }
+  const parts = pathPart.split('/').filter(Boolean);
+  if (!parts.length) return '';
+  const last = parts[parts.length - 1];
+  if (['github.com', 'gitlab.com', 'bitbucket.org'].includes(host) && parts.length < 2 && !/\.git$/i.test(last)) {
+    return '';
+  }
+  return last.replace(/\.git$/i, '').replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+}
+
+function inferArchiveProjectName(info, fallbackFilename) {
+  let raw = info && info.has_single_root && info.single_root ? String(info.single_root) : String(fallbackFilename || (info && info.id) || '');
+  raw = raw.replace(/\.(tar\.gz|tgz|tar|zip)$/i, '').replace(/-[0-9a-f]{8}$/i, '');
+  return raw.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+}
+
 function deployEncodeUtf8(str) {
   return new TextEncoder().encode(str || '');
 }
@@ -520,14 +554,9 @@ async function deployPage(view, path, rev) {
     {key: 'java', title: 'Go · Java · .NET · Ruby · Deno', sub: 'Go, Spring Boot, ASP.NET Core, Rails, Deno'},
   ];
 
-  view.innerHTML = `
-    <div class="deploy-summary-grid">
-      <div class="vps-box deploy-stat"><span>${vt('Tổng dự án trên VPS', 'Total apps on VPS')}</span><strong>${apps.length}</strong></div>
-      <div class="vps-box deploy-stat"><span>${vt('Đang chạy / Sẵn sàng', 'Running / Ready')}</span><strong style="color:#166044">${runningCount}</strong></div>
-      <div class="vps-box deploy-stat"><span>${vt('Đã dừng / Cần kiểm tra', 'Stopped / Needs attention')}</span><strong style="color:${stoppedCount ? '#9e3035' : '#47585f'}">${stoppedCount}</strong></div>
-    </div>
-    ${data.status_error ? `<div class="callout error" style="margin-bottom:12px">${escapeHTML(data.status_error)}</div>` : ''}
-    <section class="panel deploy-presets-panel" style="margin-bottom:14px">
+  const hasApps = apps.length > 0;
+  const presetsSectionHtml = `
+    <section class="panel deploy-presets-panel"${hasApps ? '' : ' style="margin-bottom:14px"'}>
       <div class="panel-head">
         <div>
           <h2>${vt('Triển khai nhanh theo loại web', 'Quick Deploy by Web Type')}</h2>
@@ -537,8 +566,9 @@ async function deployPage(view, path, rev) {
       <div class="panel-body deploy-preset-strip">
         ${quickPresets.map(p => `<button type="button" class="deploy-preset-card" data-preset="${p.key}"><strong>${escapeHTML(p.title)}</strong><small>${escapeHTML(p.sub)}</small></button>`).join('')}
       </div>
-    </section>
-    <section class="panel">
+    </section>`;
+  const listSectionHtml = `
+    <section class="panel deploy-list-panel"${hasApps ? ' style="margin-bottom:14px"' : ''}>
       <div class="panel-head">
         <div class="deploy-filters">
           <input class="domain-search" type="search" id="deploy-search" placeholder="${vt('Tìm tên app, thư mục, domain…', 'Search app, directory, domain…')}">
@@ -554,7 +584,16 @@ async function deployPage(view, path, rev) {
         </div>
       </div>
       <div class="panel-body" id="deploy-list"></div>
-    </section>
+    </section>`;
+
+  view.innerHTML = `
+    <div class="deploy-summary-grid">
+      <div class="vps-box deploy-stat"><span>${vt('Tổng dự án trên VPS', 'Total apps on VPS')}</span><strong>${apps.length}</strong></div>
+      <div class="vps-box deploy-stat"><span>${vt('Đang chạy / Sẵn sàng', 'Running / Ready')}</span><strong style="color:#166044">${runningCount}</strong></div>
+      <div class="vps-box deploy-stat"><span>${vt('Đã dừng / Cần kiểm tra', 'Stopped / Needs attention')}</span><strong style="color:${stoppedCount ? '#9e3035' : '#47585f'}">${stoppedCount}</strong></div>
+    </div>
+    ${data.status_error ? `<div class="callout error" style="margin-bottom:12px">${escapeHTML(data.status_error)}</div>` : ''}
+    ${hasApps ? listSectionHtml + presetsSectionHtml : presetsSectionHtml + listSectionHtml}
   `;
 
   for (const btn of view.querySelectorAll('.deploy-preset-card')) {
@@ -565,6 +604,18 @@ async function deployPage(view, path, rev) {
   const searchEl = $('#deploy-search');
   const typeFilter = $('#deploy-type-filter');
   const stateFilter = $('#deploy-state-filter');
+
+  const DEPLOY_ACTION_ICONS = {
+    redeploy: '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>',
+    start: '<polygon points="6 4 20 12 6 20 6 4"/>',
+    restart: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+    logs: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M12 15h5"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    sftp: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+    remove: '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M10 11v6"/><path d="M14 11v6"/>',
+  };
+  const deployActionIcon = k => `<svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${DEPLOY_ACTION_ICONS[k] || ''}</svg>`;
 
   function drawApps() {
     const q = (searchEl.value || '').trim().toLowerCase();
@@ -586,7 +637,7 @@ async function deployPage(view, path, rev) {
       return;
     }
 
-    for (const app of filtered) {
+    filtered.forEach((app, idx) => {
       const live = app.live || {};
       const badge = deployBadgeMeta(live.state);
       const preset = DEPLOY_PRESETS[app.project_type] || DEPLOY_PRESETS.custom;
@@ -602,6 +653,7 @@ async function deployPage(view, path, rev) {
       row.innerHTML = `
         <div class="deploy-app-main">
           <div class="deploy-app-title">
+            <span class="deploy-app-stt" title="${vt('Số thứ tự', 'Index')}">#${idx + 1}</span>
             <strong>${escapeHTML(app.name)}</strong>
             <span class="site-tag" data-tone="${badge.tone}">${escapeHTML(badge.label)}</span>
             <span class="site-tag site-kind">${escapeHTML(preset.label[vpsEnglish ? 1 : 0])}</span>
@@ -618,14 +670,14 @@ async function deployPage(view, path, rev) {
           ${live.detail ? `<small class="deploy-detail-line">${escapeHTML(live.detail)}</small>` : ''}
         </div>
         <div class="deploy-app-actions">
-          <button type="button" class="button small" data-tone="create" data-op="redeploy">${vt('Deploy / Cập nhật', 'Deploy / Update')}</button>
+          <button type="button" class="button small" data-tone="create" data-op="redeploy">${deployActionIcon('redeploy')}<span>${vt('Deploy / Cập nhật', 'Deploy / Update')}</span></button>
           ${hasRuntime ? (isUp
-            ? `<button type="button" class="button small" data-tone="configure" data-op="restart">Restart</button><button type="button" class="button small" data-tone="warning" data-op="stop">Stop</button>`
-            : `<button type="button" class="button small" data-tone="create" data-op="start">Start</button>`) : ''}
-          ${hasRuntime ? `<button type="button" class="button small" data-tone="info" data-op="logs">Log</button>` : ''}
-          <button type="button" class="button small" data-tone="configure" data-op="edit">${vt('Sửa & .env', 'Edit & .env')}</button>
-          <button type="button" class="button small" data-op="sftp">SFTP</button>
-          <button type="button" class="button small" data-tone="remove" data-op="remove">${vt('Xóa', 'Delete')}</button>
+            ? `<button type="button" class="button small" data-tone="configure" data-op="restart">${deployActionIcon('restart')}<span>Restart</span></button><button type="button" class="button small" data-tone="warning" data-op="stop">${deployActionIcon('stop')}<span>Stop</span></button>`
+            : `<button type="button" class="button small" data-tone="create" data-op="start">${deployActionIcon('start')}<span>Start</span></button>`) : ''}
+          ${hasRuntime ? `<button type="button" class="button small" data-tone="info" data-op="logs">${deployActionIcon('logs')}<span>Log</span></button>` : ''}
+          <button type="button" class="button small" data-tone="configure" data-op="edit">${deployActionIcon('edit')}<span>${vt('Sửa & .env', 'Edit & .env')}</span></button>
+          <button type="button" class="button small" data-op="sftp">${deployActionIcon('sftp')}<span>SFTP</span></button>
+          <button type="button" class="button small" data-tone="remove" data-op="remove">${deployActionIcon('remove')}<span>${vt('Xóa', 'Delete')}</span></button>
         </div>
       `;
 
@@ -636,10 +688,10 @@ async function deployPage(view, path, rev) {
       if (row.querySelector('[data-op="logs"]')) row.querySelector('[data-op="logs"]').onclick = () => openLogsModal(app);
       row.querySelector('[data-op="edit"]').onclick = () => openEditModal(app);
       if (row.querySelector('[data-op="bind-domain"]')) row.querySelector('[data-op="bind-domain"]').onclick = () => openEditModal(app, true);
-      row.querySelector('[data-op="sftp"]').onclick = () => window.openSftpForMachine(hostId, app.target_dir);
+      row.querySelector('[data-op="sftp"]').onclick = () => window.openSftpForMachine(hostId, app.target_dir, {singlePane: true});
       row.querySelector('[data-op="remove"]').onclick = () => openRemoveModal(app);
       listEl.append(row);
-    }
+    });
   }
 
   searchEl.oninput = drawApps;
@@ -660,15 +712,90 @@ async function deployPage(view, path, rev) {
   }
 
   async function openLogsModal(app) {
-    modal(`Log · ${app.name}`, `<pre id="dp-log-pre">${escapeHTML(vt('Đang đọc nhật ký ứng dụng…', 'Loading application logs…'))}</pre>`, async () => {});
-    try {
-      const res = await api(`vps/apps/${encodeURIComponent(app.id)}/logs`);
+    modal(
+      `Log · ${app.name}`,
+      `<p id="dp-log-note" class="deploy-detail-line" hidden style="margin:0 0 8px"></p><pre id="dp-log-pre">${escapeHTML(vt('Đang đọc nhật ký ứng dụng…', 'Loading application logs…'))}</pre>`,
+      async () => false,
+    );
+    const footer = $('#popup .modal-footer');
+    const submitBtn = $('#popup [type=submit]');
+    const cancelBtn = $('#cancel');
+    if (submitBtn) submitBtn.hidden = true;
+    if (cancelBtn) cancelBtn.textContent = vt('Đóng', 'Close');
+
+    const loadLogs = async () => {
       const pre = $('#dp-log-pre');
-      if (pre && pre.isConnected) pre.textContent = res.text || vt('Chưa có log.', 'No logs yet.');
-    } catch (err) {
-      const pre = $('#dp-log-pre');
-      if (pre && pre.isConnected) pre.textContent = '✗ ' + err.message;
+      if (!pre || !pre.isConnected) return;
+      try {
+        const res = await api(`vps/apps/${encodeURIComponent(app.id)}/logs`);
+        if (!pre.isConnected) return;
+        pre.textContent = res.text || vt('Chưa có log.', 'No logs yet.');
+        pre.scrollTop = pre.scrollHeight;
+      } catch (err) {
+        if (pre.isConnected) pre.textContent = '✗ ' + err.message;
+      }
+    };
+
+    if (footer && cancelBtn) {
+      const canClear = ['pm2', 'dockerfile', 'docker_compose'].includes(app.runtime_mode);
+      const refreshBtn = document.createElement('button');
+      refreshBtn.type = 'button';
+      refreshBtn.id = 'dp-log-refresh';
+      refreshBtn.className = 'button dp-wiz-btn';
+      refreshBtn.dataset.tone = 'info';
+      refreshBtn.innerHTML = `${deployActionIcon('restart')}<span>${vt('Làm mới', 'Refresh')}</span>`;
+      refreshBtn.onclick = async () => {
+        const note = $('#dp-log-note');
+        if (note) note.hidden = true;
+        refreshBtn.disabled = true;
+        try { await loadLogs(); } finally { refreshBtn.disabled = false; }
+      };
+
+      if (canClear) {
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.id = 'dp-log-clear';
+        clearBtn.className = 'button dp-wiz-btn';
+        clearBtn.dataset.tone = 'remove';
+        const clearHtml = `${deployActionIcon('remove')}<span>${vt('Xóa log', 'Clear logs')}</span>`;
+        clearBtn.innerHTML = clearHtml;
+        clearBtn.onclick = async () => {
+          const pre = $('#dp-log-pre');
+          const note = $('#dp-log-note');
+          clearBtn.disabled = true;
+          refreshBtn.disabled = true;
+          clearBtn.innerHTML = `<span class="spinner"></span><span>${vt('Đang xóa…', 'Clearing…')}</span>`;
+          try {
+            const res = await api(`vps/apps/${encodeURIComponent(app.id)}/logs`, undefined, 'DELETE');
+            if (pre && pre.isConnected) {
+              pre.textContent = res.text || vt('Chưa có log.', 'No logs yet.');
+              pre.scrollTop = pre.scrollHeight;
+            }
+            if (note && note.isConnected) {
+              note.hidden = false;
+              note.style.color = '#20553a';
+              note.textContent = vt('✓ Đã xóa nhật ký ứng dụng.', '✓ Application logs cleared.');
+            }
+          } catch (err) {
+            if (note && note.isConnected) {
+              note.hidden = false;
+              note.style.color = '#a33529';
+              note.textContent = '✗ ' + err.message;
+            }
+          } finally {
+            if (clearBtn.isConnected) {
+              clearBtn.disabled = false;
+              clearBtn.innerHTML = clearHtml;
+            }
+            if (refreshBtn.isConnected) refreshBtn.disabled = false;
+          }
+        };
+        cancelBtn.before(clearBtn);
+      }
+      cancelBtn.before(refreshBtn);
     }
+
+    await loadLogs();
   }
 
   function openRemoveModal(app) {
@@ -698,7 +825,7 @@ async function deployPage(view, path, rev) {
       vt('Deploy / Cập nhật', 'Deploy / Update') + ' · ' + app.name,
       `<p>📁 <code>${escapeHTML(app.target_dir)}</code></p>
        ${isGit ? `<label class="field">${vt('Branch Git', 'Git branch')}<input name="git_branch" value="${escapeHTML(app.git_branch || '')}" placeholder="main"></label>
-       <label><input type="checkbox" name="clean_target" ${app.clean_git ? 'checked' : ''}> ${vt('Reset sạch theo commit mới nhất (git reset --hard)', 'Hard reset to latest commit (git reset --hard)')}</label>` : ''}
+       <label><input type="checkbox" name="clean_git" ${app.clean_git ? 'checked' : ''}> ${vt('Reset sạch theo commit mới nhất (git reset --hard)', 'Hard reset to latest commit (git reset --hard)')}</label>` : ''}
        ${isUpload ? `<div class="deploy-upload-box">
          <p style="margin:0 0 8px">${vt('Chọn tệp nén mới (.zip, .tar.gz, .tgz, .tar) hoặc thư mục để cập nhật, hoặc để trống để chạy lại từ code đang có trên VPS.', 'Pick a new archive (.zip, .tar.gz, .tgz, .tar) or folder to update, or leave empty to rebuild from the existing directory.')}</p>
          <div class="actions">
@@ -714,7 +841,7 @@ async function deployPage(view, path, rev) {
         const payload = {};
         if (isGit) {
           payload.git_branch = (form.get('git_branch') || '').toString().trim();
-          payload.clean_target = form.get('clean_target') === 'on';
+          payload.clean_git = form.get('clean_git') === 'on';
         }
         if (uploadedId) payload.upload_id = uploadedId;
         const res = await api(`vps/apps/${encodeURIComponent(app.id)}/deploy`, payload);
@@ -799,7 +926,7 @@ async function deployPage(view, path, rev) {
       <section class="deploy-step-panel" data-step="1">
         ${!isEdit && initial.project_type ? `<div class="deploy-preset-pill" id="dp-preset-pill">⚡ ${vt('Mẫu đã chọn:', 'Selected preset:')} ${escapeHTML(preset.label[vpsEnglish ? 1 : 0])}</div>` : ''}
         <div class="deploy-grid-2 deploy-name-dir">
-          <label class="field">${vt('Tên dự án', 'Project name')}<input name="name" maxlength="80" value="${escapeHTML(initial.name || '')}" placeholder="my-web-app"></label>
+          <label class="field">${vt('Tên dự án', 'Project name')}<input name="name" maxlength="80" value="${escapeHTML(initial.name || '')}" placeholder="${vt('Tự lấy từ Git / nguồn…', 'Auto from Git / source…')}"></label>
           <label class="field">${vt('Thư mục trên VPS', 'Target directory on VPS')}
             <span class="deploy-dir-input-row">
               <input name="target_dir" maxlength="1024" value="${escapeHTML(initial.target_dir || '/var/www/my-web-app')}" placeholder="/var/www/my-web-app">
@@ -955,8 +1082,8 @@ async function deployPage(view, path, rev) {
       const rawToken = form.get('git_token');
       const payload = {
         app_id: initial.app_id || '',
-        name: (form.get('name') || '').toString().trim(),
-        target_dir: (form.get('target_dir') || '').toString().trim(),
+        name: els.name.value.trim() || resolveAutoName({allowTargetDir: true}),
+        target_dir: els.target_dir.value.trim(),
         source_type: form.get('source_type'),
         git_url: (form.get('git_url') || '').toString().trim(),
         git_branch: (form.get('git_branch') || '').toString().trim(),
@@ -1020,6 +1147,56 @@ async function deployPage(view, path, rev) {
       footerEl.insertBefore(nextBtn, submitBtn);
     }
 
+    const DEPLOY_CONTAINER_DIRS = new Set(['/', '/home', '/var/www', '/opt', '/srv']);
+    let targetBaseDir = '/var/www';
+    let nameTouched = isEdit || Boolean((initial.name || '').trim());
+    let dirTouched = isEdit || Boolean((initial.target_dir || '').trim());
+    let lastUploadName = '';
+
+    function resolveAutoName({allowTargetDir = false} = {}) {
+      const src = els.source_type.value;
+      if (src === 'git') {
+        const repo = inferRepoNameFromGitUrl(els.git_url.value);
+        if (repo) return repo;
+      } else if (src === 'upload') {
+        if (lastUploadName) return lastUploadName;
+        if (currentUploadId) {
+          const arc = inferArchiveProjectName({id: currentUploadId}, '');
+          if (arc) return arc;
+        }
+      }
+      if (allowTargetDir) {
+        const rawDir = els.target_dir.value.trim().replace(/\/+$/, '') || '/';
+        const leaf = rawDir.split('/').filter(Boolean).pop() || '';
+        if (leaf && rawDir !== '/var/www/my-web-app' && !DEPLOY_CONTAINER_DIRS.has(rawDir)) return leaf.slice(0, 80);
+      }
+      return '';
+    }
+
+    function syncAutoNameAndDir({clearIfEmpty = false} = {}) {
+      if (isEdit) return;
+      if (!nameTouched) {
+        const auto = resolveAutoName({allowTargetDir: false});
+        if (auto) els.name.value = auto;
+        else if (clearIfEmpty) els.name.value = '';
+      }
+      if (!dirTouched) {
+        const base = els.name.value.trim() || resolveAutoName({allowTargetDir: false});
+        const slug = base.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 'my-web-app';
+        els.target_dir.value = (targetBaseDir === '/' ? '' : targetBaseDir) + '/' + slug;
+      }
+    }
+
+    function maybeExpandContainerDir() {
+      if (isEdit || els.source_type.value === 'existing') return false;
+      const clean = els.target_dir.value.trim().replace(/\/+$/, '') || '/';
+      if (!DEPLOY_CONTAINER_DIRS.has(clean)) return false;
+      targetBaseDir = clean;
+      dirTouched = false;
+      syncAutoNameAndDir();
+      return true;
+    }
+
     function showStepAlert(msg) {
       $('#fields [role=alert]')?.remove();
       if (!msg) return;
@@ -1031,10 +1208,6 @@ async function deployPage(view, path, rev) {
 
     function validateStepFields(stepNum) {
       if (stepNum === 1) {
-        if (!els.name.value.trim()) {
-          els.name.focus();
-          return vt('Hãy nhập Tên dự án trước khi tiếp tục.', 'Please enter a project name.');
-        }
         const dirVal = els.target_dir.value.trim();
         if (!dirVal || !dirVal.startsWith('/')) {
           els.target_dir.focus();
@@ -1047,6 +1220,18 @@ async function deployPage(view, path, rev) {
         }
         if (src === 'upload' && !currentUploadId && !isEdit) {
           return vt('Hãy chọn file nén hoặc thư mục để tải lên trước khi tiếp tục.', 'Please upload a source archive or folder before continuing.');
+        }
+        if (!els.name.value.trim()) {
+          const autoName = resolveAutoName({allowTargetDir: true});
+          if (autoName) {
+            els.name.value = autoName;
+            if (!dirTouched) syncAutoNameAndDir();
+          }
+        }
+        maybeExpandContainerDir();
+        if (!els.name.value.trim()) {
+          els.name.focus();
+          return vt('Hãy nhập Tên dự án trước khi tiếp tục.', 'Please enter a project name.');
         }
       }
       if (stepNum === 2) {
@@ -1074,7 +1259,7 @@ async function deployPage(view, path, rev) {
       const conflict = rt !== 'none' ? buildUsedPortMap(excludeId).get(pNum) : null;
       const where = rt === 'none' ? (els.output_dir.value.trim() || '.') : ':' + pNum;
       box.innerHTML = `
-        <strong>${escapeHTML(els.name.value.trim() || 'my-web-app')} → <code>${escapeHTML(els.target_dir.value.trim() || '/var/www/my-web-app')}</code></strong>
+        <strong>${escapeHTML(els.name.value.trim() || resolveAutoName({allowTargetDir: true}) || 'my-web-app')} → <code>${escapeHTML(els.target_dir.value.trim() || '/var/www/my-web-app')}</code></strong>
         <div class="deploy-wiz-summary-meta">
           <span>📦 ${escapeHTML(srcLabels[els.source_type.value] || els.source_type.value)}</span>
           <span>⚙️ ${escapeHTML(pt)}${pm !== 'none' ? ' · ' + escapeHTML(pm) : ''}</span>
@@ -1207,6 +1392,8 @@ async function deployPage(view, path, rev) {
       $('#dp-src-git').hidden = next !== 'git';
       $('#dp-src-upload').hidden = next !== 'upload';
       $('#dp-src-existing').hidden = next !== 'existing';
+      syncAutoNameAndDir({clearIfEmpty: true});
+      maybeExpandContainerDir();
       showStepAlert('');
     };
     for (const b of formEl.querySelectorAll('[data-src-tab]')) {
@@ -1281,21 +1468,22 @@ async function deployPage(view, path, rev) {
     renderPortHint();
     showStep(currentStepRef);
 
-    // Auto-suggest target_dir when typing project name in new deployment
+    // Auto-suggest project name (from Git URL / archive) & target_dir in new deployment
     if (!isEdit) {
-      let dirTouched = false;
       els.target_dir.addEventListener('input', () => {dirTouched = true;});
+      els.target_dir.addEventListener('blur', maybeExpandContainerDir);
       els.name.addEventListener('input', () => {
-        if (dirTouched) return;
-        const slug = els.name.value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 'my-web-app';
-        els.target_dir.value = '/var/www/' + slug;
+        nameTouched = Boolean(els.name.value.trim());
+        syncAutoNameAndDir();
       });
+      els.git_url.addEventListener('input', () => syncAutoNameAndDir({clearIfEmpty: true}));
+      if (!nameTouched && els.git_url.value.trim()) syncAutoNameAndDir();
     }
 
     $('#dp-browse-dir').onclick = () => {
       openVpsDirBrowser(path, els.target_dir.value.trim() || '/var/www', picked => {
         els.target_dir.value = picked;
-        els.target_dir.dispatchEvent(new Event('input', {bubbles: true}));
+        if (!maybeExpandContainerDir()) dirTouched = true;
       });
     };
 
@@ -1366,6 +1554,8 @@ async function deployPage(view, path, rev) {
         if (upStatus.isConnected) upStatus.textContent = vt('Đang tải lên… ', 'Uploading… ') + pct + '%';
       });
       currentUploadId = info.id;
+      lastUploadName = inferArchiveProjectName(info, filename);
+      syncAutoNameAndDir();
       if (info.suggestion && !cmdsEditedByUser) {
         applyDetectedSuggestion(info.suggestion);
       }

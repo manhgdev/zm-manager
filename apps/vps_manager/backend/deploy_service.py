@@ -89,10 +89,77 @@ def required_catalog_packages(app_cfg: dict, catalog_keys: Iterable[str]) -> lis
     return needed
 
 
+def infer_repo_name(git_url: str) -> str:
+    """Extract clean project name from HTTPS/SSH/SCP Git URLs (e.g. git@github.com:user/api_express.git -> api_express)."""
+    raw = (git_url or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    if "://" in raw:
+        rest = raw.split("://", 1)[1]
+        if "/" not in rest:
+            return ""
+        authority, path_part = rest.split("/", 1)
+        host = authority.split("@")[-1].split(":")[0].lower()
+    elif ":" in raw:
+        left, path_part = raw.split(":", 1)
+        host = left.split("@")[-1].lower()
+    else:
+        return ""
+    parts = [seg for seg in path_part.split("/") if seg]
+    if not parts:
+        return ""
+    last = parts[-1]
+    if host in {"github.com", "gitlab.com", "bitbucket.org"} and len(parts) < 2 and not last.lower().endswith(".git"):
+        return ""
+    stem = re.sub(r"\.git$", "", last, flags=re.I)
+    return re.sub(r"[^a-zA-Z0-9._-]+", "-", stem).strip("-")[:80]
+
+
+def infer_project_name(body_dict: dict) -> str:
+    """Resolve app name from explicit input or fall back to Git repo, upload archive, or target directory."""
+    explicit = (body_dict.get("name") or "").strip()
+    if explicit:
+        return explicit[:80]
+    src = body_dict.get("source_type") or "git"
+    if src == "git":
+        inferred = infer_repo_name(body_dict.get("git_url") or "")
+        if inferred:
+            return inferred
+    elif src == "upload":
+        uid = (body_dict.get("upload_id") or "").strip()
+        for suf in (".tar.gz", ".tgz", ".tar", ".zip"):
+            if uid.lower().endswith(suf):
+                uid = uid[: len(uid) - len(suf)]
+                break
+        stem = re.sub(r"-[0-9a-f]{8}$", "", uid, flags=re.I)
+        clean = re.sub(r"[^a-zA-Z0-9._-]+", "-", stem).strip("-")[:80]
+        if clean:
+            return clean
+    leaf = posixpath.basename((body_dict.get("target_dir") or "").strip().rstrip("/"))
+    clean_leaf = re.sub(r"[^a-zA-Z0-9._-]+", "-", leaf).strip("-")[:80]
+    if clean_leaf:
+        return clean_leaf
+    raise ValueError("Hãy nhập Tên dự án hoặc URL Git / thư mục đích để tự đặt tên.")
+
+
+CONTAINER_BASE_DIRS = {"/home", "/var/www", "/opt", "/srv"}
+
+
+def resolve_target_dir(target_dir: str, app_name: str, source_type: str, existing: dict | None = None) -> str:
+    """Expand shared base container dirs (/home, /var/www, /opt, /srv) into <base>/<slug> unless already successfully deployed."""
+    clean = str(deploy_worker.validate_target_dir(target_dir or ""))
+    has_live_deploy = bool((existing or {}).get("last_commit")) or (existing or {}).get("last_status") == "succeeded"
+    if not has_live_deploy and source_type in {"git", "upload"} and clean in CONTAINER_BASE_DIRS:
+        sub = re.sub(r"[^a-z0-9_-]+", "-", (app_name or "").lower()).strip("-") or "my-web-app"
+        return posixpath.join(clean, sub)
+    return clean
+
+
 def normalize_app_fields(body_dict: dict, existing: dict | None, app_id: str, machine: dict) -> dict:
     """Validate and merge incoming DeployAppBody values with an existing app record."""
-    target_dir = str(deploy_worker.validate_target_dir(body_dict.get("target_dir") or ""))
     source_type = body_dict.get("source_type") or "git"
+    app_name = infer_project_name(body_dict)
+    target_dir = resolve_target_dir(body_dict.get("target_dir") or "", app_name, source_type, existing)
     if source_type == "git":
         deploy_worker.validate_git_url(body_dict.get("git_url") or "")
         deploy_worker.validate_branch(body_dict.get("git_branch") or "")
@@ -131,7 +198,7 @@ def normalize_app_fields(body_dict: dict, existing: dict | None, app_id: str, ma
 
     service_name = (existing or {}).get("service_name") or ""
     if not deploy_worker.SERVICE_NAME_RE.fullmatch(service_name):
-        service_name = make_service_name(body_dict.get("name") or "app", app_id)
+        service_name = make_service_name(app_name, app_id)
 
     preserve = []
     for item in body_dict.get("preserve_paths") or [".env"]:
@@ -144,7 +211,7 @@ def normalize_app_fields(body_dict: dict, existing: dict | None, app_id: str, ma
     return {
         "id": app_id,
         "machine_id": machine["id"],
-        "name": (body_dict.get("name") or "").strip(),
+        "name": app_name,
         "service_name": service_name,
         "target_dir": target_dir,
         "source_type": source_type,
@@ -156,7 +223,7 @@ def normalize_app_fields(body_dict: dict, existing: dict | None, app_id: str, ma
         "clean_git": bool(body_dict.get("clean_git", True)),
         "upload_id": (body_dict.get("upload_id") or "").strip(),
         "strip_root": bool(body_dict.get("strip_root", True)),
-        "clean_target": bool(body_dict.get("clean_target", False)),
+        "clean_target": False if (source_type == "git" or target_dir in deploy_worker.SHARED_BASE_DIRS) else bool(body_dict.get("clean_target", False)),
         "project_type": body_dict.get("project_type") or "node_ssr",
         "package_manager": body_dict.get("package_manager") or "npm",
         "runtime_mode": body_dict.get("runtime_mode") or "pm2",

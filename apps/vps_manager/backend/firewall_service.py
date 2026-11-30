@@ -159,8 +159,9 @@ def run_change(machine, store, ident, params, call, emit):
         vnic = cached_inspect(account, region, info["oracle"]["instance_id"], True)["vnics"][0]
     results, failures = [], []
     if "ufw" in layers:
+        target_call = "fw-ufw" if (info.get("ufw_installed", True) or not params.get("fallback_host")) else "fw-host"
         try:
-            results += call("fw-ufw", {"op": op, "port": params["port"], "protocols": protocols, "source": source if source != "0.0.0.0/0" else "any",
+            results += call(target_call, {"op": op, "port": params["port"], "protocols": protocols, "source": source if source != "0.0.0.0/0" else "any",
                                        "ssh_ports": info["ssh_ports"]})["results"]
         except (ValueError, RuntimeError) as exc:
             failures.append(str(exc))

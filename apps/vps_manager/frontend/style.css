@@ -151,6 +151,11 @@
 .vps-box h2{margin:0;font-size:18px}
 .vps-machine,.vps-search,.vps-pager,.vps-sections{display:flex;align-items:center;gap:8px}
 .vps-machine{padding:18px 20px;justify-content:space-between;flex-wrap:wrap}
+.ov-host-link{display:inline-flex;align-items:center;gap:10px;padding:4px 8px;margin:-4px -8px;border-radius:8px;color:inherit;text-decoration:none;transition:background .15s}
+.ov-host-link:hover{background:#f1f6f2}
+.ov-host-link:hover h2{color:var(--green)}
+tbody tr.selected-node>td{background:#e6f4ea!important;border-top:1px solid #b7dec3;border-bottom:1px solid #b7dec3}
+tbody tr.selected-node>td:first-child{box-shadow:inset 3px 0 0 var(--green)}
 .vps-machine p,.vps-job-log p{margin:4px 0;color:#56685c;font-size:13px}
 .vps-facts,.vps-shortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
 .vps-facts{border-top:1px solid var(--line)}
@@ -324,18 +329,20 @@ td .site-warning{display:block;margin-top:4px}
 .panel-head .actions .button:not(.small){height:34px;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px}
 @media(max-width:1280px){
   .actions,.panel-head .actions{gap:6px}
-  .button:not(.small),.panel-head .actions .button:not(.small){height:30px;min-height:30px;padding:5px 10px;font-size:11px;gap:5px}
-  .button:not(.small) svg,.panel-head .actions .button:not(.small) svg{width:13px;height:13px}
+  .button:not(.small),.panel-head .actions .button:not(.small){height:auto;min-height:35px;padding:8px 13px;font-size:11.5px;gap:6px}
+  .button:not(.small) svg,.panel-head .actions .button:not(.small) svg{width:14px;height:14px}
 }
 @media(max-width:960px){
-  .button:not(.small),.panel-head .actions .button:not(.small){height:28px;min-height:28px;padding:4px 9px;font-size:10.5px;gap:4px}
-  .button.small,.panel-head .actions .button.small{height:25px;min-height:25px;padding:3px 8px;font-size:10px;gap:4px}
-  .button svg,.panel-head .actions .button svg{width:12px;height:12px}
+  .button:not(.small),.panel-head .actions .button:not(.small){height:auto;min-height:34px;padding:7px 12px;font-size:11.5px;gap:5px}
+  .button.small,.panel-head .actions .button.small{height:auto;min-height:28px;padding:4px 9px;font-size:10.5px;gap:4px}
+  .button svg,.panel-head .actions .button svg{width:13px;height:13px}
 }
 @media(max-width:680px){
-  .button:not(.small),.panel-head .actions .button:not(.small){height:26px;min-height:26px;padding:3px 8px;font-size:10px}
-  .button.small,.panel-head .actions .button.small{height:24px;min-height:24px;padding:2px 7px;font-size:9.5px}
+  .button:not(.small),.panel-head .actions .button:not(.small){height:auto;min-height:34px;padding:7px 12px;font-size:11.5px}
+  .button.small,.panel-head .actions .button.small{height:auto;min-height:28px;padding:4px 9px;font-size:10.5px}
 }
+.login-card .button,.login-card .button:not(.small){min-height:44px;height:auto;padding:11px 18px;font-size:13.5px;font-weight:650}
+.modal-footer .button,.modal-footer .button:not(.small){min-height:36px;height:auto;padding:8px 16px;font-size:12px;gap:6px}
 
 #site-list .domain-head{font-size:9px;letter-spacing:.7px;font-weight:550;color:#8a968d;border-bottom:1px solid var(--line);padding:4px 0 8px;margin-bottom:2px}
 
@@ -649,11 +656,14 @@ dialog#modal:has(.sftp-editor-area) .modal-body{max-height:80vh;display:flex;fle
 .deploy-app-row+.deploy-app-row{border-top:1px solid var(--line)}
 .deploy-app-main{min-width:0;flex:1 1 380px;display:grid;gap:6px}
 .deploy-app-title{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.deploy-app-stt{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:22px;padding:0 6px;border-radius:6px;background:#edf4ef;color:#27533c;border:1px solid #d4e3d9;font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums}
 .deploy-app-title strong{font-size:15px}
 .deploy-app-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;color:#4a5e53}
 .deploy-app-meta code{font-size:12px;background:#f3f7f4;padding:1px 6px;border-radius:4px}
 .deploy-detail-line{font-size:11.5px;color:#62756a}
 .deploy-app-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.deploy-app-actions .button{display:inline-flex;align-items:center;gap:5px}
+.deploy-app-actions .button svg{width:13.5px;height:13.5px;flex-shrink:0}
 .deploy-domain-link{color:var(--green);font-weight:600;text-decoration:none}
 .deploy-domain-link:hover{text-decoration:underline}
 .deploy-muted{color:#6d7f74}

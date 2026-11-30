@@ -77,12 +77,192 @@ def test_deploy_transfer_inspects_zip_tar_and_rejects_traversal(tmp_path):
 
 
 def test_target_dir_validation_blocks_protected_paths():
-    for bad in ("/", "/etc", "/etc/nginx", "/var", "/home", "/root", "/usr/local", "relative/path", "/var/www/../../etc/ssh"):
+    for bad in ("/", "/etc", "/etc/nginx", "/var", "/root", "/tmp", "/usr/local", "relative/path", "/var/www/../../etc/ssh"):
         with pytest.raises(ValueError):
             deploy_worker.validate_target_dir(bad)
 
-    for ok in ("/var/www/my-app", "/opt/apps/api", "/home/ubuntu/site", "/root/demo-web"):
+    for ok in ("/home", "/var/www/my-app", "/opt/apps/api", "/home/ubuntu/site", "/root/demo-web"):
         assert str(deploy_worker.validate_target_dir(ok)) == ok
+
+
+def test_deploy_to_home_allowed_with_safety_guards(tmp_path, monkeypatch):
+    import getpass
+    user = getpass.getuser()
+
+    sim_home = tmp_path / "home"
+    ubuntu_ssh = sim_home / "ubuntu" / ".ssh"
+    ubuntu_ssh.mkdir(parents=True)
+    (ubuntu_ssh / "authorized_keys").write_text("ssh-ed25519 AAAA test\n", encoding="utf-8")
+
+    zip_path = tmp_path / "home-app.zip"
+    _make_zip(zip_path, {
+        "home-app/package.json": b'{"name":"home-app","scripts":{"start":"node server.js"}}',
+        "home-app/server.js": b'console.log("ok");',
+    })
+
+    chowned = []
+    monkeypatch.setattr(deploy_worker, "SHARED_BASE_DIRS", {str(sim_home)})
+    monkeypatch.setattr(deploy_worker, "chown_recursive", lambda p, u: chowned.append((str(p), u)))
+    monkeypatch.setattr(deploy_worker, "run_root", lambda *a, **kw: None)
+
+    # 1. Upload into shared /home only chowns extracted app entries, never /home/ubuntu
+    deploy_worker.sync_source(
+        {
+            "source_type": "upload",
+            "remote_archive": str(zip_path),
+            "strip_root": True,
+            "manage_env": True,
+            "env_content": "",
+        },
+        sim_home,
+        user,
+        [],
+    )
+    assert (sim_home / "server.js").is_file()
+    assert (ubuntu_ssh / "authorized_keys").is_file()
+    assert set(chowned) == {(str(sim_home / "package.json"), user), (str(sim_home / "server.js"), user)}
+
+    # 2. Existing dir deploy into /home does not walk sibling user homes
+    chowned.clear()
+    deploy_worker.sync_source({"source_type": "existing", "manage_env": False}, sim_home, user, [])
+    assert chowned == []
+
+    # 3. clean_target=True and delete_files=True on shared /home are blocked safely
+    with pytest.raises(ValueError, match="Dọn thư mục đích"):
+        deploy_worker.sync_source({"source_type": "existing", "clean_target": True}, sim_home, user, [])
+
+    runner = deploy_worker.write_pm2_runner(sim_home, "node server.js", 3000, user)
+    assert runner.is_file()
+    monkeypatch.setattr(deploy_worker, "validate_target_dir", lambda raw: Path(raw))
+    with pytest.raises(ValueError, match="Xóa luôn thư mục mã nguồn"):
+        deploy_worker.deploy_remove({
+            "runtime_mode": "none",
+            "service_name": "zm-app-home-1234",
+            "run_user": user,
+            "target_dir": str(sim_home),
+            "delete_files": True,
+        })
+    res = deploy_worker.deploy_remove({
+        "runtime_mode": "none",
+        "service_name": "zm-app-home-1234",
+        "run_user": user,
+        "target_dir": str(sim_home),
+        "delete_files": False,
+    })
+    assert res == {"removed": "zm-app-home-1234", "deleted_files": False}
+    assert (ubuntu_ssh / "authorized_keys").is_file()
+
+    # 4. API level accepts target_dir="/home" cleanly (no 'Không được phép deploy trực tiếp vào thư mục hệ thống' rejection)
+    with TestClient(create_app(tmp_path / "data"), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()
+        headers = {"X-CSRF-Token": auth["csrf"]}
+        ident = client.post("/api/vps/machines", json={"name": "LocalHome", "mode": "local"}, headers=headers).json()["id"]
+        created = client.post(
+            f"/api/vps/machines/{ident}/apps",
+            headers=headers,
+            json={
+                "name": "app-at-home",
+                "target_dir": "/home",
+                "source_type": "existing",
+                "project_type": "node_ssr",
+                "runtime_mode": "none",
+                "deploy_now": False,
+            },
+        )
+        assert created.status_code == 202, created.text
+        assert created.json()["app"]["target_dir"] == "/home"
+
+
+def test_infer_project_name_from_git_and_sources(tmp_path):
+    import re
+    import shutil
+    import subprocess as sp
+
+    assert deploy_service.infer_repo_name("git@github.com:manhgdev/api_express.git") == "api_express"
+    assert deploy_service.infer_repo_name("https://github.com/manhgdev/api_express.git/") == "api_express"
+    assert deploy_service.infer_repo_name("ssh://git@gitlab.com:2222/team/sub/my_svc.git") == "my_svc"
+    assert deploy_service.infer_repo_name("https://git.internal/app") == "app"
+    assert deploy_service.infer_repo_name("https://github.com/manhgdev") == ""
+    assert deploy_service.infer_repo_name("git@github.com:manhgdev") == ""
+
+    if shutil.which("node"):
+        deploy_js = (Path(__file__).resolve().parents[1] / "frontend" / "deploy.js").read_text(encoding="utf-8")
+        m = re.search(r"function inferRepoNameFromGitUrl[\s\S]*?function inferArchiveProjectName[\s\S]*?\n\}", deploy_js)
+        assert m
+        js_out = sp.check_output(
+            [
+                "node",
+                "-e",
+                m.group(0)
+                + "\nconsole.log(JSON.stringify({"
+                + "ssh: inferRepoNameFromGitUrl('git@github.com:manhgdev/api_express.git'),"
+                + "https: inferRepoNameFromGitUrl('https://github.com/manhgdev/api_express.git/'),"
+                + "partial: inferRepoNameFromGitUrl('https://github.com/manhgdev'),"
+                + "arcRoot: inferArchiveProjectName({has_single_root:true, single_root:'api_express', id:'up-1234abcd.zip'}, 'up.zip'),"
+                + "arcFile: inferArchiveProjectName({has_single_root:false, id:'my_app-a1b2c3d4.tar.gz'}, 'my_app.tar.gz')"
+                + "}));",
+            ],
+            text=True,
+        )
+        assert json.loads(js_out) == {
+            "ssh": "api_express",
+            "https": "api_express",
+            "partial": "",
+            "arcRoot": "api_express",
+            "arcFile": "my_app",
+        }
+
+    with TestClient(create_app(tmp_path / "data"), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()
+        headers = {"X-CSRF-Token": auth["csrf"]}
+        ident = client.post("/api/vps/machines", json={"name": "GitNameVPS", "mode": "local"}, headers=headers).json()["id"]
+
+        r_git = client.post(
+            f"/api/vps/machines/{ident}/apps",
+            headers=headers,
+            json={
+                "name": "",
+                "target_dir": "/var/www/api_express",
+                "source_type": "git",
+                "git_url": "git@github.com:manhgdev/api_express.git",
+                "deploy_now": False,
+            },
+        )
+        assert r_git.status_code == 202, r_git.text
+        app_git = r_git.json()["app"]
+        assert app_git["name"] == "api_express"
+        assert app_git["service_name"].startswith("zm-app-api-express-")
+
+        r_dir = client.post(
+            f"/api/vps/machines/{ident}/apps",
+            headers=headers,
+            json={
+                "name": "",
+                "target_dir": "/var/www/worker_svc",
+                "source_type": "existing",
+                "runtime_mode": "none",
+                "deploy_now": False,
+            },
+        )
+        assert r_dir.status_code == 202, r_dir.text
+        assert r_dir.json()["app"]["name"] == "worker_svc"
+
+        # Choosing base container dir (/home) for Git auto-splits into /home/api_express
+        r_home_git = client.post(
+            f"/api/vps/machines/{ident}/apps",
+            headers=headers,
+            json={
+                "name": "",
+                "target_dir": "/home",
+                "source_type": "git",
+                "git_url": "git@github.com:manhgdev/api_express.git",
+                "deploy_now": False,
+            },
+        )
+        assert r_home_git.status_code == 202, r_home_git.text
+        app_hg = r_home_git.json()["app"]
+        assert app_hg["name"] == "api_express"
+        assert app_hg["target_dir"] == "/home/api_express"
 
 
 def test_project_auto_detection_covers_multiple_ecosystems(tmp_path):
@@ -1552,6 +1732,406 @@ def test_real_upload_zip_and_browser_folder_tar_deploy_and_run_app(tmp_path, mon
         runner_v2 = deploy_worker.write_pm2_runner(target_dir, "node server.js", v2_port, user)
         html_v2 = _run_zm_runner_and_fetch(runner_v2, v2_port, "Updated ZIP V2: LiveFolderV1")
         assert "<h1>Updated ZIP V2: LiveFolderV1</h1>" in html_v2
+
+
+def test_redeploy_legacy_home_git_app_clears_clean_target_and_runs(tmp_path, monkeypatch):
+    import functools
+    import getpass
+    import http.server
+    import shutil
+    import subprocess as sp
+    import threading
+    import apps.vps_manager.backend.app as module
+
+    if not shutil.which("git") or not (shutil.which("bun") or shutil.which("node")):
+        pytest.skip("git and bun/node required")
+
+    user = getpass.getuser()
+    sim_home = tmp_path / "home"
+    ubuntu_ssh = sim_home / "ubuntu" / ".ssh"
+    ubuntu_ssh.mkdir(parents=True)
+    (ubuntu_ssh / "authorized_keys").write_text("ssh-ed25519 AAAA\n", encoding="utf-8")
+
+    # Build a real local bare Git repository served over HTTP
+    srv_root = tmp_path / "git-http"
+    srv_root.mkdir()
+    bare = srv_root / "api_express.git"
+    work = tmp_path / "work"
+    sp.run(["git", "init", "--bare", "-b", "main", str(bare)], check=True)
+    sp.run(["git", "clone", str(bare), str(work)], check=True)
+    sp.run(["git", "-C", str(work), "config", "user.email", "test@example.com"], check=True)
+    sp.run(["git", "-C", str(work), "config", "user.name", "Test"], check=True)
+    (work / "package.json").write_text(json.dumps({"name": "api_express", "scripts": {"start": "node server.js"}}), encoding="utf-8")
+    (work / "server.js").write_text(
+        'const http = require("http");\n'
+        'const port = Number(process.env.PORT);\n'
+        'http.createServer((req, res) => {\n'
+        '  res.writeHead(200, {"Content-Type": "text/html; charset=utf-8"});\n'
+        '  res.end("<h1>api_express live via Git (" + (process.env.APP_ENV || "") + ")</h1>");\n'
+        '}).listen(port, "127.0.0.1");\n',
+        encoding="utf-8",
+    )
+    sp.run(["git", "-C", str(work), "add", "."], check=True)
+    sp.run(["git", "-C", str(work), "commit", "-m", "initial api_express"], check=True)
+    sp.run(["git", "-C", str(work), "push", "origin", "main"], check=True)
+    sp.run(["git", "--git-dir", str(bare), "update-server-info"], check=True)
+
+    class QuietHandler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(QuietHandler, directory=str(srv_root)))
+    git_port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    monkeypatch.setattr(deploy_service, "CONTAINER_BASE_DIRS", {str(sim_home)})
+    monkeypatch.setattr(deploy_worker, "SHARED_BASE_DIRS", {str(sim_home)})
+    monkeypatch.setattr(deploy_worker, "validate_target_dir", lambda raw: Path(raw))
+    monkeypatch.setattr(deploy_worker, "chown_recursive", lambda *a, **k: None)
+    monkeypatch.setattr(
+        deploy_worker,
+        "start_runtime",
+        lambda p, td, u, sec: {"runtime": "pm2", "runner": str(deploy_worker.write_pm2_runner(td, p["start_cmd"], p["port"], u))},
+    )
+    real_worker_fn = module.worker
+
+    def local_worker_no_pm2(machine, action, params, emit):
+        if action == "deploy-run":
+            app_params = dict(params)
+            app_params.setdefault("login_user", user)
+            return deploy_worker.deploy_run(app_params)
+        if action == "deploy-status":
+            return {"statuses": {a["id"]: {"state": "running", "detail": "Live test"} for a in params["apps"]}, "used_ports": []}
+        return real_worker_fn(machine, action, params, emit)
+
+    monkeypatch.setattr(module, "worker", local_worker_no_pm2)
+    app_port = _reserve_free_port()
+
+    try:
+        with TestClient(create_app(tmp_path / "data"), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+            auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()
+            headers = {"X-CSRF-Token": auth["csrf"]}
+            ident = client.post("/api/vps/machines", json={"name": "HomeGitVPS", "mode": "local"}, headers=headers).json()["id"]
+
+            # Simulate legacy record stuck at target_dir=/home with clean_target=True from old openRedeployModal bug
+            legacy_id = "legacyapi123"
+            start_cmd = "bun run start" if shutil.which("bun") else "node server.js"
+            client.app.state.store.save("vps-apps", {
+                "id": legacy_id,
+                "machine_id": ident,
+                "name": "api_express",
+                "service_name": "zm-app-api-express-legacy",
+                "target_dir": str(sim_home),
+                "source_type": "git",
+                "git_url": f"http://127.0.0.1:{git_port}/api_express.git",
+                "git_branch": "main",
+                "git_username": "",
+                "git_token": "",
+                "shallow": False,
+                "clean_git": True,
+                "clean_target": True,
+                "project_type": "node_ssr",
+                "package_manager": "bun" if shutil.which("bun") else "npm",
+                "runtime_mode": "pm2",
+                "install_cmd": "",
+                "build_cmd": "",
+                "start_cmd": start_cmd,
+                "output_dir": ".",
+                "port": app_port,
+                "container_port": app_port,
+                "run_user": user,
+                "preserve_paths": [".env"],
+                "env_content": "APP_ENV=prod\n",
+                "auto_install_tools": False,
+                "nginx_domain": "",
+                "nginx_names": [],
+                "open_firewall": False,
+                "last_commit": "",
+                "last_status": "failed",
+            }, legacy_id)
+
+            redep = client.post(
+                f"/api/vps/apps/{legacy_id}/deploy",
+                headers=headers,
+                json={"git_branch": "main", "clean_git": True, "clean_target": True},
+            )
+            assert redep.status_code == 202, redep.text
+            jid = redep.json()["id"]
+            for _ in range(120):
+                job = client.get(f"/api/vps/jobs/{jid}").json()
+                if job["status"] in {"succeeded", "failed"}:
+                    break
+                time.sleep(0.02)
+            assert job["status"] == "succeeded", job
+
+            apps_res = client.get(f"/api/vps/machines/{ident}/apps").json()["apps"]
+            saved_app = next(a for a in apps_res if a["id"] == legacy_id)
+            assert saved_app["target_dir"] == str(sim_home / "api_express")
+            assert saved_app["clean_target"] is False
+            assert (ubuntu_ssh / "authorized_keys").is_file()
+            assert (sim_home / "api_express" / ".git").is_dir()
+
+            html = _run_zm_runner_and_fetch(sim_home / "api_express" / ".zm-run.py", app_port, "api_express live via Git (prod)")
+            assert "<h1>api_express live via Git (prod)</h1>" in html
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_format_cmd_failure_preserves_multiline_git_error_and_redacts():
+    raw = (
+        "Cloning into '/home/api_express'...\n"
+        "ERROR: Repository not found.\n"
+        "fatal: Could not read from remote repository with secret-tok99.\n"
+        "\n"
+        "Please make sure you have the correct access rights\n"
+        "and the repository exists.\n"
+    )
+    msg = deploy_worker._format_cmd_failure(raw, ["secret-tok99"], "fallback", "git clone -- git@github.com:org/repo.git")
+    assert "ERROR: Repository not found." in msg
+    assert "and the repository exists." in msg
+    assert "secret-tok99" not in msg
+    assert "Gợi ý: Kiểm tra SSH key" in msg
+
+
+def test_ufw_missing_fallback_and_pm2_config_foreground_wrapper(tmp_path, monkeypatch):
+    from apps.vps_manager.backend import firewall_service, firewall_worker
+
+    # 1. ufw_rules returns installed=False instead of raising FileNotFoundError when ufw missing
+    monkeypatch.setattr(firewall_worker.shutil, "which", lambda name: None)
+    assert firewall_worker.ufw_rules() == {"installed": False, "active": False, "rules": [], "error": ""}
+
+    # 2. run_change with fallback_host=True automatically calls fw-host when ufw is missing
+    calls = []
+
+    def fake_fw_call(action, params):
+        calls.append((action, params))
+        if action == "fw-info":
+            return {"ufw_installed": False, "ssh_ports": [22], "oracle": {"detected": True}}
+        if action == "fw-host":
+            return {"results": [{"layer": "iptables", "detail": "Đã đồng bộ iptables tcp/4003"}]}
+        raise AssertionError(f"unexpected {action}")
+
+    res = firewall_service.run_change(
+        {"mode": "ssh", "port": 22}, None, "m1",
+        {"op": "open", "port": "4003", "protocols": ["tcp"], "source": "0.0.0.0/0", "layers": ["ufw"], "fallback_host": True},
+        fake_fw_call, lambda _: None,
+    )
+    assert res == {"results": [{"layer": "iptables", "detail": "Đã đồng bộ iptables tcp/4003"}]}
+    assert [c[0] for c in calls] == ["fw-info", "fw-host"]
+
+    # 3. `pm2 start pm2.api.json` runs directly without `.zm-run.py` wrapper and tracks status/control/logs/remove by config & pm_id
+    app_dir = tmp_path / "api_express"
+    app_dir.mkdir()
+    (app_dir / "pm2.api.json").write_text(json.dumps({"apps": [{"name": "4003", "script": "./src/index.js"}]}), encoding="utf-8")
+    stale_runner = app_dir / ".zm-run.py"
+    stale_runner.write_text("# legacy wrapper\n", encoding="utf-8")
+    assert deploy_worker._legacy_pm2_names("pm2 start pm2.api.json", app_dir) == ["4003"]
+
+    import getpass
+    import subprocess as sp
+
+    user = getpass.getuser()
+    ran_cmds = []
+
+    def fake_user_cmd(u, run_cmd, **kw):
+        ran_cmds.append((run_cmd, kw.get("cwd")))
+        if "pm2 jlist" in run_cmd:
+            jlist = [{"name": "4003", "pm_id": 0, "pid": 4321, "pm2_env": {"status": "online", "restart_time": 0, "pm_cwd": str(app_dir)}, "monit": {"memory": 12345}}]
+            return sp.CompletedProcess(["bash"], 0, stdout=json.dumps(jlist), stderr="")
+        return sp.CompletedProcess(["bash"], 0, stdout="mock pm2 logs\n", stderr="")
+
+    monkeypatch.setattr(deploy_worker, "user_env_cmd", fake_user_cmd)
+    rt = deploy_worker.start_runtime(
+        {"runtime_mode": "pm2", "service_name": "zm-app-api-express-0bc0a9", "start_cmd": "pm2 start pm2.api.json", "port": 4003},
+        app_dir,
+        user,
+        [],
+    )
+    assert rt["direct_pm2"] is True
+    assert not stale_runner.exists()
+    assert any("pm2 start pm2.api.json && pm2 save" in c[0] and c[1] == app_dir for c in ran_cmds)
+
+    st = deploy_worker.deploy_status({
+        "login_user": user,
+        "apps": [{"id": "a1", "runtime_mode": "pm2", "service_name": "zm-app-api-express-0bc0a9", "start_cmd": "pm2 start pm2.api.json", "target_dir": str(app_dir), "port": 4003}],
+    })
+    assert st["statuses"]["a1"]["state"] == "running"
+    assert "4003" in st["statuses"]["a1"]["detail"]
+
+    deploy_worker.deploy_control({
+        "operation": "restart", "runtime_mode": "pm2", "service_name": "zm-app-api-express-0bc0a9",
+        "start_cmd": "pm2 start pm2.api.json", "run_user": user, "target_dir": str(app_dir), "port": 4003,
+    })
+    assert any("pm2 restart pm2.api.json && pm2 save" in c[0] for c in ran_cmds)
+
+    logs = deploy_worker.deploy_logs({
+        "runtime_mode": "pm2", "service_name": "zm-app-api-express-0bc0a9",
+        "start_cmd": "pm2 start pm2.api.json", "run_user": user, "target_dir": str(app_dir),
+    })
+    assert "mock pm2 logs" in logs["text"]
+    assert any("pm2 logs 0 --lines 200 --nostream" in c[0] for c in ran_cmds)
+
+    deploy_worker.deploy_remove({
+        "runtime_mode": "pm2", "service_name": "zm-app-api-express-0bc0a9",
+        "start_cmd": "pm2 start pm2.api.json", "run_user": user, "target_dir": str(app_dir), "delete_files": False,
+    })
+    assert any("pm2 delete pm2.api.json" in c[0] for c in ran_cmds)
+
+
+def test_zm_runner_dotenv_strips_inline_comments_and_control_refreshes_runner(tmp_path, monkeypatch):
+    import getpass
+    import shlex
+    import shutil
+    import subprocess as sp
+    import sys
+
+    app_dir = tmp_path / "api_express_env"
+    app_dir.mkdir()
+    raw_env = (
+        "\ufeffMONGODB_URI=mongodb://10.0.0.1:27017,103.116.38.241:27017/db?replicaSet=rs0    "
+        "#DNCLOUD (SECONDARY - down - sẽ tự rejoin khi khởi động lại)\n"
+        "UNQUOTED_NO_SPACE=val123#drop_this\n"
+        'QUOTED_HASH="mongodb://u:p#1@10.0.0.1:27017/db" # trailing comment\n'
+        "SINGLE_HASH='v#2\\nlit' # trailing single\n"
+        "export EXP_KEY=exp99 # exported\n"
+        "PORT=   # use app port\n"
+    )
+    (app_dir / ".env").write_text(raw_env, encoding="utf-8")
+
+    parsed = deploy_worker.parse_env_text(raw_env)
+    assert parsed["MONGODB_URI"] == "mongodb://10.0.0.1:27017,103.116.38.241:27017/db?replicaSet=rs0"
+    assert parsed["UNQUOTED_NO_SPACE"] == "val123"
+    assert parsed["QUOTED_HASH"] == "mongodb://u:p#1@10.0.0.1:27017/db"
+    assert parsed["SINGLE_HASH"] == "v#2\\nlit"
+    assert parsed["EXP_KEY"] == "exp99"
+    assert parsed["PORT"] == ""
+
+    user = getpass.getuser()
+    bun_bin = shutil.which("bun")
+    if bun_bin:
+        cmd = f"{shlex.quote(bun_bin)} run check.js"
+        (app_dir / "check.js").write_text(
+            "console.log(JSON.stringify({u:process.env.MONGODB_URI,n:process.env.UNQUOTED_NO_SPACE,"
+            "q:process.env.QUOTED_HASH,s:process.env.SINGLE_HASH,e:process.env.EXP_KEY,p:process.env.PORT}));\n",
+            encoding="utf-8",
+        )
+    else:
+        cmd = f"{shlex.quote(sys.executable)} check.py"
+        (app_dir / "check.py").write_text(
+            "import json, os; print(json.dumps({'u':os.environ['MONGODB_URI'],'n':os.environ['UNQUOTED_NO_SPACE'],"
+            "'q':os.environ['QUOTED_HASH'],'s':os.environ['SINGLE_HASH'],'e':os.environ['EXP_KEY'],'p':os.environ['PORT']}))\n",
+            encoding="utf-8",
+        )
+
+    runner = deploy_worker.write_pm2_runner(app_dir, cmd, 4003, user, service_name="zm-app-env-test")
+    out = sp.check_output([sys.executable, str(runner)], cwd="/", text=True, timeout=15)
+    got = json.loads(out.strip().splitlines()[-1])
+    assert got == {
+        "u": "mongodb://10.0.0.1:27017,103.116.38.241:27017/db?replicaSet=rs0",
+        "n": "val123",
+        "q": "mongodb://u:p#1@10.0.0.1:27017/db",
+        "s": "v#2\\nlit",
+        "e": "exp99",
+        "p": "4003",
+    }
+
+    # deploy_control(restart) refreshes stale .zm-run.py on disk before calling pm2 restart
+    runner.write_text("# stale runner\n", encoding="utf-8")
+    seen_cmds = []
+
+    def fake_user_env_cmd(u, run_cmd, **kw):
+        seen_cmds.append(run_cmd)
+        return sp.CompletedProcess(["bash"], 0, stdout="", stderr="")
+
+    monkeypatch.setattr(deploy_worker, "user_env_cmd", fake_user_env_cmd)
+    deploy_worker.deploy_control({
+        "operation": "restart",
+        "runtime_mode": "pm2",
+        "service_name": "zm-app-env-test",
+        "run_user": user,
+        "target_dir": str(app_dir),
+        "start_cmd": cmd,
+        "port": 4003,
+    })
+    assert "parse_env_text" in runner.read_text(encoding="utf-8")
+    assert any("pm2 restart zm-app-env-test" in c for c in seen_cmds)
+
+
+def test_deploy_logs_clear_pm2_flushes_and_api_route(tmp_path, monkeypatch):
+    import getpass
+    import subprocess as sp
+    import apps.vps_manager.backend.app as module
+
+    app_dir = tmp_path / "api_express"
+    app_dir.mkdir()
+    pm2_log_dir = tmp_path / "home" / ".pm2" / "logs"
+    pm2_log_dir.mkdir(parents=True)
+    err_log = pm2_log_dir / "4003-error.log"
+    out_log = pm2_log_dir / "4003-out.log"
+    err_log.write_text("old error line\n", encoding="utf-8")
+    out_log.write_text("old out line\n", encoding="utf-8")
+
+    user = getpass.getuser()
+    ran_cmds = []
+
+    def fake_user_cmd(u, run_cmd, **kw):
+        ran_cmds.append(run_cmd)
+        if "pm2 jlist" in run_cmd:
+            jlist = [
+                {
+                    "name": "4003",
+                    "pm_id": 0,
+                    "pid": 111,
+                    "pm2_env": {"status": "online", "restart_time": 0, "pm_cwd": str(app_dir), "pm_out_log_path": str(out_log), "pm_err_log_path": str(err_log)},
+                    "monit": {"memory": 100},
+                },
+                {
+                    "name": "4003",
+                    "pm_id": 1,
+                    "pid": 112,
+                    "pm2_env": {"status": "online", "restart_time": 0, "pm_cwd": str(app_dir), "pm_out_log_path": str(out_log), "pm_err_log_path": str(err_log)},
+                    "monit": {"memory": 100},
+                },
+            ]
+            return sp.CompletedProcess(["bash"], 0, stdout=json.dumps(jlist), stderr="")
+        if "pm2 logs" in run_cmd:
+            return sp.CompletedProcess(["bash"], 0, stdout="", stderr="")
+        return sp.CompletedProcess(["bash"], 0, stdout="", stderr="")
+
+    monkeypatch.setattr(deploy_worker, "user_env_cmd", fake_user_cmd)
+    cleared = deploy_worker.deploy_logs_clear({
+        "runtime_mode": "pm2",
+        "service_name": "zm-app-api-express-0bc0a9",
+        "start_cmd": "pm2 start pm2.api.json",
+        "run_user": user,
+        "target_dir": str(app_dir),
+    })
+    assert cleared["ok"] is True
+    assert err_log.read_text(encoding="utf-8") == ""
+    assert out_log.read_text(encoding="utf-8") == ""
+    assert any("pm2 flush 0" in c and "pm2 flush 1" in c for c in ran_cmds)
+
+    # Also test REST DELETE /api/vps/apps/{id}/logs
+    seen_actions = []
+    monkeypatch.setattr(module, "worker", lambda machine, action, params, emit: (seen_actions.append((action, params)) or {"ok": True, "text": ""}))
+    with TestClient(create_app(tmp_path / "mgr-data"), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()
+        headers = {"X-CSRF-Token": auth["csrf"]}
+        mid = client.post("/api/vps/machines", json={"name": "Local", "mode": "local"}, headers=headers).json()["id"]
+        client.app.state.store.save("vps-apps", {
+            "id": "a1", "machine_id": mid, "name": "api_express", "runtime_mode": "pm2",
+            "service_name": "zm-app-api-express-0bc0a9", "target_dir": str(app_dir), "start_cmd": "pm2 start pm2.api.json",
+        }, "a1")
+        res = client.delete("/api/vps/apps/a1/logs", headers=headers)
+        assert res.status_code == 200
+        assert res.json()["ok"] is True
+        assert seen_actions == [("deploy-logs-clear", {
+            "runtime_mode": "pm2", "service_name": "zm-app-api-express-0bc0a9",
+            "target_dir": str(app_dir), "compose_file": "compose.yaml",
+            "start_cmd": "pm2 start pm2.api.json", "run_user": "",
+        })]
+
 
 
 

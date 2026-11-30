@@ -2,11 +2,12 @@
 const sftpTabs=[];
 let activeSftpTabId='',sftpTabSeq=0,sftpPaneSeq=0,sftpXferSeq=0;
 const sftpTransfers=[];
-let sftpDrawerOpen=true,sftpPendingMachineId='',sftpPendingPath='';
+let sftpDrawerOpen=true,sftpPendingMachineId='',sftpPendingPath='',sftpPendingSingle=false;
 
-window.openSftpForMachine=function(machineId,initialPath=''){
+window.openSftpForMachine=function(machineId,initialPath='',opts={}){
   sftpPendingMachineId=machineId||'';
   sftpPendingPath=initialPath||'';
+  sftpPendingSingle=Boolean(opts&&opts.singlePane);
   location.hash='#sftp';
 };
 
@@ -125,11 +126,13 @@ async function sftpPage(view,path,rev){
   }
   const currentHost=$('#hosts')?.value||servers.find(s=>s.id!=='__local__')?.id||servers[0]?.id||'';
   if(sftpPendingMachineId){
-    const targetId=sftpPendingMachineId,targetPath=sftpPendingPath;
+    const targetId=sftpPendingMachineId,targetPath=sftpPendingPath,singlePane=sftpPendingSingle;
     sftpPendingMachineId='';
     sftpPendingPath='';
+    sftpPendingSingle=false;
     const tab=createSftpTab(servers,targetId);
-    if(targetPath&&tab.panes[0])tab.panes[0].cwd=targetPath;
+    if(singlePane)tab.dualPane=false;
+    if(targetPath&&tab.panes[0])tab.panes[0].initialPath=targetPath;
   }else if(!sftpTabs.length){
     createSftpTab(servers,'');
   }
@@ -832,7 +835,7 @@ async function sftpPage(view,path,rev){
     tabsEl.replaceChildren();
     for(const t of sftpTabs){
       let label='';
-      if(t.panes.length===1){
+      if(!t.dualPane||t.panes.length===1){
         label=t.panes[0].machineId?serverName(t.panes[0].machineId):vt('Chưa kết nối','Select host');
       }else if(t.panes.length===2){
         const l=t.panes[0].machineId?serverName(t.panes[0].machineId):vt('Chọn máy chủ','Select host');
@@ -935,6 +938,13 @@ async function sftpPage(view,path,rev){
   renderTabs();
   renderDrawer();
   const activeTab=getTab();
-  for(const p of activeTab.panes)if(p.machineId&&!p.cwd&&!p.loading)loadPane(p,'');
+  const panesToLoad=activeTab.dualPane!==false?activeTab.panes:[activeTab.panes[0]].filter(Boolean);
+  for(const p of panesToLoad){
+    if(p&&p.machineId&&!p.cwd&&!p.loading){
+      const initPath=p.initialPath||'';
+      delete p.initialPath;
+      loadPane(p,initPath);
+    }
+  }
   renderStage();
 }

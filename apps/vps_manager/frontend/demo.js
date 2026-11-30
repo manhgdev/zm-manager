@@ -1,13 +1,19 @@
 // All VPS API calls in preview mode terminate here, including unsupported operations.
 let sampleCatalog;
-async function previewVps(path,data){
+const demoClearedLogs=new Set();
+async function previewVps(path,data,method='GET'){
   const machine='vps/machines/demo';
   const route=path.split('?')[0];
   const domain='web.example.test';
   const source='/etc/nginx/sites-available/'+domain;
   const site={domain,primary:domain,source,file_id:'web',kind:'proxy',target:'127.0.0.1:3000',listeners:['443'],https:true,enabled:true,managed:false,expires:64,renewal_names:[domain]};
+  if(method==='DELETE'&&/^vps\/apps\/[^/]+\/logs$/.test(route)){
+    demoClearedLogs.add(route);
+    return {ok:true,text:''};
+  }
   if(!data){
     if(/^vps\/apps\/[^/]+\/logs$/.test(route)){
+      if(demoClearedLogs.has(route))return {text:''};
       return {text:'[2026-11-30 13:45:01] Server listening on http://127.0.0.1:3000\n[2026-11-30 13:45:04] GET /health 200 2ms\n[2026-11-30 13:45:12] Connected to MongoDB replica set'};
     }
     switch(route){

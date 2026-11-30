@@ -58,6 +58,8 @@ def app_ports(name):
 
 
 def ufw_rules():
+    if not shutil.which("ufw"):
+        return {"installed": False, "active": False, "rules": [], "error": ""}
     result = run(["ufw", "status"])
     text = result.stdout
     state = {"installed": True, "active": bool(re.search(r"^Status:\s+active", text, re.M)), "rules": [], "error": ""}

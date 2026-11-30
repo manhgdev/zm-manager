@@ -98,7 +98,12 @@ async function serversPage(view,path,rev){
   view.innerHTML='<section class="panel"><div class="panel-head"><div><h2>'+vt('Danh sách máy chủ','Servers')+'</h2></div><div class="actions" id="srv-panel-actions"><input class="search-box" type="search" id="find-server" placeholder="'+vt('Tìm máy chủ, IP…','Find server, IP…')+'"></div></div><div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="select-all-servers" aria-label="Chọn tất cả"></th><th>#</th><th>'+vt('MÁY CHỦ','SERVER')+'</th><th>'+vt('KẾT CHỦ','CONNECTION').replace('KẾT CHỦ','KẾT NỐI')+'</th><th>'+vt('XÁC THỰC','AUTH')+'</th><th></th></tr></thead><tbody></tbody></table></div><div class="panel-foot" id="srv-pager"></div></section>';
   $('#srv-panel-actions').append(clusterBtn);
   const body=view.querySelector('tbody'),pager=$('#srv-pager'),pickAll=$('#select-all-servers');
+  const activeId=$('#hosts')?.value||new URLSearchParams(location.hash.split('?')[1]||'').get('machine')||'';
   let page=1,pageSize=Number(sessionStorage.getItem('vps-srv-ps')||25),query='';
+  if(activeId){
+    const activeIdx=list.findIndex(m=>m.id===activeId);
+    if(activeIdx>=0)page=Math.floor(activeIdx/pageSize)+1;
+  }
   function syncBulk(){
     const n=selectedIds.size;
     bulkCheck.hidden=bulkDel.hidden=!n;
@@ -119,10 +124,13 @@ async function serversPage(view,path,rev){
     const badge=(t,c)=>'<span class="badge '+c+'">'+t+'</span>';
     slice.forEach((m,idx)=>{
       const tr=document.createElement('tr');
+      const isSelected=Boolean(activeId&&m.id===activeId);
+      if(isSelected){tr.classList.add('selected-node');tr.tabIndex=-1;}
       const os=hostOsMeta(m);
       const ipLabel=m.host||(m.mongo_endpoint?m.mongo_endpoint.replace(/:\d+$/,''):'');
       const clusterLabel=m.profile_id?(clusterNames.get(m.profile_id)||vt('Thuộc cụm MongoDB','In a MongoDB cluster')):vt('Chưa liên kết cụm','Unlinked');
-      tr.innerHTML='<td><input type="checkbox" class="srv-pick" value="'+escapeHTML(m.id)+'" '+(selectedIds.has(m.id)?'checked':'')+'></td><td class="row-number">'+(start+idx+1)+'</td><td><div class="host-cell"><span class="sftp-os-badge" style="color:'+os.color+';background:'+os.bg+'" title="'+escapeHTML(os.label)+'">'+os.svg+'</span><div><strong>'+escapeHTML(m.name)+'</strong>'+(ipLabel?'<small class="mongo-address">'+escapeHTML(ipLabel)+'</small>':'')+'<small>'+escapeHTML(os.label+' · '+clusterLabel)+'</small></div></div></td><td>'+badge(m.mode==='ssh'?'SSH':'LOCAL','dark')+' '+(m.mode==='ssh'?'<span class="mono ssh-address">'+escapeHTML(m.user+'@'+(m.host.includes(':')?'['+m.host+']':m.host)+':'+m.port)+'</span>':'')+'</td><td>'+(m.mode==='local'?'—':m.ssh_auth==='password'?vt('Mật khẩu SSH','SSH password')+(m.has_ssh_password?' ✓':''):'SSH key / Agent')+'</td><td><div class="actions"></div></td>';
+      tr.innerHTML='<td><input type="checkbox" class="srv-pick" value="'+escapeHTML(m.id)+'" '+(selectedIds.has(m.id)?'checked':'')+'></td><td class="row-number">'+(start+idx+1)+'</td><td><div class="host-cell" style="cursor:pointer" title="'+escapeHTML(vt('Chọn máy chủ này','Select this server'))+'"><span class="sftp-os-badge" style="color:'+os.color+';background:'+os.bg+'" title="'+escapeHTML(os.label)+'">'+os.svg+'</span><div><strong>'+escapeHTML(m.name)+'</strong>'+(ipLabel?'<small class="mongo-address">'+escapeHTML(ipLabel)+'</small>':'')+'<small>'+escapeHTML(os.label+' · '+clusterLabel)+'</small></div></div></td><td>'+badge(m.mode==='ssh'?'SSH':'LOCAL','dark')+' '+(m.mode==='ssh'?'<span class="mono ssh-address">'+escapeHTML(m.user+'@'+(m.host.includes(':')?'['+m.host+']':m.host)+':'+m.port)+'</span>':'')+'</td><td>'+(m.mode==='local'?'—':m.ssh_auth==='password'?vt('Mật khẩu SSH','SSH password')+(m.has_ssh_password?' ✓':''):'SSH key / Agent')+'</td><td><div class="actions"></div></td>';
+      tr.querySelector('.host-cell').onclick=()=>{if($('#hosts').value!==m.id){$('#hosts').value=m.id;$('#hosts').dispatchEvent(new Event('change'));}};
       const act=tr.querySelector('.actions');
       const mk=(text,tone,fn)=>{const b=document.createElement('button');b.type='button';b.className='button small';b.dataset.tone=tone;b.textContent=text;b.onclick=fn;act.append(b);};
       mk(vt('Tổng quan','Overview'),'info',()=>{$('#hosts').value=m.id;localStorage.setItem('vps-selected-machine',m.id);location.hash='overview';});
@@ -158,7 +166,9 @@ async function serversPage(view,path,rev){
     const filtered=q?list.filter(m=>(m.name+' '+(m.host||'')+' '+(m.user||'')+' '+(m.mongo_endpoint||'')).toLowerCase().includes(q)):list;
     const slice=filtered.slice((page-1)*pageSize,page*pageSize);
     for(const m of slice){if(pickAll.checked)selectedIds.add(m.id);else selectedIds.delete(m.id);}
-    drawPage();syncBulk();
+    drawPage();
+  const activeRow=body.querySelector('tr.selected-node');
+  if(activeRow)activeRow.scrollIntoView({block:'center'});syncBulk();
   };
   body.addEventListener('change',e=>{
     if(!e.target.classList.contains('srv-pick'))return;
@@ -167,6 +177,8 @@ async function serversPage(view,path,rev){
   });
   $('#find-server').oninput=e=>{query=e.target.value;page=1;drawPage();};
   drawPage();
+  const activeRow=body.querySelector('tr.selected-node');
+  if(activeRow)activeRow.scrollIntoView({block:'center'});
   syncBulk();
   bulkCheck.onclick=async()=>{
     const items=picked();if(!items.length)return;
@@ -273,8 +285,8 @@ function addVps(record=null){
     const raw=source instanceof FormData?Object.fromEntries(source):Object.fromEntries(new FormData(form));
     const v=k=>(raw[k]||'').trim(),ssh=v('mode')==='ssh',address=v('mongo_host').replace(/^\[|\]$/g,'');
     const mongoPort=Number(v('mongo_port')||27017);
-    const data={mode:v('mode'),name:v('name'),auto_name:!v('name'),votes:Number(raw.votes),priority:Number(raw.priority||0),port:Number(v('port')||22),user:v('user'),
-      ssh_auth:v('ssh_auth'),ssh_password:ssh&&v('ssh_auth')==='password'?(raw.ssh_password||null):'',identity:ssh&&v('ssh_auth')==='key'?v('identity'):'',
+    const data={mode:v('mode'),name:v('name'),auto_name:!v('name'),votes:Number(raw.votes),priority:Number(raw.priority||0),port:ssh?Number(v('port')||22):22,user:ssh?v('user'):(v('user')||'root'),
+      ssh_auth:ssh?v('ssh_auth'):(v('ssh_auth')||'key'),ssh_password:ssh&&v('ssh_auth')==='password'?(raw.ssh_password||null):'',identity:ssh&&v('ssh_auth')==='key'?v('identity'):'',
       host:ssh?(v('host')||address):'127.0.0.1',mongo_endpoint:address?(address.includes(':')?'['+address+']':address)+':'+mongoPort:''};
     if(!data.votes&&data.priority)throw new Error(vt('Votes = 0 yêu cầu ưu tiên bằng 0.','Votes = 0 requires priority 0.'));
     if(ssh&&!data.host)throw new Error(vt('Nhập địa chỉ IP public hoặc địa chỉ SSH.','Enter the public IP or an SSH address.'));

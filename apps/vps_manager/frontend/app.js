@@ -23,8 +23,8 @@ function ensureVpsScript(file){
   return p;
 }
 async function api(path,data,method){
-  if(previewMode && path!=='vps/catalog' && path.startsWith('vps/'))return previewVps(path,data);
   const verb=method||(data?'POST':'GET');
+  if(previewMode && path!=='vps/catalog' && path.startsWith('vps/'))return previewVps(path,data,verb);
   const base=path.split('?')[0],refresh=path.includes('refresh=true');
   const cacheable=verb==='GET'&&path.startsWith('vps/')&&!refresh&&!path.startsWith('vps/jobs/')&&!path.startsWith('vps/sftp/')&&!path.includes('/sftp/')&&!path.endsWith('/metrics')&&path!=='vps/machines'&&path!=='vps/servers';
   if(cacheable&&vpsGetCache.has(path))return vpsGetCache.get(path);
@@ -101,6 +101,7 @@ $('dialog')?.addEventListener('close',()=>{
   if(!_restoringModal)window.vpsModalPersist.clear();
   for(const b of $('#popup .modal-footer')?.querySelectorAll('.dp-wiz-btn')||[])b.remove();
   const submitBtn=$('#popup [type=submit]');if(submitBtn)submitBtn.hidden=false;
+  const cancelBtn=$('#cancel');if(cancelBtn)cancelBtn.textContent=vt('Hủy','Cancel');
 });
 $('#popup').addEventListener('input',()=>{if($('dialog')?.open&&!_restoringModal)saveModalFormState();});
 $('#popup').addEventListener('change',()=>{if($('dialog')?.open&&!_restoringModal)saveModalFormState();});

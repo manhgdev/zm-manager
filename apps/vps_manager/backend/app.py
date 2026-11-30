@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 from typing import Literal
 from .hostname_worker import valid_hostname
-from . import deploy_service, deploy_transfer, firewall_service, oci_firewall, sftp_service, stack_transfer
+from . import deploy_service, deploy_transfer, deploy_worker, firewall_service, oci_firewall, sftp_service, stack_transfer
 from .terminal import run_terminal_session
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
@@ -856,7 +856,7 @@ def register(app):
 
     class DeployAppBody(BaseModel):
         app_id: str = Field(default="", max_length=64)
-        name: str = Field(min_length=1, max_length=80)
+        name: str = Field(default="", max_length=80)
         target_dir: str = Field(min_length=2, max_length=1024)
         source_type: Literal["git", "upload", "existing"] = "git"
         git_url: str = Field(default="", max_length=1024)
@@ -894,6 +894,7 @@ def register(app):
         upload_id: str = Field(default="", max_length=128)
         git_branch: str = Field(default="", max_length=128)
         clean_target: bool | None = None
+        clean_git: bool | None = None
 
     class DeployControlBody(BaseModel):
         operation: Literal["start", "stop", "restart"]
@@ -955,6 +956,7 @@ def register(app):
                             "target_dir": a.get("target_dir", ""),
                             "output_dir": a.get("output_dir", "."),
                             "compose_file": a.get("compose_file", "compose.yaml"),
+                            "start_cmd": a.get("start_cmd", ""),
                             "run_user": a.get("run_user", ""),
                             "port": a.get("port", 3000),
                         }
@@ -1010,6 +1012,8 @@ def register(app):
                 rec["git_branch"] = deploy_worker.validate_branch(body.git_branch)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from None
+        if body and body.clean_git is not None:
+            rec["clean_git"] = body.clean_git
         if body and body.clean_target is not None:
             rec["clean_target"] = body.clean_target
         if body and body.upload_id.strip():
@@ -1025,6 +1029,11 @@ def register(app):
             has_staged = bool(rec.get("upload_id")) and (udir / rec["upload_id"]).is_file()
             if not has_staged:
                 rec["source_type"] = "existing"
+        rec["target_dir"] = deploy_service.resolve_target_dir(
+            rec.get("target_dir") or "", rec.get("name") or "", rec.get("source_type") or "git", rec
+        )
+        if rec.get("source_type") == "git" or rec.get("target_dir") in deploy_worker.SHARED_BASE_DIRS:
+            rec["clean_target"] = False
         app.state.store.save("vps-apps", rec, app_id)
         return queue_job(rec["machine_id"], "deploy-run", {"app_id": app_id, "app_cfg": rec}, machine)
 
@@ -1050,23 +1059,31 @@ def register(app):
             machine,
         )
 
+    def _app_log_payload(rec: dict) -> dict:
+        return {
+            "runtime_mode": rec.get("runtime_mode", "none"),
+            "service_name": rec.get("service_name", ""),
+            "target_dir": rec.get("target_dir", ""),
+            "compose_file": rec.get("compose_file", "compose.yaml"),
+            "start_cmd": rec.get("start_cmd", ""),
+            "run_user": rec.get("run_user", ""),
+        }
+
     @app.get("/api/vps/apps/{app_id}/logs")
     def deploy_app_logs(app_id: str):
         rec = record("vps-apps", app_id)
         machine = record("machines", rec["machine_id"])
         try:
-            return worker(
-                machine,
-                "deploy-logs",
-                {
-                    "runtime_mode": rec.get("runtime_mode", "none"),
-                    "service_name": rec.get("service_name", ""),
-                    "target_dir": rec.get("target_dir", ""),
-                    "compose_file": rec.get("compose_file", "compose.yaml"),
-                    "run_user": rec.get("run_user", ""),
-                },
-                lambda _: None,
-            )
+            return worker(machine, "deploy-logs", _app_log_payload(rec), lambda _: None)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @app.delete("/api/vps/apps/{app_id}/logs")
+    def deploy_app_logs_clear(app_id: str):
+        rec = record("vps-apps", app_id)
+        machine = record("machines", rec["machine_id"])
+        try:
+            return worker(machine, "deploy-logs-clear", _app_log_payload(rec), lambda _: None)
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None
 
@@ -1089,6 +1106,7 @@ def register(app):
                 "service_name": rec.get("service_name", ""),
                 "target_dir": rec.get("target_dir", ""),
                 "compose_file": rec.get("compose_file", "compose.yaml"),
+                "start_cmd": rec.get("start_cmd", ""),
                 "run_user": rec.get("run_user", ""),
                 "delete_files": del_files,
             },
@@ -1291,7 +1309,7 @@ def register(app):
                                 machine,
                                 store,
                                 ident,
-                                {"op": "open", "port": str(app_cfg["port"]), "protocols": ["tcp"], "source": "0.0.0.0/0", "layers": ["ufw"]},
+                                {"op": "open", "port": str(app_cfg["port"]), "protocols": ["tcp"], "source": "0.0.0.0/0", "layers": ["ufw"], "fallback_host": True},
                                 fw_call(machine, emit),
                                 emit,
                             )

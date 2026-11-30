@@ -16,9 +16,10 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 PROTECTED_EXACT = {
-    "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib32", "/lib64",
+    "/", "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64",
     "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var", "/tmp",
 }
+SHARED_BASE_DIRS = {"/home"}
 PROTECTED_PREFIXES = (
     "/bin/", "/boot/", "/dev/", "/etc/", "/lib/", "/lib32/", "/lib64/",
     "/proc/", "/sbin/", "/sys/", "/usr/",
@@ -136,6 +137,16 @@ def chown_recursive(path: Path, user: str) -> None:
             os.lchown(os.path.join(root_dir, name), uid, gid)
 
 
+def _chown_deploy_target(target_dir: Path, run_user: str, touched: list[Path] | None = None) -> None:
+    """Chown target_dir safely without walking sibling user homes when deploying directly into shared base dirs."""
+    if str(target_dir) not in SHARED_BASE_DIRS:
+        chown_recursive(target_dir, run_user)
+        return
+    for item in touched or ():
+        if item.exists() or item.is_symlink():
+            chown_recursive(item, run_user)
+
+
 def atomic_write(path: Path, content: str, mode: int = 0o644, user: str | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".zm-")
@@ -152,6 +163,18 @@ def atomic_write(path: Path, content: str, mode: int = 0o644, user: str | None =
         raise
 
 
+def _format_cmd_failure(raw_output: str, secrets: list[str] | None, fallback: str, script: str = "") -> str:
+    """Format multi-line command failure without dropping root-cause lines before the final line."""
+    lines = [ln.strip() for ln in redact_text(raw_output or "", secrets).splitlines() if ln.strip()]
+    if not lines:
+        return fallback
+    snippet = "\n".join(lines[-6:])[:800]
+    low = snippet.lower()
+    if "git " in f" {script} " and any(k in low for k in ("permission denied (publickey)", "could not read from remote repository", "repository not found", "host key verification failed")):
+        snippet += "\n→ Gợi ý: Kiểm tra SSH key của user chạy lệnh trên VPS đã gắn vào GitHub (SSH Keys / Deploy Keys), đúng SSH alias, hoặc dùng URL HTTPS + Git Token nếu là repo private."
+    return snippet
+
+
 def run_root(args: list[str], timeout: int = 120, check: bool = True, cwd: Path | None = None, secrets: list[str] | None = None):
     proc = subprocess.run(
         args,
@@ -163,8 +186,7 @@ def run_root(args: list[str], timeout: int = 120, check: bool = True, cwd: Path 
         env={**os.environ, "LC_ALL": "C"},
     )
     if check and proc.returncode != 0:
-        detail = redact_text(((proc.stderr or "") + "\n" + (proc.stdout or "")).strip(), secrets).splitlines()
-        raise RuntimeError(detail[-1][:400] if detail else f"Lệnh thất bại ({args[0]})")
+        raise RuntimeError(_format_cmd_failure((proc.stderr or "") + "\n" + (proc.stdout or ""), secrets, f"Lệnh thất bại ({args[0]})"))
     return proc
 
 
@@ -192,7 +214,10 @@ def user_env_cmd(
         "LC_ALL": "C.UTF-8",
         "LANG": "C.UTF-8",
     }
-    if os.geteuid() == 0 and pw.pw_uid != 0:
+    use_runuser = os.geteuid() == 0 and pw.pw_uid != 0
+    if not use_runuser and os.environ.get("SSH_AUTH_SOCK"):
+        base_env["SSH_AUTH_SOCK"] = os.environ["SSH_AUTH_SOCK"]
+    if use_runuser:
         cmd = ["runuser", "-u", user, "--", "env", *[f"{k}={v}" for k, v in base_env.items()], "bash", "-c", full]
     else:
         cmd = ["env", *[f"{k}={v}" for k, v in base_env.items()], "bash", "-c", full]
@@ -200,8 +225,7 @@ def user_env_cmd(
     if not stream:
         proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout)
         if check and proc.returncode != 0:
-            detail = redact_text(((proc.stderr or "") + "\n" + (proc.stdout or "")).strip(), secrets).splitlines()
-            raise RuntimeError(detail[-1][:400] if detail else "Thực thi lệnh trên VPS thất bại.")
+            raise RuntimeError(_format_cmd_failure((proc.stderr or "") + "\n" + (proc.stdout or ""), secrets, "Thực thi lệnh trên VPS thất bại.", script))
         return proc
 
     tail: list[str] = []
@@ -226,8 +250,7 @@ def user_env_cmd(
         proc.wait()
         raise RuntimeError(f"Lệnh vượt quá thời gian ({timeout}s).") from None
     if check and rc != 0:
-        msg = tail[-1] if tail else f"Lệnh thoát với mã {rc}."
-        raise RuntimeError(msg)
+        raise RuntimeError(_format_cmd_failure("\n".join(tail), secrets, f"Lệnh thoát với mã {rc}.", script))
     return subprocess.CompletedProcess(cmd, rc, "\n".join(tail), "")
 
 
@@ -876,7 +899,7 @@ def _clear_directory(target_dir: Path) -> None:
             entry.unlink()
 
 
-def _safe_extract_archive(archive_path: Path, dest_dir: Path, strip_root: bool) -> None:
+def _safe_extract_archive(archive_path: Path, dest_dir: Path, strip_root: bool) -> list[Path]:
     lower = archive_path.name.lower()
     with tempfile.TemporaryDirectory(prefix="zm-extract-") as tmpdir:
         tmp = Path(tmpdir)
@@ -914,13 +937,17 @@ def _safe_extract_archive(archive_path: Path, dest_dir: Path, strip_root: bool) 
         if strip_root and len(children) == 1 and children[0].is_dir():
             src_root = children[0]
         dest_dir.mkdir(parents=True, exist_ok=True)
+        extracted = [dest_dir / item.name for item in src_root.iterdir()]
         shutil.copytree(src_root, dest_dir, dirs_exist_ok=True, symlinks=True)
+        return extracted
 
 
 def sync_source(p: dict, target_dir: Path, run_user: str, secrets: list[str]) -> dict:
     source_type = p.get("source_type") or "git"
     preserve_paths = list(dict.fromkeys([".env", *(p.get("preserve_paths") or [])]))
     clean_target = bool(p.get("clean_target", False))
+    if clean_target and str(target_dir) in SHARED_BASE_DIRS:
+        raise ValueError(f"Không bật 'Dọn thư mục đích' khi deploy trực tiếp vào '{target_dir}' để tránh xóa nhầm dữ liệu người dùng khác.")
     commit = ""
     commit_message = ""
 
@@ -957,7 +984,7 @@ def sync_source(p: dict, target_dir: Path, run_user: str, secrets: list[str]) ->
 
                 if (target_dir / ".git").is_dir():
                     emit(f"Cập nhật mã nguồn từ Git ({branch or 'mặc định'})…")
-                    chown_recursive(target_dir, run_user)
+                    _chown_deploy_target(target_dir, run_user, [target_dir / ".git"])
                     user_env_cmd(run_user, f"git remote set-url origin -- {shlex.quote(git_url)}", cwd=target_dir, extra_env=extra_env, secrets=secrets)
                     fetch_args = ["git", "fetch", "--prune"] + (["--depth", "1"] if shallow else []) + ["origin"]
                     if branch:
@@ -987,7 +1014,10 @@ def sync_source(p: dict, target_dir: Path, run_user: str, secrets: list[str]) ->
                     if target_dir.exists() and target_dir.is_dir():
                         non_preserved = [e for e in target_dir.iterdir() if e.name not in set(preserve_paths)]
                         if non_preserved and not clean_target:
-                            raise ValueError(f"Thư mục '{target_dir}' đã có dữ liệu (không phải Git repo). Hãy chọn thư mục khác hoặc bật 'Dọn thư mục đích trước khi tải'.")
+                            raise ValueError(
+                                f"Thư mục '{target_dir}' đã có dữ liệu (không phải Git repo). "
+                                f"Hãy chọn thư mục trống hoặc nhập thư mục con mới (ví dụ {posixpath.join(str(target_dir), '<tên-dự-án>')})."
+                            )
                         _clear_directory(target_dir)
                     emit(f"Đang git clone về {target_dir}…")
                     target_dir.mkdir(parents=True, exist_ok=True)
@@ -1014,15 +1044,15 @@ def sync_source(p: dict, target_dir: Path, run_user: str, secrets: list[str]) ->
                     emit(f"Dọn thư mục cũ {target_dir}…")
                     _clear_directory(target_dir)
                 emit(f"Giải nén mã nguồn vào {target_dir}…")
-                _safe_extract_archive(remote_archive, target_dir, bool(p.get("strip_root", True)))
-                chown_recursive(target_dir, run_user)
+                extracted_paths = _safe_extract_archive(remote_archive, target_dir, bool(p.get("strip_root", True)))
+                _chown_deploy_target(target_dir, run_user, extracted_paths)
             finally:
                 remote_archive.unlink(missing_ok=True)
 
         elif source_type == "existing":
             if not target_dir.is_dir():
                 raise ValueError(f"Thư mục '{target_dir}' chưa tồn tại trên VPS.")
-            chown_recursive(target_dir, run_user)
+            _chown_deploy_target(target_dir, run_user)
         else:
             raise ValueError("Loại nguồn mã nguồn không hợp lệ.")
 
@@ -1044,7 +1074,167 @@ def _shell_exec(start_cmd: str) -> str:
     return "exec " + start_cmd
 
 
-def write_pm2_runner(target_dir: Path, start_cmd: str, port: int, run_user: str) -> Path:
+_PM2_VALUE_FLAGS = {
+    "--name", "-n", "--only", "--env", "--interpreter", "-i", "--instances",
+    "--max-memory-restart", "--log", "-l", "--output", "-o", "--error", "-e",
+    "--cwd", "--node-args", "--namespace", "--restart-delay", "--max-restarts",
+    "--min-uptime", "--watch", "--ignore-watch", "--kill-timeout", "--listen-timeout",
+    "--wait-ready", "--pid", "-p", "--uid", "--gid", "--cron", "-c",
+}
+
+
+def _parse_direct_pm2_tokens(start_cmd: str) -> list[str] | None:
+    """Return CLI args when `start_cmd` is a standalone `pm2 start ...` command."""
+    clean = (start_cmd or "").strip()
+    if any(tok in clean for tok in ("&&", "||", ";", "|", "\n", "`", "$(")):
+        return None
+    m = re.match(r"^pm2\s+start\s+(.+)$", clean)
+    if not m:
+        return None
+    try:
+        tokens = [t for t in shlex.split(m.group(1)) if t != "--no-daemon"]
+    except ValueError:
+        return None
+    return tokens or None
+
+
+def _pm2_positional_arg(tokens: list[str]) -> str:
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--":
+            return tokens[idx + 1] if idx + 1 < len(tokens) else ""
+        if tok.startswith("-"):
+            if "=" not in tok and tok in _PM2_VALUE_FLAGS and idx + 1 < len(tokens):
+                idx += 2
+            else:
+                idx += 1
+            continue
+        return tok
+    return ""
+
+
+def _pm2_config_arg(tokens: list[str], target_dir: Path) -> str:
+    """Return relative PM2 ecosystem/config argument when present inside `target_dir`."""
+    pos = _pm2_positional_arg(tokens)
+    if not pos:
+        return ""
+    low = PurePosixPath(pos).name.lower()
+    is_cfg = (
+        low.endswith((".json", ".config.js", ".config.cjs", ".config.mjs"))
+        or low.startswith("ecosystem.")
+    )
+    if not is_cfg:
+        return ""
+    try:
+        resolved = (target_dir / pos).resolve()
+        if not resolved.is_relative_to(target_dir.resolve()):
+            return ""
+    except Exception:
+        return ""
+    return pos
+
+
+def _legacy_pm2_names(start_cmd: str, target_dir: Path) -> list[str]:
+    """Read app names from `--name` or a PM2 JSON config inside `target_dir`."""
+    tokens = _parse_direct_pm2_tokens(start_cmd)
+    if not tokens:
+        return []
+    names: list[str] = []
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok.startswith("--name=") and tok[7:].strip():
+            names.append(tok[7:].strip())
+        elif tok in {"--name", "-n"} and idx + 1 < len(tokens) and tokens[idx + 1].strip():
+            names.append(tokens[idx + 1].strip())
+            idx += 1
+        idx += 1
+    cfg_arg = _pm2_config_arg(tokens, target_dir)
+    if cfg_arg and cfg_arg.lower().endswith(".json"):
+        cfg_path = (target_dir / cfg_arg).resolve()
+        try:
+            if cfg_path.is_file():
+                data = json.loads(cfg_path.read_text(encoding="utf-8", errors="replace"))
+                apps = data.get("apps") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+                if isinstance(apps, list):
+                    names.extend(
+                        str(item["name"]).strip()
+                        for item in apps
+                        if isinstance(item, dict) and str(item.get("name") or "").strip()
+                    )
+        except Exception:
+            pass
+    elif not cfg_arg and not names:
+        pos = _pm2_positional_arg(tokens)
+        if pos:
+            names.append(PurePosixPath(pos).stem)
+    return list(dict.fromkeys(n for n in names if n))
+
+
+def _cleanup_pm2_wrapper_cmd(target_dir: Path, service_name: str) -> str:
+    """Remove legacy `.zm-run.py` / `~/.zm-pm2/<service>` wrapper before direct PM2 run."""
+    (target_dir / ".zm-run.py").unlink(missing_ok=True)
+    safe_dir = re.sub(r"[^a-zA-Z0-9._-]+", "-", service_name or "zm-app")
+    return f'pm2 delete {shlex.quote(service_name)} >/dev/null 2>&1 || true; rm -rf "$HOME/.zm-pm2/{safe_dir}";'
+
+
+DOTENV_PARSER_CODE = r'''
+def parse_env_text(text):
+    """Parse .env lines following dotenv/Bun rules (strip unquoted # comments, keep # inside quotes)."""
+    env = {}
+    lines = (text or "").lstrip("\ufeff").splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        i += 1
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith(("export ", "export\t")):
+            line = line[6:].lstrip()
+        key, rest = line.split("=", 1)
+        key = key.strip()
+        if not key or any(c.isspace() for c in key):
+            continue
+        s = rest.lstrip()
+        if not s:
+            env[key] = ""
+            continue
+        q = s[0]
+        if q in ('"', "'", "`"):
+            buf = []
+            j = 1
+            closed = False
+            while True:
+                while j < len(s):
+                    ch = s[j]
+                    if q == '"' and ch == "\\" and j + 1 < len(s):
+                        nxt = s[j + 1]
+                        buf.append({"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}.get(nxt, "\\" + nxt))
+                        j += 2
+                        continue
+                    if ch == q:
+                        closed = True
+                        break
+                    buf.append(ch)
+                    j += 1
+                if closed or i >= len(lines):
+                    break
+                buf.append("\n")
+                s = lines[i]
+                i += 1
+                j = 0
+            env[key] = "".join(buf)
+        else:
+            env[key] = s.split("#", 1)[0].strip()
+    return env
+'''.strip()
+
+
+exec(compile(DOTENV_PARSER_CODE, "<zm-dotenv>", "exec"), globals())
+
+
+def write_pm2_runner(target_dir: Path, start_cmd: str, port: int, run_user: str, service_name: str = "") -> Path:
     runner = target_dir / ".zm-run.py"
     run_line = _shell_exec(start_cmd)
     code = f"""#!/usr/bin/env python3
@@ -1055,26 +1245,16 @@ ENV_PREAMBLE = {ENV_PREAMBLE!r}
 RUN_CMD = {run_line!r}
 PORT = {str(port)!r}
 
+{DOTENV_PARSER_CODE}
+
 env = dict(os.environ)
 app_dir = Path(__file__).resolve().parent
 os.chdir(app_dir)
 env_file = app_dir / ".env"
 if env_file.is_file():
-    for raw in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        if line.startswith("export "):
-            line = line[7:].strip()
-        key, val = line.split("=", 1)
-        key = key.strip()
-        val = val.strip()
-        if len(val) >= 2 and ((val[0] == '"' and val[-1] == '"') or (val[0] == "'" and val[-1] == "'")):
-            val = val[1:-1]
-        if key:
-            env[key] = val
-if PORT:
-    env.setdefault("PORT", PORT)
+    env.update(parse_env_text(env_file.read_text(encoding="utf-8", errors="replace")))
+if PORT and not env.get("PORT"):
+    env["PORT"] = PORT
 os.execvpe("bash", ["bash", "-c", ENV_PREAMBLE + RUN_CMD], env)
 """
     atomic_write(runner, code, mode=0o700, user=run_user)
@@ -1136,10 +1316,21 @@ def start_runtime(p: dict, target_dir: Path, run_user: str, secrets: list[str]) 
     if runtime == "pm2":
         if not start_cmd:
             raise ValueError("Nhập lệnh khởi chạy (ví dụ: npm run start hoặc bun run start) cho PM2.")
+        tokens = _parse_direct_pm2_tokens(start_cmd)
+        if tokens:
+            emit(f"Khởi chạy trực tiếp bằng PM2 ({start_cmd})…")
+            pm2_map = _scan_pm2_all([run_user])
+            wrap_cleanup = _cleanup_pm2_wrapper_cmd(target_dir, service_name)
+            del_targets = _direct_pm2_delete_targets(pm2_map, service_name, start_cmd, target_dir)
+            del_cmds = " ".join(f"pm2 delete {shlex.quote(t)} >/dev/null 2>&1 || true;" for t in del_targets)
+            cmd = f"{wrap_cleanup} {del_cmds} pm2 start {shlex.join(tokens)} && pm2 save"
+            user_env_cmd(run_user, cmd, cwd=target_dir, timeout=120, stream=True, secrets=secrets)
+            return {"runtime": "pm2", "service_name": service_name, "direct_pm2": True}
         emit(f"Khởi chạy bằng PM2 ({service_name})…")
-        runner = write_pm2_runner(target_dir, start_cmd, port, run_user)
+        runner = write_pm2_runner(target_dir, start_cmd, port, run_user, service_name=service_name)
+        del_cmds = f"pm2 delete {shlex.quote(service_name)} >/dev/null 2>&1 || true;"
         cmd = (
-            f"pm2 delete {shlex.quote(service_name)} >/dev/null 2>&1 || true; "
+            f"{del_cmds} "
             f"pm2 start {shlex.quote(str(runner))} --name {shlex.quote(service_name)} --interpreter python3 && pm2 save"
         )
         user_env_cmd(run_user, cmd, cwd=target_dir, timeout=120, stream=True, secrets=secrets)
@@ -1209,11 +1400,9 @@ def deploy_run(p: dict) -> dict:
     run_user = validate_run_user(p.get("run_user") or p.get("login_user") or "root")
     target_dir = validate_target_dir(p.get("target_dir") or "")
     secrets = [s for s in [p.get("git_token") or ""] if s]
-    for line in str(p.get("env_content") or "").splitlines():
-        if "=" in line and not line.strip().startswith("#"):
-            val = line.split("=", 1)[1].strip().strip("'\"")
-            if len(val) >= 4:
-                secrets.append(val)
+    for val in parse_env_text(str(p.get("env_content") or "")).values():
+        if len(val) >= 4:
+            secrets.append(val)
 
     src_meta = sync_source(p, target_dir, run_user, secrets)
 
@@ -1256,17 +1445,86 @@ def _scan_pm2_all(users: list[str]) -> dict[str, dict]:
         if not isinstance(rows, list):
             continue
         for row in rows:
-            name = row.get("name") or ""
+            name = str(row.get("name") or "")
+            if not name:
+                continue
             env = row.get("pm2_env") or {}
             monit = row.get("monit") or {}
-            if name and name not in found:
+            raw_cwd = env.get("pm_cwd") or ""
+            cwd = posixpath.normpath(raw_cwd) if isinstance(raw_cwd, str) and raw_cwd.startswith("/") else ""
+            status = env.get("status") or "unknown"
+            restarts = int(env.get("restart_time") or 0)
+            pm_id = row.get("pm_id")
+            logs = [lp for lp in (env.get("pm_out_log_path"), env.get("pm_err_log_path")) if isinstance(lp, str) and lp.endswith(".log")]
+            if name not in found:
                 found[name] = {
-                    "status": env.get("status") or "unknown",
+                    "name": name,
+                    "pm_id": pm_id,
+                    "pm_ids": [pm_id] if pm_id is not None else [],
+                    "log_paths": list(dict.fromkeys(logs)),
+                    "cwd": cwd,
+                    "status": status,
                     "pid": row.get("pid") or None,
                     "memory": monit.get("memory") or 0,
-                    "restarts": env.get("restart_time") or 0,
+                    "restarts": restarts,
                 }
+            else:
+                prev = found[name]
+                if pm_id is not None and pm_id not in prev["pm_ids"]:
+                    prev["pm_ids"].append(pm_id)
+                for lp in logs:
+                    if lp not in prev["log_paths"]:
+                        prev["log_paths"].append(lp)
+                if status == "online":
+                    prev["status"] = "online"
+                    prev["pid"] = prev["pid"] or row.get("pid") or None
+                prev["restarts"] = max(prev["restarts"], restarts)
+                prev["memory"] += monit.get("memory") or 0
     return found
+
+
+def _match_pm2_entry(pm2_map: dict[str, dict], sname: str, start_cmd: str, target_dir: Path, *, allow_wrapper_fallback: bool = True) -> dict | None:
+    if _parse_direct_pm2_tokens(start_cmd):
+        for cand in _legacy_pm2_names(start_cmd, target_dir):
+            if cand in pm2_map:
+                return pm2_map[cand]
+        target_norm = posixpath.normpath(str(target_dir))
+        if target_norm not in SHARED_BASE_DIRS:
+            for entry in pm2_map.values():
+                if entry.get("cwd") == target_norm and entry.get("name") != sname:
+                    return entry
+    return pm2_map.get(sname) if allow_wrapper_fallback else None
+
+
+def _pm2_cli_ref(pm: dict | None, sname: str, start_cmd: str, target_dir: Path) -> str:
+    """Return a PM2 CLI selector (pm_id when name is all-digits so PM2 does not confuse name vs id)."""
+    if pm:
+        pname = str(pm.get("name") or sname)
+        if pname.isdigit() and pm.get("pm_id") is not None:
+            return str(pm["pm_id"])
+        return pname
+    for cand in _legacy_pm2_names(start_cmd, target_dir):
+        if not cand.isdigit():
+            return cand
+    return sname
+
+
+def _direct_pm2_delete_targets(pm2_map: dict[str, dict], sname: str, start_cmd: str, target_dir: Path) -> list[str]:
+    tokens = _parse_direct_pm2_tokens(start_cmd) or []
+    cfg_arg = _pm2_config_arg(tokens, target_dir) if tokens else ""
+    target_norm = posixpath.normpath(str(target_dir))
+    targets: list[str] = [t for t in (sname, cfg_arg) if t]
+    for cand in _legacy_pm2_names(start_cmd, target_dir):
+        entry = pm2_map.get(cand)
+        if entry and entry.get("pm_id") is not None:
+            targets.append(str(entry["pm_id"]))
+        elif not cand.isdigit():
+            targets.append(cand)
+    if target_norm not in SHARED_BASE_DIRS:
+        for entry in pm2_map.values():
+            if entry.get("cwd") == target_norm:
+                targets.append(str(entry["pm_id"]) if entry.get("pm_id") is not None else str(entry.get("name") or ""))
+    return list(dict.fromkeys(t for t in targets if t))
 
 
 def _scan_docker_containers() -> dict[str, dict]:
@@ -1343,10 +1601,11 @@ def deploy_status(p: dict) -> dict:
             state = "ready" if out_path.is_dir() else ("missing" if not dir_exists else "unbuilt")
             detail = str(out_path)
         elif rt == "pm2":
-            pm = pm2_map.get(sname)
+            pm = _match_pm2_entry(pm2_map, sname, app.get("start_cmd") or "", tdir)
             if pm:
                 state = "running" if pm["status"] == "online" else ("stopped" if pm["status"] == "stopped" else "error")
-                detail = f"PM2 · {pm['status']} (restarts: {pm['restarts']})"
+                pm_label = f"PM2 ({pm['name']})" if pm.get("name") and pm["name"] != sname else "PM2"
+                detail = f"{pm_label} · {pm['status']} (restarts: {pm['restarts']})"
             else:
                 state = "stopped"
                 detail = "PM2 · chưa chạy"
@@ -1405,12 +1664,38 @@ def deploy_control(p: dict) -> dict:
 
     emit(f"{op.capitalize()} · {sname} ({rt})…")
     if rt == "pm2":
+        start_cmd = (p.get("start_cmd") or "").strip()
+        port = int(p.get("port") or 3000)
+        tokens = _parse_direct_pm2_tokens(start_cmd)
+        if tokens:
+            cfg_arg = _pm2_config_arg(tokens, target_dir)
+            pm2_map = _scan_pm2_all([run_user])
+            direct_pm = _match_pm2_entry(pm2_map, sname, start_cmd, target_dir, allow_wrapper_fallback=False)
+            wrap_cleanup = _cleanup_pm2_wrapper_cmd(target_dir, sname) if op in {"start", "restart"} else ""
+            if op == "start":
+                if cfg_arg or not direct_pm:
+                    user_env_cmd(run_user, f"{wrap_cleanup} pm2 start {shlex.join(tokens)} && pm2 save", cwd=target_dir)
+                else:
+                    ref = _pm2_cli_ref(direct_pm, sname, start_cmd, target_dir)
+                    user_env_cmd(run_user, f"{wrap_cleanup} pm2 start {shlex.quote(ref)} && pm2 save", cwd=target_dir)
+            elif op == "restart":
+                if direct_pm:
+                    target_arg = cfg_arg or _pm2_cli_ref(direct_pm, sname, start_cmd, target_dir)
+                    user_env_cmd(run_user, f"{wrap_cleanup} pm2 restart {shlex.quote(target_arg)} && pm2 save", cwd=target_dir)
+                else:
+                    user_env_cmd(run_user, f"{wrap_cleanup} pm2 start {shlex.join(tokens)} && pm2 save", cwd=target_dir)
+            else:
+                target_arg = cfg_arg or _pm2_cli_ref(direct_pm or _match_pm2_entry(pm2_map, sname, start_cmd, target_dir), sname, start_cmd, target_dir)
+                user_env_cmd(run_user, f"pm2 stop {shlex.quote(target_arg)} && pm2 save", cwd=target_dir)
+            return {"ok": True}
+        runner = target_dir / ".zm-run.py"
+        if op in {"start", "restart"} and start_cmd:
+            runner = write_pm2_runner(target_dir, start_cmd, port, run_user, service_name=sname)
         if op == "start":
             proc = user_env_cmd(run_user, f"pm2 describe {shlex.quote(sname)} >/dev/null 2>&1 && pm2 start {shlex.quote(sname)} || echo __MISSING__", cwd=target_dir, check=False)
             if "__MISSING__" in (proc.stdout or ""):
-                runner = target_dir / ".zm-run.py"
                 if not runner.is_file():
-                    runner = write_pm2_runner(target_dir, p.get("start_cmd") or "", int(p.get("port") or 3000), run_user)
+                    runner = write_pm2_runner(target_dir, start_cmd, port, run_user, service_name=sname)
                 user_env_cmd(run_user, f"pm2 start {shlex.quote(str(runner))} --name {shlex.quote(sname)} --interpreter python3 && pm2 save", cwd=target_dir)
             else:
                 user_env_cmd(run_user, "pm2 save", cwd=target_dir, check=False)
@@ -1445,7 +1730,13 @@ def deploy_logs(p: dict) -> dict:
     if rt == "none":
         return {"text": "Ứng dụng web tĩnh/SPA/PHP được phục vụ trực tiếp qua Nginx (xem nhật ký tại Nginx & tên miền → Chi tiết → Nhật ký)."}
     if rt == "pm2":
-        proc = user_env_cmd(run_user, f"pm2 logs {shlex.quote(sname)} --lines 200 --nostream", timeout=20, check=False)
+        start_cmd = (p.get("start_cmd") or "").strip()
+        log_target = sname
+        if _parse_direct_pm2_tokens(start_cmd):
+            pm2_map = _scan_pm2_all([run_user])
+            pm = _match_pm2_entry(pm2_map, sname, start_cmd, target_dir)
+            log_target = _pm2_cli_ref(pm, sname, start_cmd, target_dir)
+        proc = user_env_cmd(run_user, f"pm2 logs {shlex.quote(log_target)} --lines 200 --nostream", timeout=20, check=False)
         return {"text": ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-65536:] or "Chưa có log PM2."}
     if rt == "systemd":
         proc = run_root(["journalctl", "-u", f"{sname}.service", "-n", "200", "--no-pager"], timeout=20, check=False)
@@ -1461,17 +1752,93 @@ def deploy_logs(p: dict) -> dict:
     raise ValueError("Loại runtime không hỗ trợ đọc log.")
 
 
+def _truncate_log_files(paths: list[str], *, run_user: str = "root", docker_only: bool = False) -> None:
+    """Truncate validated log files cleanly to 0 bytes without breaking open descriptors."""
+    for raw in dict.fromkeys(p for p in paths if isinstance(p, str) and p.endswith(".log")):
+        norm = posixpath.normpath(raw.strip())
+        if not norm.startswith("/") or "\x00" in norm:
+            continue
+        if docker_only and not norm.startswith("/var/lib/docker/containers/"):
+            continue
+        if not docker_only and "/.pm2/" not in norm:
+            continue
+        p_obj = Path(norm)
+        if p_obj.is_file():
+            try:
+                with p_obj.open("r+b") as fh:
+                    fh.truncate(0)
+            except OSError:
+                if run_user and run_user != "root":
+                    user_env_cmd(run_user, f": > {shlex.quote(norm)}", check=False)
+
+
+def deploy_logs_clear(p: dict) -> dict:
+    rt = p.get("runtime_mode") or "none"
+    sname = validate_service_name(p.get("service_name") or "")
+    run_user = validate_run_user(p.get("run_user") or p.get("login_user") or "root")
+    target_dir = validate_target_dir(p.get("target_dir") or "")
+
+    if rt == "none":
+        return {"ok": True, **deploy_logs(p)}
+    if rt == "systemd":
+        raise ValueError("Systemd dùng journal chung toàn hệ thống nên không hỗ trợ xóa riêng log từng ứng dụng.")
+    if rt == "pm2":
+        start_cmd = (p.get("start_cmd") or "").strip()
+        pm2_map = _scan_pm2_all([run_user])
+        pm = _match_pm2_entry(pm2_map, sname, start_cmd, target_dir) if _parse_direct_pm2_tokens(start_cmd) else pm2_map.get(sname)
+        flush_refs: list[str] = []
+        log_paths: list[str] = []
+        if pm:
+            flush_refs.extend(str(i) for i in (pm.get("pm_ids") or []) if i is not None)
+            log_paths.extend(pm.get("log_paths") or [])
+        if not flush_refs:
+            flush_refs.append(_pm2_cli_ref(pm, sname, start_cmd, target_dir))
+        if sname in pm2_map:
+            log_paths.extend(pm2_map[sname].get("log_paths") or [])
+        home_dir = pwd.getpwnam(run_user).pw_dir
+        for cand_name in dict.fromkeys([sname, *([pm["name"]] if pm and pm.get("name") else [])]):
+            for suffix in ("out", "error"):
+                log_paths.append(f"{home_dir}/.pm2/logs/{cand_name}-{suffix}.log")
+        flush_cmd = " ".join(f"pm2 flush {shlex.quote(ref)} >/dev/null 2>&1 || true;" for ref in dict.fromkeys(flush_refs))
+        user_env_cmd(run_user, flush_cmd, timeout=20, check=False)
+        _truncate_log_files(log_paths, run_user=run_user, docker_only=False)
+        return {"ok": True, **deploy_logs(p)}
+    if rt == "dockerfile":
+        proc = run_root(["docker", "--host", "unix:///var/run/docker.sock", "inspect", "--format", "{{.LogPath}}", sname], timeout=15, check=False)
+        paths = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+        _truncate_log_files(paths, docker_only=True)
+        return {"ok": True, **deploy_logs(p)}
+    if rt == "docker_compose":
+        rel_cfg = validate_relative_path(p.get("compose_file") or "compose.yaml", "compose.yaml")
+        cfg_path = target_dir / rel_cfg
+        ps_proc = run_root(["docker", "--host", "unix:///var/run/docker.sock", "compose", "-f", str(cfg_path), "ps", "-q"], timeout=20, check=False, cwd=target_dir)
+        cids = [ln.strip() for ln in (ps_proc.stdout or "").splitlines() if ln.strip()]
+        if cids:
+            insp = run_root(["docker", "--host", "unix:///var/run/docker.sock", "inspect", "--format", "{{.LogPath}}", *cids], timeout=20, check=False)
+            _truncate_log_files([ln.strip() for ln in (insp.stdout or "").splitlines() if ln.strip()], docker_only=True)
+        return {"ok": True, **deploy_logs(p)}
+    raise ValueError("Loại runtime không hỗ trợ xóa log.")
+
+
 def deploy_remove(p: dict) -> dict:
     rt = p.get("runtime_mode") or "none"
     sname = validate_service_name(p.get("service_name") or "")
     run_user = validate_run_user(p.get("run_user") or p.get("login_user") or "root")
     target_dir = validate_target_dir(p.get("target_dir") or "")
     delete_files = bool(p.get("delete_files", False))
+    if delete_files and str(target_dir) in SHARED_BASE_DIRS:
+        raise ValueError(f"Không cho phép xóa toàn bộ thư mục '{target_dir}' khi gỡ ứng dụng (hãy bỏ chọn 'Xóa luôn thư mục mã nguồn').")
 
     emit(f"Gỡ tiến trình/service · {sname}…")
     if rt == "pm2":
-        user_env_cmd(run_user, f"pm2 delete {shlex.quote(sname)} >/dev/null 2>&1 || true; pm2 save >/dev/null 2>&1 || true", check=False)
-        (target_dir / ".zm-run.py").unlink(missing_ok=True)
+        start_cmd = (p.get("start_cmd") or "").strip()
+        wrap_cleanup = _cleanup_pm2_wrapper_cmd(target_dir, sname)
+        del_cmds = wrap_cleanup
+        if _parse_direct_pm2_tokens(start_cmd):
+            pm2_map = _scan_pm2_all([run_user])
+            del_targets = _direct_pm2_delete_targets(pm2_map, sname, start_cmd, target_dir)
+            del_cmds = " ".join(f"pm2 delete {shlex.quote(t)} >/dev/null 2>&1 || true;" for t in del_targets) + f" {wrap_cleanup}"
+        user_env_cmd(run_user, f"{del_cmds} pm2 save >/dev/null 2>&1 || true", cwd=target_dir if target_dir.is_dir() else None, check=False)
     elif rt == "systemd":
         unit = f"{sname}.service"
         run_root(["systemctl", "disable", "--now", unit], timeout=30, check=False)
@@ -1503,6 +1870,8 @@ def execute(action: str, p: dict):
         return deploy_control(p)
     if action == "deploy-logs":
         return deploy_logs(p)
+    if action == "deploy-logs-clear":
+        return deploy_logs_clear(p)
     if action == "deploy-remove":
         return deploy_remove(p)
     raise ValueError("Thao tác Deploy không hợp lệ.")
