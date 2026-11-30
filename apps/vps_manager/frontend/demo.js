@@ -88,6 +88,7 @@ async function previewVps(path,data){
         const params=new URL(path,location.origin).searchParams;
         const p=params.get('path')||'/root';
         const showHidden=params.get('show_hidden')==='true';
+        const fallback=params.get('fallback')==='true';
         const now=Math.floor(Date.now()/1000)-3600;
         const trees={
           '/var/www':[
@@ -111,8 +112,19 @@ async function previewVps(path,data){
             {name:'nginx.conf',path:'/etc/nginx/nginx.conf',type:'file',size:1520,mode:0o644,octal:'0644',perms:'-rw-r--r--',mtime:now-86400}
           ]
         };
-        const entries=(trees[p]||trees['/root']).filter(e=>showHidden||!e.name.startsWith('.'));
-        return {cwd:trees[p]?p:'/root',home:'/root',entries};
+        let resolved=trees[p]?p:'';
+        if(!resolved && fallback){
+          let cur=p;
+          while(cur && cur!=='/'){
+            const i=cur.lastIndexOf('/');
+            cur=i<=0?'/':cur.slice(0,i);
+            if(trees[cur]){resolved=cur;break;}
+          }
+          if(!resolved) resolved='/root';
+        }
+        resolved=resolved||'/root';
+        const entries=trees[resolved].filter(e=>showHidden||!e.name.startsWith('.'));
+        return {cwd:resolved,home:'/root',requested_path:p,fallback:resolved!==p,entries};
       }
       case machine+'/sftp/file':
       case 'vps/machines/__local__/sftp/file':{

@@ -1453,9 +1453,9 @@ def register(app):
         target_dir: str = Field(min_length=1, max_length=4096)
 
     @app.get("/api/vps/machines/{ident}/sftp/list")
-    def sftp_list(ident: str, path: str = Query(default="", max_length=4096), show_hidden: bool = False):
+    def sftp_list(ident: str, path: str = Query(default="", max_length=4096), show_hidden: bool = False, fallback: bool = False):
         try:
-            return sftp_service.list_dir(sftp_machine(ident), path=path, show_hidden=show_hidden, store=app.state.store)
+            return sftp_service.list_dir(sftp_machine(ident), path=path, show_hidden=show_hidden, fallback_parent=fallback, store=app.state.store)
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None
 

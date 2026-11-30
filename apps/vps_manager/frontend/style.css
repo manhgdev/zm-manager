@@ -93,6 +93,8 @@
 .snapshot-status{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:0 0 8px;color:#546b60;font-size:12px}
 #heading-actions .snapshot-status{margin:0}
 #sidebar .panel-bottom-toggle,body.sidebar-hidden #sidebar>.panel-bottom-toggle{margin-top:16px}
+#sidebar .nav-label{margin:14px 12px 6px}
+#sidebar .nav-link{padding:9px 12px;margin:2px 0}
 
 #mobile-mongo { display:none; }
 @media(max-width:680px){

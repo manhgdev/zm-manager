@@ -308,6 +308,7 @@ function openVpsDirBrowser(machinePath, initialDir, onSelect) {
         <input type="text" id="dp-mkdir-name" placeholder="my-app">
         <button type="button" class="button small primary" id="dp-mkdir-save">${vt('Tạo', 'Create')}</button>
       </div>
+      <p id="dp-info" class="deploy-inspect-banner" style="margin:0" hidden></p>
       <p id="dp-err" role="alert" hidden></p>
       <div id="dp-list" class="deploy-dir-list"></div>
     </div>
@@ -325,6 +326,7 @@ function openVpsDirBrowser(machinePath, initialDir, onSelect) {
   const curLabel = dlg.querySelector('#dp-dir-cur');
   const pathInput = dlg.querySelector('#dp-path-input');
   const listEl = dlg.querySelector('#dp-list');
+  const infoEl = dlg.querySelector('#dp-info');
   const errEl = dlg.querySelector('#dp-err');
   const mkdirBox = dlg.querySelector('#dp-mkdir-box');
   const mkdirName = dlg.querySelector('#dp-mkdir-name');
@@ -334,17 +336,29 @@ function openVpsDirBrowser(machinePath, initialDir, onSelect) {
     errEl.textContent = msg || '';
   };
 
-  async function load(dir) {
+  async function load(dir, allowFallback = false) {
     setErr('');
+    infoEl.hidden = true;
+    const prevHtml = listEl.innerHTML;
     listEl.innerHTML = `<div class="deploy-dir-empty">${vt('Đang đọc thư mục…', 'Loading directory…')}</div>`;
     try {
       const q = new URLSearchParams({show_hidden: 'true'});
       if (dir) q.set('path', dir);
+      if (allowFallback) q.set('fallback', 'true');
       const res = await api(machinePath + '/sftp/list?' + q.toString());
       if (!dlg.isConnected) return;
       curPath = res.cwd || dir || '/';
       curLabel.textContent = curPath;
       pathInput.value = curPath;
+      if (res.fallback && res.requested_path) {
+        infoEl.hidden = false;
+        infoEl.textContent = vt(
+          `Thư mục "${res.requested_path}" chưa tồn tại trên VPS — đang mở thư mục cha gần nhất (${curPath}). Bạn có thể chọn thư mục khác hoặc bấm "+ Tạo thư mục".`,
+          `Directory "${res.requested_path}" does not exist on VPS yet — opened nearest existing directory (${curPath}). Pick another folder or click "+ New folder".`,
+        );
+        const leaf = String(res.requested_path).split('/').filter(Boolean).pop() || '';
+        if (leaf && !mkdirName.value) mkdirName.value = leaf;
+      }
       const dirs = (res.entries || []).filter(e => e.type === 'dir');
       if (!dirs.length) {
         listEl.innerHTML = `<div class="deploy-dir-empty">${vt('Không có thư mục con.', 'No subdirectories.')}</div>`;
@@ -362,7 +376,7 @@ function openVpsDirBrowser(machinePath, initialDir, onSelect) {
     } catch (err) {
       if (dlg.isConnected) {
         setErr(err.message);
-        listEl.innerHTML = '';
+        listEl.innerHTML = prevHtml.includes('deploy-dir-item') ? prevHtml : '';
       }
     }
   }
@@ -405,7 +419,7 @@ function openVpsDirBrowser(machinePath, initialDir, onSelect) {
     onSelect(chosen);
     close();
   };
-  load(initialDir || '/var/www');
+  load(initialDir || '/var/www', true);
 }
 
 function deployBadgeMeta(state) {

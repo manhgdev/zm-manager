@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+import errno
 import os
 from pathlib import Path
 import posixpath
@@ -187,10 +188,48 @@ def _format_entry(name: str, full_path: str, attr) -> dict:
     }
 
 
-def list_dir(machine: dict, path: str = "", show_hidden: bool = False, store=None) -> dict:
+def list_dir(machine: dict, path: str = "", show_hidden: bool = False, fallback_parent: bool = False, store=None) -> dict:
     with open_sftp_session(machine, store=store) as sftp:
-        cwd, home = _resolve_path(sftp, path)
-        attrs = sftp.listdir_attr(cwd)
+        requested, home = _resolve_path(sftp, path)
+        candidates = [requested]
+        if fallback_parent:
+            cur = requested
+            while cur and cur != "/":
+                parent = posixpath.dirname(cur) or "/"
+                if parent == cur:
+                    break
+                candidates.append(parent)
+                cur = parent
+            candidates.append(home)
+            candidates = list(dict.fromkeys(candidates))
+
+        cwd = requested
+        attrs = None
+        last_exc: Exception | None = None
+        for cand in candidates:
+            try:
+                attrs = sftp.listdir_attr(cand)
+                cwd = cand
+                break
+            except (FileNotFoundError, NotADirectoryError) as exc:
+                last_exc = exc
+                if not fallback_parent:
+                    raise ValueError(f"Thư mục không tồn tại: {cand}") from None
+            except OSError as exc:
+                err_no = getattr(exc, "errno", None)
+                if err_no in (errno.ENOENT, errno.ENOTDIR):
+                    last_exc = exc
+                    if not fallback_parent:
+                        raise ValueError(f"Thư mục không tồn tại: {cand}") from None
+                elif fallback_parent and err_no == errno.EACCES:
+                    last_exc = exc
+                else:
+                    raise
+        if attrs is None:
+            if last_exc is not None:
+                raise ValueError(f"Thư mục không tồn tại: {requested}") from None
+            raise ValueError(f"Thư mục không tồn tại: {requested}")
+
         entries = []
         for attr in attrs:
             name = getattr(attr, "filename", "")
@@ -201,7 +240,13 @@ def list_dir(machine: dict, path: str = "", show_hidden: bool = False, store=Non
             full_path = posixpath.join(cwd, name) if cwd != "/" else f"/{name}"
             entries.append(_format_entry(name, full_path, attr))
         entries.sort(key=lambda e: (0 if e["type"] == "dir" else 1, e["name"].lower()))
-        return {"cwd": cwd, "home": home, "entries": entries}
+        return {
+            "cwd": cwd,
+            "home": home,
+            "requested_path": requested,
+            "fallback": cwd != requested,
+            "entries": entries,
+        }
 
 
 def mkdir(machine: dict, path: str, store=None) -> dict:

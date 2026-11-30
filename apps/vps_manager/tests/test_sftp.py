@@ -41,6 +41,19 @@ def test_sftp_crud_editor_chmod_upload_download_and_transfer(tmp_path):
         ).json()
         assert [e["name"] for e in res_hidden["entries"]] == [".secret"]
 
+        # 1b. Non-existent directory: strict 422 vs fallback=true climbs to nearest existing parent
+        missing_nested = str(root_a / "missing" / "my-app")
+        strict_missing = client.get(f"/api/vps/machines/{m1}/sftp/list", params={"path": missing_nested})
+        assert strict_missing.status_code == 422
+        assert "Thư mục không tồn tại" in strict_missing.json()["detail"]
+
+        fb_res = client.get(f"/api/vps/machines/{m1}/sftp/list", params={"path": missing_nested, "fallback": "true"})
+        assert fb_res.status_code == 200
+        fb_json = fb_res.json()
+        assert fb_json["cwd"] == str(root_a)
+        assert fb_json["fallback"] is True
+        assert fb_json["requested_path"] == missing_nested
+
         # 2. mkdir, touch, rename
         assert client.post(f"/api/vps/machines/{m1}/sftp/mkdir", json={"path": str(root_a / "app")}).status_code == 200
         assert client.post(f"/api/vps/machines/{m1}/sftp/touch", json={"path": str(root_a / "app/run.sh")}).status_code == 200
