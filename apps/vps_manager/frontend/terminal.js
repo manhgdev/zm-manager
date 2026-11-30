@@ -344,7 +344,7 @@ async function terminalPage(view,path,rev){
   const multiBtn=document.createElement('button');multiBtn.type='button';multiBtn.className='button';multiBtn.dataset.tone='configure';multiBtn.textContent='+ '+vt('Mở nhiều VPS','Open multi-VPS');
   multiBtn.onclick=()=>{
     if(!servers.length)return;
-    const items=servers.map(s=>`<label class="term-pick-item"><input type="checkbox" name="machines" value="${escapeHTML(s.id)}"><span><strong>${escapeHTML(s.name)}</strong><small>${escapeHTML(s.user+'@'+(s.host||'local'))}</small></span></label>`).join('');
+    const items=servers.map(s=>`<label class="term-pick-item"><input type="checkbox" name="machines" value="${escapeHTML(s.id)}">${hostOsBadge(s,'sm')}<span><strong>${escapeHTML(s.name)}</strong><small>${escapeHTML(s.user+'@'+(s.host||'local'))}</small></span></label>`).join('');
     modal(vt('Mở nhiều VPS cùng lúc (Split-pane)','Open multiple VPSs (Split-pane)'),
       `<div class="term-pick-bar"><input type="search" id="term-pick-filter" placeholder="${vt('Tìm nhanh VPS…','Filter servers…')}"><button type="button" class="button small" id="term-pick-all">${vt('Chọn tất cả','Select all')}</button><button type="button" class="button small" id="term-pick-none">${vt('Bỏ chọn','Clear')}</button></div>
        <label class="field" style="margin-bottom:8px">${vt('Tên tab workspace','Workspace tab name')}<input name="title" maxlength="40" placeholder="all vps (${servers.length})"></label>
@@ -368,6 +368,7 @@ async function terminalPage(view,path,rev){
   };
 
   $('#heading-actions').append(picker,newBtn,splitBtn,multiBtn);
+  enhanceHostSelect(picker,{hosts:servers,className:'term-host-select-box',placeholder:vt('Chọn máy chủ…','Select host…')});
 
   const snippets=[
     ['btop','COLORTERM=truecolor btop','monitor'],
@@ -784,8 +785,9 @@ async function terminalPage(view,path,rev){
           +'</div>')
         :'';
       const rows=servers.map(s=>{
+        const os=hostOsMeta(s);
         const addr=s.mode==='ssh'?((s.user||'root')+'@'+(s.host||'')+':'+(s.port||22)):'local';
-        return `<button type="button" class="button sftp-host-pick-btn term-quick-pick" data-id="${escapeHTML(s.id)}"><strong>${escapeHTML(s.name)}</strong><code class="mono" style="margin-left:auto">${escapeHTML(addr)}</code></button>`;
+        return `<button type="button" class="button sftp-host-pick-btn term-quick-pick" data-id="${escapeHTML(s.id)}"><span class="sftp-os-badge" style="color:${os.color};background:${os.bg}" title="${escapeHTML(os.label)}">${os.svg}</span><span class="sftp-host-pick-main"><strong>${escapeHTML(s.name)}</strong><small>${escapeHTML(os.label)}</small></span><span class="sftp-host-pick-right"><code class="mono">${escapeHTML(addr)}</code></span></button>`;
       }).join('');
       modal(vt('Mở tab SSH mới','Open new SSH tab'),
         '<div class="sftp-host-picker-list">'+tplHtml+'<div class="term-pick-section"><div class="term-pick-label">'+vt('Máy chủ','Servers')+'</div>'+rows+'</div></div>',

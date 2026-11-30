@@ -1,0 +1,1485 @@
+"""Self-contained worker executed on target VPS for Deploy & Web Apps."""
+import json
+import os
+import posixpath
+import pwd
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import zipfile
+from pathlib import Path, PurePosixPath
+
+PROTECTED_EXACT = {
+    "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib32", "/lib64",
+    "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var", "/tmp",
+}
+PROTECTED_PREFIXES = (
+    "/bin/", "/boot/", "/dev/", "/etc/", "/lib/", "/lib32/", "/lib64/",
+    "/proc/", "/sbin/", "/sys/", "/usr/",
+)
+USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+SERVICE_NAME_RE = re.compile(r"^zm-app-[a-z0-9][a-z0-9_-]{0,54}$")
+BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,128}$")
+PROVIDERS = {
+    "github.com": "+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+    "gitlab.com": "eUXGGm1YGsMAS7vkcx6JOJdOGHPem5gQp4taiCfCLB8",
+    "bitbucket.org": "ybgmFkzwOSotHTHLJgHO0QN8L0xErw6vd0VhFA9m3SM",
+}
+ENV_PREAMBLE = (
+    'export NVM_DIR="$HOME/.nvm"; '
+    '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" >/dev/null 2>&1 || true; '
+    '[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env" >/dev/null 2>&1 || true; '
+    'LATEST_NODE=$(ls -d "$HOME/.nvm/versions/node"/*/bin 2>/dev/null | sort -V | tail -n 1); '
+    'export PATH="${LATEST_NODE:+$LATEST_NODE:}$HOME/.bun/bin:$HOME/.local/share/pnpm:$HOME/.local/bin:'
+    '$HOME/.cargo/bin:$HOME/.deno/bin:$HOME/.dotnet:$HOME/.dotnet/tools:'
+    '$HOME/.config/composer/vendor/bin:/usr/local/go/bin:$HOME/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin:$PATH"; '
+    '[ -S "$HOME/.ssh/zm-git-agent/agent.sock" ] && export SSH_AUTH_SOCK="$HOME/.ssh/zm-git-agent/agent.sock"; '
+    'export GIT_TERMINAL_PROMPT=0; '
+)
+
+
+def emit(message: str) -> None:
+    print(json.dumps({"event": message}), flush=True)
+
+
+def redact_text(text: str, secrets: list[str] | None = None) -> str:
+    out = text or ""
+    for sec in secrets or []:
+        if sec and len(sec) >= 4:
+            out = out.replace(sec, "•••")
+    return out
+
+
+def validate_target_dir(raw_path: str) -> Path:
+    text = (raw_path or "").strip()
+    if not text or not text.startswith("/") or "\x00" in text or "\\" in text:
+        raise ValueError("Đường dẫn thư mục dự án phải là đường dẫn tuyệt đối bắt đầu bằng '/'.")
+    parts = PurePosixPath(text).parts
+    if any(part == ".." for part in parts):
+        raise ValueError("Đường dẫn thư mục dự án không được chứa '..'.")
+    norm = posixpath.normpath(text)
+    if norm in PROTECTED_EXACT or any(norm.startswith(prefix) for prefix in PROTECTED_PREFIXES):
+        raise ValueError(f"Không được phép deploy trực tiếp vào thư mục hệ thống '{norm}'.")
+    return Path(norm)
+
+
+def validate_run_user(raw_user: str, fallback: str = "root") -> str:
+    user = (raw_user or fallback or "root").strip()
+    if not USERNAME_RE.fullmatch(user):
+        raise ValueError("Tên tài khoản Linux chạy ứng dụng không hợp lệ.")
+    try:
+        pwd.getpwnam(user)
+    except KeyError:
+        raise ValueError(f"Không tìm thấy user Linux '{user}' trên VPS.") from None
+    return user
+
+
+def validate_service_name(name: str) -> str:
+    clean = (name or "").strip()
+    if not SERVICE_NAME_RE.fullmatch(clean):
+        raise ValueError("Tên tiến trình/service nội bộ không hợp lệ.")
+    return clean
+
+
+def validate_git_url(url: str) -> str:
+    clean = (url or "").strip()
+    if not clean or clean.startswith("-") or any(ch.isspace() or ord(ch) < 32 for ch in clean):
+        raise ValueError("URL Git repository không hợp lệ.")
+    if re.fullmatch(r"(?:https?|ssh)://[^\s]+", clean):
+        return clean
+    if re.fullmatch(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:[A-Za-z0-9._/@-]+", clean):
+        return clean
+    if re.fullmatch(r"[A-Za-z0-9._-]+:[A-Za-z0-9._/@-]+", clean) and not clean.lower().startswith(("http:", "file:", "ext:")):
+        return clean
+    raise ValueError("URL Git phải có dạng https://..., ssh://... hoặc git@host:repo.git.")
+
+
+def validate_branch(branch: str) -> str:
+    clean = (branch or "").strip()
+    if not clean:
+        return ""
+    if clean.startswith("-") or ".." in clean or not BRANCH_RE.fullmatch(clean):
+        raise ValueError("Tên branch/tag Git không hợp lệ.")
+    return clean
+
+
+def validate_relative_path(raw_rel: str, default: str = ".") -> str:
+    clean = (raw_rel or "").strip() or default
+    if clean.startswith("/") or "\\" in clean or "\x00" in clean:
+        raise ValueError(f"Đường dẫn tương đối không hợp lệ: {clean}")
+    parts = PurePosixPath(clean).parts
+    if any(part == ".." for part in parts):
+        raise ValueError(f"Đường dẫn tương đối không được chứa '..': {clean}")
+    norm = posixpath.normpath(clean)
+    return "." if norm == "." else norm
+
+
+def chown_recursive(path: Path, user: str) -> None:
+    if os.geteuid() != 0:
+        return
+    pw = pwd.getpwnam(user)
+    uid, gid = pw.pw_uid, pw.pw_gid
+    if path.is_file() or path.is_symlink():
+        os.lchown(path, uid, gid)
+        return
+    for root_dir, dirs, files in os.walk(path):
+        os.lchown(root_dir, uid, gid)
+        for name in dirs:
+            os.lchown(os.path.join(root_dir, name), uid, gid)
+        for name in files:
+            os.lchown(os.path.join(root_dir, name), uid, gid)
+
+
+def atomic_write(path: Path, content: str, mode: int = 0o644, user: str | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".zm-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        os.chmod(tmp, mode)
+        if user and os.geteuid() == 0:
+            pw = pwd.getpwnam(user)
+            os.chown(tmp, pw.pw_uid, pw.pw_gid)
+        os.replace(tmp, path)
+    except Exception:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def run_root(args: list[str], timeout: int = 120, check: bool = True, cwd: Path | None = None, secrets: list[str] | None = None):
+    proc = subprocess.run(
+        args,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=timeout,
+        cwd=str(cwd) if cwd else None,
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    if check and proc.returncode != 0:
+        detail = redact_text(((proc.stderr or "") + "\n" + (proc.stdout or "")).strip(), secrets).splitlines()
+        raise RuntimeError(detail[-1][:400] if detail else f"Lệnh thất bại ({args[0]})")
+    return proc
+
+
+def user_env_cmd(
+    user: str,
+    script: str,
+    cwd: Path | None = None,
+    timeout: int = 600,
+    check: bool = True,
+    stream: bool = False,
+    extra_env: dict[str, str] | None = None,
+    secrets: list[str] | None = None,
+):
+    pw = pwd.getpwnam(user)
+    cd_part = f"cd {shlex.quote(str(cwd))} && " if cwd else ""
+    env_exports = ""
+    if extra_env:
+        env_exports = "export " + " ".join(f"{k}={shlex.quote(str(v))}" for k, v in extra_env.items()) + "; "
+    full = f"{ENV_PREAMBLE}{env_exports}{cd_part}{script}"
+
+    base_env = {
+        "HOME": pw.pw_dir,
+        "USER": user,
+        "LOGNAME": user,
+        "LC_ALL": "C.UTF-8",
+        "LANG": "C.UTF-8",
+    }
+    if os.geteuid() == 0 and pw.pw_uid != 0:
+        cmd = ["runuser", "-u", user, "--", "env", *[f"{k}={v}" for k, v in base_env.items()], "bash", "-c", full]
+    else:
+        cmd = ["env", *[f"{k}={v}" for k, v in base_env.items()], "bash", "-c", full]
+
+    if not stream:
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout)
+        if check and proc.returncode != 0:
+            detail = redact_text(((proc.stderr or "") + "\n" + (proc.stdout or "")).strip(), secrets).splitlines()
+            raise RuntimeError(detail[-1][:400] if detail else "Thực thi lệnh trên VPS thất bại.")
+        return proc
+
+    tail: list[str] = []
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    last_emit = 0.0
+    assert proc.stdout is not None
+    try:
+        for raw_line in proc.stdout:
+            line = redact_text(raw_line.rstrip("\r\n"), secrets)
+            if not line.strip():
+                continue
+            tail.append(line[:300])
+            if len(tail) > 25:
+                tail.pop(0)
+            now_m = time.monotonic()
+            if now_m - last_emit >= 0.45:
+                emit(line[:220])
+                last_emit = now_m
+        rc = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        raise RuntimeError(f"Lệnh vượt quá thời gian ({timeout}s).") from None
+    if check and rc != 0:
+        msg = tail[-1] if tail else f"Lệnh thoát với mã {rc}."
+        raise RuntimeError(msg)
+    return subprocess.CompletedProcess(cmd, rc, "\n".join(tail), "")
+
+
+def probe_tools(run_user: str) -> dict[str, str]:
+    checks = {
+        "git": "git --version | awk '{print $3}'",
+        "node": "node -v",
+        "npm": "npm -v",
+        "bun": "bun -v",
+        "yarn": "yarn -v",
+        "pnpm": "pnpm -v",
+        "pm2": "pm2 -v",
+        "docker": "docker --version | awk '{print $3}' | tr -d ','",
+        "compose": "docker compose version --short",
+        "python3": "python3 --version | awk '{print $2}'",
+        "pip": "python3 -m pip --version | awk '{print $2}'",
+        "php": "php -r 'echo PHP_VERSION;'",
+        "composer": "composer --version --no-ansi | awk '{print $3}'",
+        "go": "go version | awk '{print $3}'",
+        "cargo": "cargo --version | awk '{print $2}'",
+        "rustc": "rustc --version | awk '{print $2}'",
+        "deno": "deno --version | head -n 1 | awk '{print $2}'",
+        "java": "java -version 2>&1 | head -n 1 | awk -F\\\" '{print $2}'",
+        "mvn": "mvn -v | head -n 1 | awk '{print $3}'",
+        "gradle": "gradle -v | awk '/^Gradle /{print $2}'",
+        "dotnet": "dotnet --version",
+        "ruby": "ruby -v | awk '{print $2}'",
+        "bundle": "bundle -v | awk '{print $3}'",
+        "nginx": "nginx -v 2>&1 | awk -F/ '{print $2}'",
+        "unzip": "unzip -v | head -n 1 | awk '{print $2}'",
+    }
+    script = "; ".join(f'echo "{k}=$({cmd} 2>/dev/null || true)"' for k, cmd in checks.items())
+    proc = user_env_cmd(run_user, script, timeout=20, check=False)
+    tools: dict[str, str] = {}
+    for line in (proc.stdout or "").splitlines():
+        key, sep, val = line.partition("=")
+        if sep and key in checks:
+            tools[key] = val.strip().splitlines()[0][:64] if val.strip() else ""
+    return tools
+
+
+def parse_env_example(path: Path) -> list[str]:
+    if not path.is_file():
+        return []
+    keys = []
+    for line in path.read_text(errors="replace").splitlines():
+        clean = line.strip()
+        if not clean or clean.startswith("#") or "=" not in clean:
+            continue
+        k = clean.split("=", 1)[0].strip()
+        if k and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k) and k not in keys:
+            keys.append(k)
+    return keys[:80]
+
+
+def detect_from_files(target_dir: Path) -> dict:
+    """Analyze a directory and infer project preset, package manager, commands, and runtime."""
+    compose_candidates = [name for name in ("compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml") if (target_dir / name).is_file()]
+    dockerfiles = [name for name in ("Dockerfile", "dockerfile") if (target_dir / name).is_file()]
+    pkg_file = target_dir / "package.json"
+    composer_file = target_dir / "composer.json"
+    req_file = target_dir / "requirements.txt"
+    pyproject_file = target_dir / "pyproject.toml"
+    go_mod = target_dir / "go.mod"
+    index_html = target_dir / "index.html"
+
+    suggestion = {
+        "project_type": "static",
+        "package_manager": "none",
+        "runtime_mode": "none",
+        "install_cmd": "",
+        "build_cmd": "",
+        "start_cmd": "",
+        "output_dir": ".",
+        "port": 3000,
+        "nginx_kind": "static",
+        "framework": "Static HTML",
+        "dockerfile_path": dockerfiles[0] if dockerfiles else "Dockerfile",
+        "compose_file": compose_candidates[0] if compose_candidates else "compose.yaml",
+        "has_dockerfile": bool(dockerfiles),
+        "has_compose": bool(compose_candidates),
+        "compose_files": compose_candidates,
+        "has_ecosystem": any((target_dir / f).is_file() for f in ("ecosystem.config.js", "ecosystem.config.cjs", "ecosystem.config.mjs")),
+        "env_example_keys": parse_env_example(target_dir / ".env.example") or parse_env_example(target_dir / ".env.sample"),
+    }
+
+    if compose_candidates and not pkg_file.is_file() and not req_file.is_file() and not composer_file.is_file():
+        suggestion.update(
+            project_type="docker_compose",
+            runtime_mode="docker_compose",
+            framework="Docker Compose",
+            nginx_kind="proxy",
+            compose_file=compose_candidates[0],
+        )
+        return suggestion
+
+    if pkg_file.is_file():
+        try:
+            pkg = json.loads(pkg_file.read_text(errors="replace"))
+        except ValueError:
+            pkg = {}
+        scripts = pkg.get("scripts") if isinstance(pkg.get("scripts"), dict) else {}
+        deps = {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})}
+        pm_field = str(pkg.get("packageManager") or "")
+        pm = "npm"
+        if pm_field.startswith("bun@") or (target_dir / "bun.lock").is_file() or (target_dir / "bun.lockb").is_file():
+            pm = "bun"
+        elif pm_field.startswith("pnpm@") or (target_dir / "pnpm-lock.yaml").is_file():
+            pm = "pnpm"
+        elif pm_field.startswith("yarn@") or (target_dir / "yarn.lock").is_file():
+            pm = "yarn"
+
+        install_cmd = f"{pm} install"
+        run_prefix = f"{pm} run "
+        build_cmd = f"{run_prefix}build" if "build" in scripts else ""
+        start_cmd = f"{run_prefix}start" if "start" in scripts else (f"{run_prefix}dev" if "dev" in scripts else "")
+        runtime = "pm2"
+
+        if "next" in deps:
+            next_cfg = ""
+            for cfg in ("next.config.js", "next.config.mjs", "next.config.ts"):
+                if (target_dir / cfg).is_file():
+                    next_cfg = (target_dir / cfg).read_text(errors="replace")
+                    break
+            if re.search(r"""output\s*:\s*['"]export['"]""", next_cfg):
+                suggestion.update(
+                    project_type="spa",
+                    package_manager=pm,
+                    runtime_mode="none",
+                    install_cmd=install_cmd,
+                    build_cmd=build_cmd or f"{run_prefix}build",
+                    start_cmd="",
+                    output_dir="out",
+                    nginx_kind="spa",
+                    framework="Next.js (Static Export)",
+                )
+            else:
+                suggestion.update(
+                    project_type="node_ssr",
+                    package_manager=pm,
+                    runtime_mode=runtime,
+                    install_cmd=install_cmd,
+                    build_cmd=build_cmd,
+                    start_cmd=f"{pm} run start" if pm == "npm" else start_cmd,
+                    port=3000,
+                    nginx_kind="proxy",
+                    framework="Next.js SSR",
+                )
+        elif "nuxt" in deps or "nuxt3" in deps:
+            suggestion.update(
+                project_type="node_ssr",
+                package_manager=pm,
+                runtime_mode=runtime,
+                install_cmd=install_cmd,
+                build_cmd=build_cmd or f"{run_prefix}build",
+                start_cmd=start_cmd or "node .output/server/index.mjs",
+                port=3000,
+                nginx_kind="proxy",
+                framework="Nuxt SSR",
+            )
+        elif "@nestjs/core" in deps:
+            prod_script = "start:prod" if "start:prod" in scripts else "start"
+            suggestion.update(
+                project_type="node_ssr",
+                package_manager=pm,
+                runtime_mode=runtime,
+                install_cmd=install_cmd,
+                build_cmd=build_cmd,
+                start_cmd=f"{run_prefix}{prod_script}" if prod_script in scripts else "node dist/main.js",
+                port=3000,
+                nginx_kind="proxy",
+                framework="NestJS",
+            )
+        elif any(k in deps for k in ("express", "fastify", "hono", "elysia", "koa", "@hapi/hapi")):
+            fw = next(k.capitalize() for k in ("express", "fastify", "hono", "elysia", "koa") if k in deps)
+            entry = pkg.get("main") or ("index.ts" if pm == "bun" and (target_dir / "index.ts").is_file() else "index.js")
+            suggestion.update(
+                project_type="node_ssr",
+                package_manager=pm,
+                runtime_mode=runtime,
+                install_cmd=install_cmd,
+                build_cmd=build_cmd,
+                start_cmd=start_cmd or (f"bun {entry}" if pm == "bun" else f"node {entry}"),
+                port=3000,
+                nginx_kind="proxy",
+                framework=fw,
+            )
+        elif any(k in deps for k in ("vite", "react-scripts", "@vue/cli-service", "@angular/core", "svelte", "astro")) and "start" not in scripts:
+            out_dir = "build" if "react-scripts" in deps else "dist"
+            if "@angular/core" in deps and (target_dir / "angular.json").is_file():
+                fw_name = "Angular SPA"
+            elif "astro" in deps:
+                fw_name = "Astro"
+            elif "vite" in deps:
+                fw_name = "Vite SPA"
+            elif "react" in deps:
+                fw_name = "React SPA"
+            elif "vue" in deps:
+                fw_name = "Vue SPA"
+            else:
+                fw_name = "Frontend SPA"
+            if "build" in scripts:
+                suggestion.update(
+                    project_type="spa",
+                    package_manager=pm,
+                    runtime_mode="none",
+                    install_cmd=install_cmd,
+                    build_cmd=build_cmd,
+                    start_cmd="",
+                    output_dir=out_dir,
+                    nginx_kind="spa",
+                    framework=fw_name,
+                )
+            else:
+                dev_cmd = f"{run_prefix}dev"
+                if "vite" in deps:
+                    sep = " -- " if pm == "npm" else " "
+                    dev_cmd = f"{run_prefix}dev{sep}--host 127.0.0.1 --port ${{PORT:-5173}}"
+                suggestion.update(
+                    project_type="web_dev",
+                    package_manager=pm,
+                    runtime_mode="systemd",
+                    install_cmd=install_cmd,
+                    build_cmd="",
+                    start_cmd=dev_cmd,
+                    port=5173 if "vite" in deps else 3000,
+                    nginx_kind="proxy",
+                    framework=f"{fw_name} (Dev)",
+                )
+        elif "dev" in scripts and "start" not in scripts and "build" not in scripts:
+            suggestion.update(
+                project_type="web_dev",
+                package_manager=pm,
+                runtime_mode="systemd",
+                install_cmd=install_cmd,
+                build_cmd="",
+                start_cmd=f"{run_prefix}dev",
+                port=3000,
+                nginx_kind="proxy",
+                framework="Web Dev Server",
+            )
+        else:
+            suggestion.update(
+                project_type="node_ssr",
+                package_manager=pm,
+                runtime_mode=runtime,
+                install_cmd=install_cmd,
+                build_cmd=build_cmd,
+                start_cmd=start_cmd or f"node {pkg.get('main') or 'index.js'}",
+                port=3000,
+                nginx_kind="proxy",
+                framework="Node.js / Bun",
+            )
+        return suggestion
+
+    if dockerfiles:
+        suggestion.update(
+            project_type="dockerfile",
+            runtime_mode="dockerfile",
+            framework="Dockerfile",
+            port=3000,
+            nginx_kind="proxy",
+            dockerfile_path=dockerfiles[0],
+        )
+        return suggestion
+
+    if composer_file.is_file() or any(target_dir.glob("*.php")):
+        is_laravel = (target_dir / "artisan").is_file() or (target_dir / "public" / "index.php").is_file()
+        suggestion.update(
+            project_type="php",
+            package_manager="composer" if composer_file.is_file() else "none",
+            runtime_mode="none",
+            install_cmd="composer install --no-dev --optimize-autoloader" if composer_file.is_file() else "",
+            build_cmd="",
+            start_cmd="",
+            output_dir="public" if is_laravel else ".",
+            nginx_kind="PHP",
+            framework="Laravel / PHP" if is_laravel else "PHP",
+        )
+        return suggestion
+
+    if req_file.is_file() or pyproject_file.is_file() or (target_dir / "manage.py").is_file():
+        reqs = req_file.read_text(errors="replace").lower() if req_file.is_file() else ""
+        install_cmd = ".venv/bin/pip install -r requirements.txt" if req_file.is_file() else ".venv/bin/pip install -e ."
+        if (target_dir / "manage.py").is_file():
+            fw, start_cmd, port = "Django", ".venv/bin/python manage.py runserver 127.0.0.1:${PORT:-8000}", 8000
+        elif "fastapi" in reqs or "uvicorn" in reqs:
+            entry = "app.main:app" if (target_dir / "app" / "main.py").is_file() else "main:app"
+            fw, start_cmd, port = "FastAPI", f".venv/bin/uvicorn {entry} --host 127.0.0.1 --port ${{PORT:-8000}}", 8000
+        elif "flask" in reqs:
+            fw, start_cmd, port = "Flask", ".venv/bin/gunicorn -b 127.0.0.1:${PORT:-5000} app:app", 5000
+        else:
+            fw, start_cmd, port = "Python", ".venv/bin/python main.py", 8000
+        suggestion.update(
+            project_type="python",
+            package_manager="pip",
+            runtime_mode="systemd",
+            install_cmd=install_cmd,
+            build_cmd="",
+            start_cmd=start_cmd,
+            port=port,
+            nginx_kind="proxy",
+            framework=fw,
+        )
+        return suggestion
+
+    if go_mod.is_file():
+        suggestion.update(
+            project_type="go",
+            package_manager="go",
+            runtime_mode="systemd",
+            install_cmd="go mod download",
+            build_cmd="go build -o .zm-app-bin .",
+            start_cmd="./.zm-app-bin",
+            port=8080,
+            nginx_kind="proxy",
+            framework="Go",
+        )
+        return suggestion
+
+    cargo_toml = target_dir / "Cargo.toml"
+    if cargo_toml.is_file():
+        cargo_txt = cargo_toml.read_text(errors="replace")
+        if (target_dir / "Trunk.toml").is_file():
+            suggestion.update(
+                project_type="spa",
+                package_manager="cargo",
+                runtime_mode="none",
+                install_cmd="",
+                build_cmd="trunk build --release",
+                start_cmd="",
+                output_dir="dist",
+                nginx_kind="spa",
+                framework="Rust Trunk (WASM SPA)",
+            )
+            return suggestion
+        bin_m = re.search(r'(?ms)^\[\[bin\]\].*?^\s*name\s*=\s*["\']([^"\']+)["\']', cargo_txt)
+        name_m = bin_m or re.search(r'(?ms)^\[package\].*?^\s*name\s*=\s*["\']([^"\']+)["\']', cargo_txt)
+        crate_name = name_m.group(1).strip() if name_m else ""
+        low = cargo_txt.lower()
+        fw = next(
+            (label for key, label in (("axum", "Rust (Axum)"), ("actix-web", "Rust (Actix-web)"), ("rocket", "Rust (Rocket)"), ("poem", "Rust (Poem)"), ("leptos", "Rust (Leptos)"), ("warp", "Rust (Warp)")) if key in low),
+            "Rust (Cargo)",
+        )
+        suggestion.update(
+            project_type="rust",
+            package_manager="cargo",
+            runtime_mode="systemd",
+            install_cmd="cargo fetch",
+            build_cmd="cargo build --release",
+            start_cmd=f"./target/release/{crate_name}" if crate_name else "cargo run --release",
+            port=8080,
+            nginx_kind="proxy",
+            framework=fw,
+        )
+        return suggestion
+
+    deno_cfg = next((target_dir / f for f in ("deno.json", "deno.jsonc") if (target_dir / f).is_file()), None)
+    if deno_cfg:
+        deno_txt = deno_cfg.read_text(errors="replace")
+        has_start_task = bool(re.search(r'"start"\s*:', deno_txt))
+        entry = next((f for f in ("main.ts", "server.ts", "app.ts", "mod.ts", "main.js") if (target_dir / f).is_file()), "main.ts")
+        suggestion.update(
+            project_type="deno",
+            package_manager="deno",
+            runtime_mode="systemd",
+            install_cmd=f"deno cache {entry}",
+            build_cmd="",
+            start_cmd="deno task start" if has_start_task else f"deno run -A {entry}",
+            port=8000,
+            nginx_kind="proxy",
+            framework="Deno Fresh" if "fresh" in deno_txt.lower() else "Deno",
+        )
+        return suggestion
+
+    pom_xml = target_dir / "pom.xml"
+    gradle_file = next((target_dir / f for f in ("build.gradle.kts", "build.gradle") if (target_dir / f).is_file()), None)
+    if pom_xml.is_file():
+        pom_txt = pom_xml.read_text(errors="replace").lower()
+        is_spring = "spring-boot" in pom_txt or "springframework.boot" in pom_txt
+        suggestion.update(
+            project_type="java",
+            package_manager="maven",
+            runtime_mode="systemd",
+            install_cmd="mvn -B dependency:go-offline",
+            build_cmd="mvn -B package -DskipTests",
+            start_cmd='sh -c \'exec java -Dserver.port=${PORT:-8080} -jar "$(ls -t target/*.jar | grep -v original | head -n 1)"\'',
+            port=8080,
+            nginx_kind="proxy",
+            framework="Spring Boot (Maven)" if is_spring else "Java (Maven)",
+        )
+        return suggestion
+    if gradle_file:
+        g_txt = gradle_file.read_text(errors="replace").lower()
+        is_spring = "spring-boot" in g_txt or "springframework.boot" in g_txt
+        g_bin = "./gradlew" if (target_dir / "gradlew").is_file() else "gradle"
+        suggestion.update(
+            project_type="java",
+            package_manager="gradle",
+            runtime_mode="systemd",
+            install_cmd="",
+            build_cmd=f"{g_bin} build -x test",
+            start_cmd='sh -c \'exec java -Dserver.port=${PORT:-8080} -jar "$(ls -t build/libs/*.jar | grep -v plain | head -n 1)"\'',
+            port=8080,
+            nginx_kind="proxy",
+            framework="Spring Boot (Gradle)" if is_spring else "Java (Gradle)",
+        )
+        return suggestion
+
+    csproj_files = sorted(target_dir.glob("*.csproj"))
+    if csproj_files:
+        cs_txt = csproj_files[0].read_text(errors="replace")
+        asm_m = re.search(r"<AssemblyName>\s*([^<\s]+)\s*</AssemblyName>", cs_txt)
+        asm_name = asm_m.group(1) if asm_m else csproj_files[0].stem
+        suggestion.update(
+            project_type="dotnet",
+            package_manager="dotnet",
+            runtime_mode="systemd",
+            install_cmd="dotnet restore",
+            build_cmd="dotnet publish -c Release -o .zm-publish",
+            start_cmd=f"dotnet .zm-publish/{asm_name}.dll --urls http://127.0.0.1:${{PORT:-5000}}",
+            port=5000,
+            nginx_kind="proxy",
+            framework="ASP.NET Core (.NET)",
+        )
+        return suggestion
+
+    gemfile = target_dir / "Gemfile"
+    if gemfile.is_file():
+        gem_txt = gemfile.read_text(errors="replace").lower()
+        if "jekyll" in gem_txt or (target_dir / "_config.yml").is_file():
+            suggestion.update(
+                project_type="static",
+                package_manager="bundler",
+                runtime_mode="none",
+                install_cmd="bundle install",
+                build_cmd="bundle exec jekyll build",
+                start_cmd="",
+                output_dir="_site",
+                nginx_kind="static",
+                framework="Jekyll (Ruby)",
+            )
+            return suggestion
+        is_rails = (target_dir / "bin" / "rails").is_file() or "rails" in gem_txt
+        start_cmd = (
+            "bundle exec rails server -b 127.0.0.1 -p ${PORT:-3000}"
+            if is_rails
+            else ("bundle exec puma -b tcp://127.0.0.1:${PORT:-3000}" if "puma" in gem_txt else "bundle exec ruby app.rb")
+        )
+        suggestion.update(
+            project_type="ruby",
+            package_manager="bundler",
+            runtime_mode="systemd",
+            install_cmd="bundle install",
+            build_cmd="",
+            start_cmd=start_cmd,
+            port=3000,
+            nginx_kind="proxy",
+            framework="Ruby on Rails" if is_rails else "Ruby (Bundler)",
+        )
+        return suggestion
+
+    if (target_dir / "mkdocs.yml").is_file():
+        suggestion.update(
+            project_type="static",
+            package_manager="pip",
+            runtime_mode="none",
+            install_cmd=".venv/bin/pip install mkdocs",
+            build_cmd=".venv/bin/mkdocs build",
+            start_cmd="",
+            output_dir="site",
+            nginx_kind="static",
+            framework="MkDocs",
+        )
+        return suggestion
+
+    if any((target_dir / f).is_file() for f in ("hugo.toml", "hugo.yaml", "hugo.json")):
+        suggestion.update(
+            project_type="static",
+            package_manager="none",
+            runtime_mode="none",
+            install_cmd="",
+            build_cmd="hugo --minify",
+            start_cmd="",
+            output_dir="public",
+            nginx_kind="static",
+            framework="Hugo Static",
+        )
+        return suggestion
+
+    if index_html.is_file():
+        suggestion.update(framework="Static HTML")
+    elif (target_dir / "dist" / "index.html").is_file():
+        suggestion.update(project_type="spa", output_dir="dist", nginx_kind="spa", framework="Built SPA (dist)")
+    elif (target_dir / "build" / "index.html").is_file():
+        suggestion.update(project_type="spa", output_dir="build", nginx_kind="spa", framework="Built SPA (build)")
+    return suggestion
+
+
+def inspect_path(p: dict) -> dict:
+    run_user = validate_run_user(p.get("run_user") or p.get("login_user") or "root")
+    tools = probe_tools(run_user)
+    raw_dir = (p.get("target_dir") or "").strip()
+    info = {
+        "exists": False,
+        "is_dir": False,
+        "empty": True,
+        "is_git": False,
+        "git_remote": "",
+        "git_branch": "",
+        "git_commit": "",
+        "has_env": False,
+        "tools": tools,
+        "suggestion": None,
+    }
+    if not raw_dir:
+        return info
+    target_dir = validate_target_dir(raw_dir)
+    if target_dir.exists():
+        info["exists"] = True
+        info["is_dir"] = target_dir.is_dir()
+        if target_dir.is_dir():
+            entries = [e.name for e in target_dir.iterdir()]
+            info["empty"] = len(entries) == 0
+            info["has_env"] = (target_dir / ".env").is_file()
+            if (target_dir / ".git").exists():
+                info["is_git"] = True
+                g1 = user_env_cmd(run_user, "git remote get-url origin", cwd=target_dir, timeout=10, check=False)
+                g2 = user_env_cmd(run_user, "git rev-parse --abbrev-ref HEAD", cwd=target_dir, timeout=10, check=False)
+                g3 = user_env_cmd(run_user, "git rev-parse --short HEAD", cwd=target_dir, timeout=10, check=False)
+                info["git_remote"] = (g1.stdout or "").strip()
+                info["git_branch"] = (g2.stdout or "").strip()
+                info["git_commit"] = (g3.stdout or "").strip()
+            info["suggestion"] = detect_from_files(target_dir)
+    return info
+
+
+def _ensure_ssh_known_host(git_url: str, run_user: str) -> None:
+    host = ""
+    if git_url.startswith("ssh://"):
+        parsed = re.match(r"^ssh://(?:[^@]+@)?([^:/]+)", git_url)
+        if parsed:
+            host = parsed.group(1)
+    elif "@" in git_url and ":" in git_url:
+        host = git_url.split("@", 1)[1].split(":", 1)[0]
+    if not host or host not in PROVIDERS:
+        return
+    pw = pwd.getpwnam(run_user)
+    ssh_dir = Path(pw.pw_dir) / ".ssh"
+    ssh_dir.mkdir(mode=0o700, exist_ok=True)
+    chown_recursive(ssh_dir, run_user)
+    known_hosts = ssh_dir / "known_hosts"
+    existing = known_hosts.read_text(errors="replace") if known_hosts.is_file() else ""
+    if any(line.startswith(f"{host} ") or line.startswith(f"{host},") for line in existing.splitlines()):
+        return
+    emit(f"Xác minh SSH host key cho {host}…")
+    scan = subprocess.run(["ssh-keyscan", "-T", "6", "-t", "ed25519", host], capture_output=True, text=True, timeout=15)
+    for row in scan.stdout.splitlines():
+        parts = row.split()
+        if len(parts) == 3 and parts[:2] == [host, "ssh-ed25519"]:
+            with tempfile.NamedTemporaryFile("w", delete=False) as tmp:
+                tmp.write(" ".join(parts[1:]) + "\n")
+                tmp_path = Path(tmp.name)
+            try:
+                fp = subprocess.run(["ssh-keygen", "-lf", str(tmp_path)], capture_output=True, text=True, timeout=10)
+                if f"SHA256:{PROVIDERS[host]}" not in fp.stdout:
+                    raise ValueError(f"Fingerprint SSH của {host} không khớp giá trị chính thức.")
+            finally:
+                tmp_path.unlink(missing_ok=True)
+            with known_hosts.open("a", encoding="utf-8") as kh:
+                kh.write(row + "\n")
+            os.chmod(known_hosts, 0o644)
+            chown_recursive(known_hosts, run_user)
+            return
+
+
+def _backup_preserved(target_dir: Path, preserve_paths: list[str], backup_root: Path) -> list[tuple[str, Path]]:
+    saved = []
+    for raw in preserve_paths:
+        rel = validate_relative_path(raw, "")
+        if not rel or rel == ".":
+            continue
+        src = target_dir / rel
+        if not src.exists():
+            continue
+        dst = backup_root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_dir():
+            shutil.copytree(src, dst, dirs_exist_ok=True)
+        else:
+            shutil.copy2(src, dst)
+        saved.append((rel, dst))
+    return saved
+
+
+def _restore_preserved(target_dir: Path, saved: list[tuple[str, Path]], run_user: str) -> None:
+    for rel, src in saved:
+        dst = target_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_dir():
+            shutil.copytree(src, dst, dirs_exist_ok=True)
+        else:
+            shutil.copy2(src, dst)
+        chown_recursive(dst, run_user)
+
+
+def _clear_directory(target_dir: Path) -> None:
+    for entry in list(target_dir.iterdir()):
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+
+
+def _safe_extract_archive(archive_path: Path, dest_dir: Path, strip_root: bool) -> None:
+    lower = archive_path.name.lower()
+    with tempfile.TemporaryDirectory(prefix="zm-extract-") as tmpdir:
+        tmp = Path(tmpdir)
+        if lower.endswith(".zip"):
+            with zipfile.ZipFile(archive_path, "r") as zf:
+                for info in zf.infolist():
+                    name = info.filename
+                    if not name or name.startswith("/") or "\\" in name or "\x00" in name:
+                        raise ValueError(f"Đường dẫn không an toàn trong gói ZIP: {name}")
+                    rel = PurePosixPath(name[2:] if name.startswith("./") else name)
+                    if any(part == ".." for part in rel.parts):
+                        raise ValueError(f"Phát hiện path traversal trong gói ZIP: {name}")
+                zf.extractall(tmp)
+        else:
+            mode = "r:gz" if lower.endswith((".tar.gz", ".tgz")) else "r:"
+            with tarfile.open(archive_path, mode) as tar:
+                for member in tar.getmembers():
+                    if member.name in {".", "./"}:
+                        continue
+                    if not member.name or member.name.startswith("/") or "\\" in member.name or "\x00" in member.name:
+                        raise ValueError(f"Đường dẫn không an toàn trong gói: {member.name}")
+                    rel = PurePosixPath(member.name[2:] if member.name.startswith("./") else member.name)
+                    if any(part == ".." for part in rel.parts):
+                        raise ValueError(f"Phát hiện path traversal trong gói: {member.name}")
+                    if member.issym() or member.islnk():
+                        link = member.linkname or ""
+                        if link.startswith("/") or ".." in PurePosixPath(link).parts:
+                            raise ValueError(f"Liên kết không an toàn trong gói: {member.name}")
+                    elif not (member.isdir() or member.isfile()):
+                        raise ValueError(f"Loại tệp không hợp lệ trong gói: {member.name}")
+                tar.extractall(tmp, **({"filter": "tar"} if hasattr(tarfile, "tar_filter") else {}))
+
+        src_root = tmp
+        children = [c for c in tmp.iterdir() if c.name not in {"__MACOSX", ".DS_Store"}]
+        if strip_root and len(children) == 1 and children[0].is_dir():
+            src_root = children[0]
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src_root, dest_dir, dirs_exist_ok=True, symlinks=True)
+
+
+def sync_source(p: dict, target_dir: Path, run_user: str, secrets: list[str]) -> dict:
+    source_type = p.get("source_type") or "git"
+    preserve_paths = list(dict.fromkeys([".env", *(p.get("preserve_paths") or [])]))
+    clean_target = bool(p.get("clean_target", False))
+    commit = ""
+    commit_message = ""
+
+    with tempfile.TemporaryDirectory(prefix="zm-preserve-") as backup_tmp:
+        backup_root = Path(backup_tmp)
+        saved = _backup_preserved(target_dir, preserve_paths, backup_root) if target_dir.is_dir() else []
+
+        if source_type == "git":
+            git_url = validate_git_url(p.get("git_url") or "")
+            branch = validate_branch(p.get("git_branch") or "")
+            shallow = bool(p.get("shallow", True))
+            clean_git = bool(p.get("clean_git", True))
+            git_username = (p.get("git_username") or "oauth2").strip() or "oauth2"
+            git_token = (p.get("git_token") or "").strip()
+
+            _ensure_ssh_known_host(git_url, run_user)
+            target_dir.parent.mkdir(parents=True, exist_ok=True)
+
+            with tempfile.TemporaryDirectory(prefix="zm-askpass-") as ask_tmp:
+                extra_env: dict[str, str] = {}
+                if git_token:
+                    ask_script = Path(ask_tmp) / "askpass.sh"
+                    ask_script.write_text(
+                        "#!/bin/sh\n"
+                        "case \"$1\" in\n"
+                        f"  *sername*) printf '%s\\n' {shlex.quote(git_username)} ;;\n"
+                        f"  *) printf '%s\\n' {shlex.quote(git_token)} ;;\n"
+                        "esac\n",
+                        encoding="utf-8",
+                    )
+                    os.chmod(ask_script, 0o700)
+                    chown_recursive(Path(ask_tmp), run_user)
+                    extra_env["GIT_ASKPASS"] = str(ask_script)
+
+                if (target_dir / ".git").is_dir():
+                    emit(f"Cập nhật mã nguồn từ Git ({branch or 'mặc định'})…")
+                    chown_recursive(target_dir, run_user)
+                    user_env_cmd(run_user, f"git remote set-url origin -- {shlex.quote(git_url)}", cwd=target_dir, extra_env=extra_env, secrets=secrets)
+                    fetch_args = ["git", "fetch", "--prune"] + (["--depth", "1"] if shallow else []) + ["origin"]
+                    if branch:
+                        fetch_args.append(branch)
+                    user_env_cmd(run_user, shlex.join(fetch_args), cwd=target_dir, timeout=900, stream=True, extra_env=extra_env, secrets=secrets)
+                    if branch:
+                        q_br = shlex.quote(branch)
+                        if clean_git:
+                            user_env_cmd(
+                                run_user,
+                                f"git checkout -B {q_br} FETCH_HEAD && git reset --hard FETCH_HEAD",
+                                cwd=target_dir,
+                                extra_env=extra_env,
+                                secrets=secrets,
+                            )
+                        else:
+                            user_env_cmd(
+                                run_user,
+                                f"(git checkout {q_br} 2>/dev/null || git checkout -B {q_br} FETCH_HEAD) && git merge --ff-only FETCH_HEAD",
+                                cwd=target_dir,
+                                extra_env=extra_env,
+                                secrets=secrets,
+                            )
+                    else:
+                        user_env_cmd(run_user, "git pull --ff-only", cwd=target_dir, extra_env=extra_env, secrets=secrets)
+                else:
+                    if target_dir.exists() and target_dir.is_dir():
+                        non_preserved = [e for e in target_dir.iterdir() if e.name not in set(preserve_paths)]
+                        if non_preserved and not clean_target:
+                            raise ValueError(f"Thư mục '{target_dir}' đã có dữ liệu (không phải Git repo). Hãy chọn thư mục khác hoặc bật 'Dọn thư mục đích trước khi tải'.")
+                        _clear_directory(target_dir)
+                    emit(f"Đang git clone về {target_dir}…")
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    chown_recursive(target_dir, run_user)
+                    clone_cmd = ["git", "clone"]
+                    if shallow:
+                        clone_cmd += ["--depth", "1"]
+                    if branch:
+                        clone_cmd += ["--branch", branch]
+                    clone_cmd += ["--", git_url, str(target_dir)]
+                    user_env_cmd(run_user, shlex.join(clone_cmd), timeout=900, stream=True, extra_env=extra_env, secrets=secrets)
+
+            c1 = user_env_cmd(run_user, "git rev-parse --short HEAD", cwd=target_dir, timeout=15, check=False)
+            c2 = user_env_cmd(run_user, "git log -1 --pretty=%s", cwd=target_dir, timeout=15, check=False)
+            commit = (c1.stdout or "").strip()
+            commit_message = (c2.stdout or "").strip()[:140]
+
+        elif source_type == "upload":
+            remote_archive = Path(p.get("remote_archive") or "")
+            if not remote_archive.is_file():
+                raise ValueError("Không tìm thấy gói mã nguồn tải lên trên VPS.")
+            try:
+                if target_dir.exists() and target_dir.is_dir() and clean_target:
+                    emit(f"Dọn thư mục cũ {target_dir}…")
+                    _clear_directory(target_dir)
+                emit(f"Giải nén mã nguồn vào {target_dir}…")
+                _safe_extract_archive(remote_archive, target_dir, bool(p.get("strip_root", True)))
+                chown_recursive(target_dir, run_user)
+            finally:
+                remote_archive.unlink(missing_ok=True)
+
+        elif source_type == "existing":
+            if not target_dir.is_dir():
+                raise ValueError(f"Thư mục '{target_dir}' chưa tồn tại trên VPS.")
+            chown_recursive(target_dir, run_user)
+        else:
+            raise ValueError("Loại nguồn mã nguồn không hợp lệ.")
+
+        if saved:
+            _restore_preserved(target_dir, saved, run_user)
+
+    if p.get("manage_env", True) and p.get("env_content") is not None:
+        env_text = str(p.get("env_content") or "")
+        if env_text.strip():
+            emit("Ghi tệp biến môi trường .env (0600)…")
+            atomic_write(target_dir / ".env", env_text.rstrip() + "\n", mode=0o600, user=run_user)
+
+    return {"commit": commit, "commit_message": commit_message}
+
+
+def _shell_exec(start_cmd: str) -> str:
+    if any(tok in start_cmd for tok in ("&&", "||", ";", "|", "\n")):
+        return start_cmd
+    return "exec " + start_cmd
+
+
+def write_pm2_runner(target_dir: Path, start_cmd: str, port: int, run_user: str) -> Path:
+    runner = target_dir / ".zm-run.py"
+    run_line = _shell_exec(start_cmd)
+    code = f"""#!/usr/bin/env python3
+import os
+from pathlib import Path
+
+ENV_PREAMBLE = {ENV_PREAMBLE!r}
+RUN_CMD = {run_line!r}
+PORT = {str(port)!r}
+
+env = dict(os.environ)
+app_dir = Path(__file__).resolve().parent
+os.chdir(app_dir)
+env_file = app_dir / ".env"
+if env_file.is_file():
+    for raw in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and ((val[0] == '"' and val[-1] == '"') or (val[0] == "'" and val[-1] == "'")):
+            val = val[1:-1]
+        if key:
+            env[key] = val
+if PORT:
+    env.setdefault("PORT", PORT)
+os.execvpe("bash", ["bash", "-c", ENV_PREAMBLE + RUN_CMD], env)
+"""
+    atomic_write(runner, code, mode=0o700, user=run_user)
+    return runner
+
+
+def build_systemd_unit(service_name: str, app_name: str, target_dir: Path, start_cmd: str, port: int, run_user: str) -> str:
+    pw = pwd.getpwnam(run_user)
+    exec_script = f"{ENV_PREAMBLE}{_shell_exec(start_cmd)}"
+    safe_desc = re.sub(r"[\r\n]+", " ", app_name or service_name)[:80]
+    return (
+        "[Unit]\n"
+        f"Description=ZM VPS App - {safe_desc}\n"
+        "After=network.target\n\n"
+        "[Service]\n"
+        "Type=simple\n"
+        f"User={run_user}\n"
+        f"WorkingDirectory={target_dir}\n"
+        f"Environment=HOME={pw.pw_dir}\n"
+        f"Environment=PORT={port}\n"
+        f"EnvironmentFile=-{target_dir / '.env'}\n"
+        f"ExecStart=/bin/bash -c {shlex.quote(exec_script)}\n"
+        "Restart=always\n"
+        "RestartSec=3\n"
+        f"SyslogIdentifier={service_name}\n\n"
+        "[Install]\n"
+        "WantedBy=multi-user.target\n"
+    )
+
+
+def ensure_nginx_traversal_permissions(serve_dir: Path) -> None:
+    """Warn if Nginx (www-data) is unlikely to traverse parent directories like /root."""
+    parts = serve_dir.parts
+    if len(parts) >= 2 and parts[1] == "root":
+        emit("Cảnh báo: Thư mục nằm trong /root có thể bị quyền 0700 chặn Nginx đọc file tĩnh. Nên đặt web tĩnh ở /var/www/... hoặc /srv/....")
+        return
+    try:
+        subprocess.run(["chmod", "-R", "a+rX", str(serve_dir)], capture_output=True, timeout=30)
+    except Exception:
+        pass
+
+
+def start_runtime(p: dict, target_dir: Path, run_user: str, secrets: list[str]) -> dict:
+    runtime = p.get("runtime_mode") or "none"
+    service_name = validate_service_name(p.get("service_name") or "")
+    start_cmd = (p.get("start_cmd") or "").strip()
+    port = int(p.get("port") or 3000)
+    container_port = int(p.get("container_port") or port)
+
+    if runtime == "none":
+        rel_out = validate_relative_path(p.get("output_dir") or ".", ".")
+        serve_dir = target_dir if rel_out == "." else (target_dir / rel_out)
+        if not serve_dir.is_dir():
+            raise ValueError(f"Không tìm thấy thư mục build/tĩnh '{serve_dir}' sau khi build.")
+        ensure_nginx_traversal_permissions(serve_dir)
+        emit(f"Sẵn sàng phục vụ thư mục tĩnh: {serve_dir}")
+        return {"runtime": "none", "serve_dir": str(serve_dir)}
+
+    if runtime == "pm2":
+        if not start_cmd:
+            raise ValueError("Nhập lệnh khởi chạy (ví dụ: npm run start hoặc bun run start) cho PM2.")
+        emit(f"Khởi chạy bằng PM2 ({service_name})…")
+        runner = write_pm2_runner(target_dir, start_cmd, port, run_user)
+        cmd = (
+            f"pm2 delete {shlex.quote(service_name)} >/dev/null 2>&1 || true; "
+            f"pm2 start {shlex.quote(str(runner))} --name {shlex.quote(service_name)} --interpreter python3 && pm2 save"
+        )
+        user_env_cmd(run_user, cmd, cwd=target_dir, timeout=120, stream=True, secrets=secrets)
+        return {"runtime": "pm2", "service_name": service_name}
+
+    if runtime == "systemd":
+        if not start_cmd:
+            raise ValueError("Nhập lệnh khởi chạy cho Systemd service.")
+        emit(f"Cấu hình Systemd service ({service_name}.service)…")
+        unit_path = Path("/etc/systemd/system") / f"{service_name}.service"
+        unit_content = build_systemd_unit(service_name, p.get("name") or service_name, target_dir, start_cmd, port, run_user)
+        atomic_write(unit_path, unit_content, mode=0o644)
+        run_root(["systemctl", "daemon-reload"], timeout=30)
+        run_root(["systemctl", "enable", f"{service_name}.service"], timeout=30)
+        run_root(["systemctl", "restart", f"{service_name}.service"], timeout=60)
+        time.sleep(1.5)
+        state = run_root(["systemctl", "is-active", f"{service_name}.service"], timeout=15, check=False).stdout.strip()
+        if state not in {"active", "activating"}:
+            journal = run_root(["journalctl", "-u", f"{service_name}.service", "-n", "25", "--no-pager"], timeout=15, check=False).stdout.strip()
+            raise RuntimeError(f"Service {service_name} không khởi động được ({state}):\n{redact_text(journal[-800:], secrets)}")
+        emit(f"Systemd service {service_name} đang hoạt động ({state}).")
+        return {"runtime": "systemd", "service_name": f"{service_name}.service"}
+
+    if runtime == "docker_compose":
+        rel_cfg = validate_relative_path(p.get("compose_file") or "compose.yaml", "compose.yaml")
+        cfg_path = target_dir / rel_cfg
+        if not cfg_path.is_file():
+            for alt in ("compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"):
+                if (target_dir / alt).is_file():
+                    cfg_path = target_dir / alt
+                    break
+        if not cfg_path.is_file():
+            raise ValueError(f"Không tìm thấy tệp Docker Compose '{rel_cfg}' trong {target_dir}.")
+        if p.get("docker_pull"):
+            emit("Đang tải image mới (docker compose pull)…")
+            run_root(["docker", "--host", "unix:///var/run/docker.sock", "compose", "-f", str(cfg_path), "pull"], timeout=900, cwd=target_dir, secrets=secrets)
+        emit(f"Triển khai Docker Compose ({cfg_path.name})…")
+        run_root(["docker", "--host", "unix:///var/run/docker.sock", "compose", "-f", str(cfg_path), "up", "-d", "--build"], timeout=1200, cwd=target_dir, secrets=secrets)
+        return {"runtime": "docker_compose", "compose_file": str(cfg_path)}
+
+    if runtime == "dockerfile":
+        rel_df = validate_relative_path(p.get("dockerfile_path") or "Dockerfile", "Dockerfile")
+        df_path = target_dir / rel_df
+        if not df_path.is_file():
+            raise ValueError(f"Không tìm thấy Dockerfile '{rel_df}' trong {target_dir}.")
+        emit(f"Build Docker image ({service_name}:latest)…")
+        run_root(["docker", "--host", "unix:///var/run/docker.sock", "build", "-t", f"{service_name}:latest", "-f", str(df_path), "."], timeout=1200, cwd=target_dir, secrets=secrets)
+        run_root(["docker", "--host", "unix:///var/run/docker.sock", "rm", "-f", service_name], timeout=30, check=False)
+        bind_ip = "0.0.0.0" if p.get("public_port") else "127.0.0.1"
+        run_args = [
+            "docker", "--host", "unix:///var/run/docker.sock", "run", "-d",
+            "--name", service_name,
+            "--restart", "unless-stopped",
+            "-p", f"{bind_ip}:{port}:{container_port}",
+        ]
+        if (target_dir / ".env").is_file():
+            run_args += ["--env-file", str(target_dir / ".env")]
+        run_args.append(f"{service_name}:latest")
+        emit(f"Khởi chạy Docker container {service_name} ({bind_ip}:{port}->{container_port})…")
+        run_root(run_args, timeout=120, cwd=target_dir, secrets=secrets)
+        return {"runtime": "dockerfile", "container": service_name}
+
+    raise ValueError("Chế độ chạy (runtime_mode) không hợp lệ.")
+
+
+def deploy_run(p: dict) -> dict:
+    run_user = validate_run_user(p.get("run_user") or p.get("login_user") or "root")
+    target_dir = validate_target_dir(p.get("target_dir") or "")
+    secrets = [s for s in [p.get("git_token") or ""] if s]
+    for line in str(p.get("env_content") or "").splitlines():
+        if "=" in line and not line.strip().startswith("#"):
+            val = line.split("=", 1)[1].strip().strip("'\"")
+            if len(val) >= 4:
+                secrets.append(val)
+
+    src_meta = sync_source(p, target_dir, run_user, secrets)
+
+    project_type = p.get("project_type") or "custom"
+    install_cmd = (p.get("install_cmd") or "").strip()
+    build_cmd = (p.get("build_cmd") or "").strip()
+
+    if ".venv/" in f"{install_cmd} {build_cmd} {p.get('start_cmd') or ''}" and not (target_dir / ".venv").is_dir():
+        emit("Khởi tạo Python virtualenv (.venv)…")
+        user_env_cmd(run_user, "python3 -m venv .venv", cwd=target_dir, timeout=120, stream=True, secrets=secrets)
+
+    extra_build_env = {"PORT": str(int(p.get("port") or 3000))}
+    if install_cmd:
+        emit(f"Cài dependencies: {install_cmd}")
+        user_env_cmd(run_user, install_cmd, cwd=target_dir, timeout=1200, stream=True, extra_env=extra_build_env, secrets=secrets)
+
+    if build_cmd:
+        emit(f"Đang build: {build_cmd}")
+        user_env_cmd(run_user, build_cmd, cwd=target_dir, timeout=1200, stream=True, extra_env=extra_build_env, secrets=secrets)
+
+    rt_meta = start_runtime(p, target_dir, run_user, secrets)
+    return {
+        "target_dir": str(target_dir),
+        "run_user": run_user,
+        **src_meta,
+        **rt_meta,
+    }
+
+
+def _scan_pm2_all(users: list[str]) -> dict[str, dict]:
+    found: dict[str, dict] = {}
+    for u in dict.fromkeys(u for u in users if u):
+        proc = user_env_cmd(u, "command -v pm2 >/dev/null 2>&1 && pm2 jlist || echo '[]'", timeout=20, check=False)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            continue
+        try:
+            rows = json.loads(proc.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            continue
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            name = row.get("name") or ""
+            env = row.get("pm2_env") or {}
+            monit = row.get("monit") or {}
+            if name and name not in found:
+                found[name] = {
+                    "status": env.get("status") or "unknown",
+                    "pid": row.get("pid") or None,
+                    "memory": monit.get("memory") or 0,
+                    "restarts": env.get("restart_time") or 0,
+                }
+    return found
+
+
+def _scan_docker_containers() -> dict[str, dict]:
+    if not shutil.which("docker"):
+        return {}
+    proc = run_root(["docker", "--host", "unix:///var/run/docker.sock", "ps", "--all", "--format", "{{json .}}"], timeout=15, check=False)
+    if proc.returncode != 0:
+        return {}
+    out: dict[str, dict] = {}
+    for line in (proc.stdout or "").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        for cname in (row.get("Names") or "").split(","):
+            cname = cname.strip()
+            if cname:
+                out[cname] = {"state": (row.get("State") or "").lower(), "status": row.get("Status") or ""}
+    return out
+
+
+def _scan_compose_projects() -> dict[str, dict]:
+    if not shutil.which("docker"):
+        return {}
+    proc = run_root(["docker", "--host", "unix:///var/run/docker.sock", "compose", "ls", "--all", "--format", "json"], timeout=15, check=False)
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return {}
+    try:
+        rows = json.loads(proc.stdout)
+    except ValueError:
+        return {}
+    out = {}
+    for row in rows:
+        cfg = (row.get("ConfigFiles") or "").split(",")[0].strip()
+        if cfg:
+            out[cfg] = {"name": row.get("Name") or "", "status": row.get("Status") or ""}
+    return out
+
+
+def _is_port_listening(port: int) -> bool:
+    if not port or port < 1 or port > 65535:
+        return False
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.35):
+            return True
+    except OSError:
+        return False
+
+
+def deploy_status(p: dict) -> dict:
+    apps = p.get("apps") or []
+    login_user = p.get("login_user") or "root"
+    users = [login_user, "root", *[a.get("run_user") or "" for a in apps]]
+    pm2_map = _scan_pm2_all(users)
+    docker_map = _scan_docker_containers()
+    compose_map = _scan_compose_projects()
+    statuses = {}
+
+    for app in apps:
+        app_id = app.get("id") or ""
+        rt = app.get("runtime_mode") or "none"
+        sname = app.get("service_name") or ""
+        tdir = Path(app.get("target_dir") or "/")
+        dir_exists = tdir.is_dir()
+        port = int(app.get("port") or 0)
+        port_up = _is_port_listening(port) if rt != "none" else False
+        state = "unknown"
+        detail = ""
+
+        if rt == "none":
+            rel_out = (app.get("output_dir") or ".").strip() or "."
+            out_path = tdir if rel_out == "." else (tdir / rel_out)
+            state = "ready" if out_path.is_dir() else ("missing" if not dir_exists else "unbuilt")
+            detail = str(out_path)
+        elif rt == "pm2":
+            pm = pm2_map.get(sname)
+            if pm:
+                state = "running" if pm["status"] == "online" else ("stopped" if pm["status"] == "stopped" else "error")
+                detail = f"PM2 · {pm['status']} (restarts: {pm['restarts']})"
+            else:
+                state = "stopped"
+                detail = "PM2 · chưa chạy"
+        elif rt == "systemd":
+            unit = f"{sname}.service"
+            proc = run_root(["systemctl", "show", unit, "--property=ActiveState,SubState,MainPID", "--value"], timeout=10, check=False)
+            lines = (proc.stdout or "").splitlines()
+            active = lines[0].strip() if len(lines) > 0 else "inactive"
+            sub = lines[1].strip() if len(lines) > 1 else ""
+            pid = lines[2].strip() if len(lines) > 2 else ""
+            state = "running" if active == "active" else ("error" if active == "failed" else "stopped")
+            detail = f"systemd · {active}" + (f" ({sub})" if sub else "") + (f" · PID {pid}" if pid and pid != "0" else "")
+        elif rt == "dockerfile":
+            dc = docker_map.get(sname)
+            if dc:
+                state = "running" if dc["state"] == "running" else ("error" if dc["state"] in {"dead", "exited"} else "stopped")
+                detail = f"Docker · {dc['status']}"
+            else:
+                state = "stopped"
+                detail = "Docker · chưa tạo container"
+        elif rt == "docker_compose":
+            cfg = str(tdir / (app.get("compose_file") or "compose.yaml"))
+            cp = compose_map.get(cfg)
+            if cp:
+                low = cp["status"].lower()
+                state = "running" if "running" in low or "up" in low else "stopped"
+                detail = f"Compose · {cp['status']}"
+            else:
+                state = "stopped"
+                detail = "Compose · chưa chạy"
+
+        git_commit = ""
+        if dir_exists and (tdir / ".git").is_dir():
+            gc = subprocess.run(["git", "-C", str(tdir), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
+            if gc.returncode == 0:
+                git_commit = gc.stdout.strip()
+
+        statuses[app_id] = {
+            "state": state,
+            "detail": detail,
+            "dir_exists": dir_exists,
+            "port_listening": port_up,
+            "git_commit": git_commit,
+        }
+    return {"statuses": statuses}
+
+
+def deploy_control(p: dict) -> dict:
+    op = p.get("operation") or ""
+    if op not in {"start", "stop", "restart"}:
+        raise ValueError("Thao tác điều khiển chỉ hỗ trợ start, stop hoặc restart.")
+    rt = p.get("runtime_mode") or "none"
+    sname = validate_service_name(p.get("service_name") or "")
+    run_user = validate_run_user(p.get("run_user") or p.get("login_user") or "root")
+    target_dir = validate_target_dir(p.get("target_dir") or "")
+
+    emit(f"{op.capitalize()} · {sname} ({rt})…")
+    if rt == "pm2":
+        if op == "start":
+            proc = user_env_cmd(run_user, f"pm2 describe {shlex.quote(sname)} >/dev/null 2>&1 && pm2 start {shlex.quote(sname)} || echo __MISSING__", cwd=target_dir, check=False)
+            if "__MISSING__" in (proc.stdout or ""):
+                runner = target_dir / ".zm-run.py"
+                if not runner.is_file():
+                    runner = write_pm2_runner(target_dir, p.get("start_cmd") or "", int(p.get("port") or 3000), run_user)
+                user_env_cmd(run_user, f"pm2 start {shlex.quote(str(runner))} --name {shlex.quote(sname)} --interpreter python3 && pm2 save", cwd=target_dir)
+            else:
+                user_env_cmd(run_user, "pm2 save", cwd=target_dir, check=False)
+        else:
+            user_env_cmd(run_user, f"pm2 {op} {shlex.quote(sname)} && pm2 save", cwd=target_dir)
+        return {"ok": True}
+
+    if rt == "systemd":
+        run_root(["systemctl", op, f"{sname}.service"], timeout=60)
+        return {"ok": True}
+
+    if rt == "dockerfile":
+        run_root(["docker", "--host", "unix:///var/run/docker.sock", op, sname], timeout=120)
+        return {"ok": True}
+
+    if rt == "docker_compose":
+        rel_cfg = validate_relative_path(p.get("compose_file") or "compose.yaml", "compose.yaml")
+        cfg_path = target_dir / rel_cfg
+        action_args = {"start": ["up", "-d"], "stop": ["stop"], "restart": ["restart"]}[op]
+        run_root(["docker", "--host", "unix:///var/run/docker.sock", "compose", "-f", str(cfg_path), *action_args], timeout=300, cwd=target_dir)
+        return {"ok": True}
+
+    raise ValueError("Ứng dụng tĩnh không có tiến trình nền để điều khiển.")
+
+
+def deploy_logs(p: dict) -> dict:
+    rt = p.get("runtime_mode") or "none"
+    sname = validate_service_name(p.get("service_name") or "")
+    run_user = validate_run_user(p.get("run_user") or p.get("login_user") or "root")
+    target_dir = validate_target_dir(p.get("target_dir") or "")
+
+    if rt == "none":
+        return {"text": "Ứng dụng web tĩnh/SPA/PHP được phục vụ trực tiếp qua Nginx (xem nhật ký tại Nginx & tên miền → Chi tiết → Nhật ký)."}
+    if rt == "pm2":
+        proc = user_env_cmd(run_user, f"pm2 logs {shlex.quote(sname)} --lines 200 --nostream", timeout=20, check=False)
+        return {"text": ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-65536:] or "Chưa có log PM2."}
+    if rt == "systemd":
+        proc = run_root(["journalctl", "-u", f"{sname}.service", "-n", "200", "--no-pager"], timeout=20, check=False)
+        return {"text": (proc.stdout or proc.stderr or "").strip()[-65536:] or "Chưa có log systemd."}
+    if rt == "dockerfile":
+        proc = run_root(["docker", "--host", "unix:///var/run/docker.sock", "logs", "--tail", "200", "--timestamps", sname], timeout=20, check=False)
+        return {"text": ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-65536:] or "Chưa có log container."}
+    if rt == "docker_compose":
+        rel_cfg = validate_relative_path(p.get("compose_file") or "compose.yaml", "compose.yaml")
+        cfg_path = target_dir / rel_cfg
+        proc = run_root(["docker", "--host", "unix:///var/run/docker.sock", "compose", "-f", str(cfg_path), "logs", "--tail", "200", "--no-color"], timeout=20, check=False, cwd=target_dir)
+        return {"text": ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-65536:] or "Chưa có log Compose."}
+    raise ValueError("Loại runtime không hỗ trợ đọc log.")
+
+
+def deploy_remove(p: dict) -> dict:
+    rt = p.get("runtime_mode") or "none"
+    sname = validate_service_name(p.get("service_name") or "")
+    run_user = validate_run_user(p.get("run_user") or p.get("login_user") or "root")
+    target_dir = validate_target_dir(p.get("target_dir") or "")
+    delete_files = bool(p.get("delete_files", False))
+
+    emit(f"Gỡ tiến trình/service · {sname}…")
+    if rt == "pm2":
+        user_env_cmd(run_user, f"pm2 delete {shlex.quote(sname)} >/dev/null 2>&1 || true; pm2 save >/dev/null 2>&1 || true", check=False)
+        (target_dir / ".zm-run.py").unlink(missing_ok=True)
+    elif rt == "systemd":
+        unit = f"{sname}.service"
+        run_root(["systemctl", "disable", "--now", unit], timeout=30, check=False)
+        (Path("/etc/systemd/system") / unit).unlink(missing_ok=True)
+        run_root(["systemctl", "daemon-reload"], timeout=30, check=False)
+    elif rt == "dockerfile":
+        run_root(["docker", "--host", "unix:///var/run/docker.sock", "rm", "-f", sname], timeout=60, check=False)
+    elif rt == "docker_compose":
+        rel_cfg = validate_relative_path(p.get("compose_file") or "compose.yaml", "compose.yaml")
+        cfg_path = target_dir / rel_cfg
+        if cfg_path.is_file():
+            run_root(["docker", "--host", "unix:///var/run/docker.sock", "compose", "-f", str(cfg_path), "down"], timeout=120, check=False, cwd=target_dir)
+
+    if delete_files and target_dir.is_dir():
+        emit(f"Đang xóa thư mục {target_dir}…")
+        shutil.rmtree(target_dir)
+
+    return {"removed": sname, "deleted_files": delete_files}
+
+
+def execute(action: str, p: dict):
+    if action == "deploy-inspect":
+        return inspect_path(p)
+    if action == "deploy-run":
+        return deploy_run(p)
+    if action == "deploy-status":
+        return deploy_status(p)
+    if action == "deploy-control":
+        return deploy_control(p)
+    if action == "deploy-logs":
+        return deploy_logs(p)
+    if action == "deploy-remove":
+        return deploy_remove(p)
+    raise ValueError("Thao tác Deploy không hợp lệ.")
+
+
+def serve(request: dict) -> None:
+    try:
+        print(json.dumps({"result": execute(request["action"], request["params"])}), flush=True)
+    except Exception as exc:
+        print(json.dumps({"error": str(exc)}), flush=True)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    serve(json.load(sys.stdin))

@@ -461,6 +461,15 @@
     ],
     "user": true
   },
+  "pnpm": {
+    "group": "Node.js",
+    "probe": "(command -v pnpm >/dev/null 2>&1 && pnpm --version) || npm list -g --depth=0 pnpm 2>/dev/null | grep -F \"pnpm@\"",
+    "install": "npm install -g pnpm",
+    "deps": [
+      "node-lts"
+    ],
+    "user": true
+  },
   "fast-cli": {
     "group": "Node.js",
     "probe": "npm list -g --depth=0 fast-cli | grep -F \"fast-cli@\"",
@@ -682,5 +691,124 @@
     "deps": [
       "docker-engine"
     ]
+  },
+  "php-cli": {
+    "group": "Phát triển",
+    "apt": [
+      "php-cli"
+    ],
+    "dnf": [
+      "php-cli"
+    ],
+    "hidden": true
+  },
+  "php-fpm": {
+    "group": "Web",
+    "apt": [
+      "php-fpm"
+    ],
+    "dnf": [
+      "php-fpm"
+    ]
+  },
+  "composer": {
+    "group": "Phát triển",
+    "probe": "composer --version --no-ansi",
+    "install": "tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; curl -fsSL https://getcomposer.org/installer -o \"$tmp\"; php \"$tmp\" --install-dir=/usr/local/bin --filename=composer",
+    "deps": [
+      "php-cli",
+      "curl",
+      "unzip"
+    ],
+    "user": false
+  },
+  "rust": {
+    "group": "Phát triển",
+    "probe": "\"$HOME/.cargo/bin/rustc\" --version && \"$HOME/.cargo/bin/cargo\" --version",
+    "install": "tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; curl -fsSL https://sh.rustup.rs -o \"$tmp\"; sh \"$tmp\" -y --profile minimal; touch \"$HOME/.bashrc\"; grep -Fq '.cargo/env' \"$HOME/.bashrc\" || printf '\\n[ -f \"$HOME/.cargo/env\" ] && . \"$HOME/.cargo/env\"\\n' >> \"$HOME/.bashrc\"",
+    "deps": [
+      "curl",
+      "gcc",
+      "ca-certificates"
+    ],
+    "user": true
+  },
+  "deno": {
+    "group": "Node.js",
+    "probe": "\"$HOME/.deno/bin/deno\" --version | head -n 1",
+    "install": "tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; curl -fsSL https://deno.land/install.sh -o \"$tmp\"; DENO_INSTALL=\"$HOME/.deno\" sh \"$tmp\" -y; touch \"$HOME/.bashrc\"; grep -Fq '.deno/bin' \"$HOME/.bashrc\" || printf '\\nexport DENO_INSTALL=\"$HOME/.deno\"\\nexport PATH=\"$DENO_INSTALL/bin:$PATH\"\\n' >> \"$HOME/.bashrc\"",
+    "deps": [
+      "curl",
+      "unzip"
+    ],
+    "user": true
+  },
+  "openjdk": {
+    "group": "Phát triển",
+    "apt": [
+      "default-jdk",
+      "openjdk-21-jdk",
+      "openjdk-17-jdk"
+    ],
+    "dnf": [
+      "java-21-openjdk-devel",
+      "java-17-openjdk-devel"
+    ]
+  },
+  "maven": {
+    "group": "Phát triển",
+    "apt": [
+      "maven"
+    ],
+    "dnf": [
+      "maven"
+    ],
+    "deps": [
+      "openjdk"
+    ]
+  },
+  "gradle": {
+    "group": "Phát triển",
+    "apt": [
+      "gradle"
+    ],
+    "dnf": [
+      "gradle"
+    ],
+    "deps": [
+      "openjdk"
+    ]
+  },
+  "dotnet-sdk": {
+    "group": "Phát triển",
+    "probe": "\"$HOME/.dotnet/dotnet\" --version || dotnet --version",
+    "install": "tmp=$(mktemp); trap 'rm -f \"$tmp\"' EXIT; curl -fsSL https://dot.net/v1/dotnet-install.sh -o \"$tmp\"; bash \"$tmp\" --channel LTS --install-dir \"$HOME/.dotnet\"; touch \"$HOME/.bashrc\"; grep -Fq '.dotnet' \"$HOME/.bashrc\" || printf '\\nexport DOTNET_ROOT=\"$HOME/.dotnet\"\\nexport PATH=\"$DOTNET_ROOT:$DOTNET_ROOT/tools:$PATH\"\\n' >> \"$HOME/.bashrc\"",
+    "deps": [
+      "curl",
+      "ca-certificates"
+    ],
+    "user": true
+  },
+  "ruby-full": {
+    "group": "Phát triển",
+    "apt": [
+      "ruby-full"
+    ],
+    "dnf": [
+      "ruby",
+      "ruby-devel"
+    ],
+    "hidden": true
+  },
+  "bundler": {
+    "group": "Phát triển",
+    "probe": "bundle --version",
+    "install": "gem install --no-document bundler",
+    "deps": [
+      "ruby-full",
+      "gcc",
+      "make"
+    ],
+    "user": false
   }
 }

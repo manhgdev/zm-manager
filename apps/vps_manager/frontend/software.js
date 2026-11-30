@@ -22,6 +22,7 @@ function bindSoftwareTabs(view,host){
 
 function softwareToolbarHtml(activeTab,tr,extraHtml=''){
   const tabBtn=(id,label)=>`<button type="button" data-sc-tab="${id}" aria-pressed="${activeTab===id}">${label}</button>`;
+  const ico=d=>`<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   return `<header class="sc-toolbar">
     <div class="sc-modes" role="tablist" aria-label="Software Center">
       ${tabBtn('kits',tr('Bộ cài của tôi','My kits'))}
@@ -29,9 +30,11 @@ function softwareToolbarHtml(activeTab,tr,extraHtml=''){
       ${tabBtn('installed',tr('Gói hệ điều hành','System packages'))}
       ${tabBtn('repository',tr('Kho phần mềm','Repository'))}
     </div>
-    ${extraHtml}
-    <button type="button" class="button small" data-tone="warning" id="sc-upgrade-vps">${tr('Nâng cấp máy chủ','Upgrade server')}</button>
-    <button type="button" class="button small" data-tone="configure" id="pkg-maintain">${tr('Bảo trì gói','Package maintenance')}</button>
+    <div class="sc-toolbar-actions">
+      ${extraHtml}
+      <button type="button" class="button small" data-tone="warning" id="sc-upgrade-vps">${ico('<circle cx="12" cy="12" r="9"/><path d="m12 16V8"/><path d="m8 12 4-4 4 4"/>')} ${tr('Nâng cấp máy chủ','Upgrade server')}</button>
+      <button type="button" class="button small" data-tone="configure" id="pkg-maintain">${ico('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>')} ${tr('Bảo trì gói','Package maintenance')}</button>
+    </div>
   </header>`;
 }
 
@@ -59,7 +62,7 @@ function servicesView(view,path,host,tr){
           <option value="failed">${tr('Lỗi (failed)','Failed')}</option>
         </select>
         <label class="svc-check"><input type="checkbox" id="svc-sys"> ${tr('Hiện dịch vụ khác','Show other services')}</label>
-        <button type="button" class="button small" data-tone="info" id="svc-refresh" style="margin-left:auto">${tr('Làm mới','Refresh')}</button>
+        <button type="button" class="button small" data-tone="info" id="svc-refresh" style="margin-left:auto"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg> ${tr('Làm mới','Refresh')}</button>
       </div>
       <div id="svc-summary" class="svc-summary"></div>
       <div class="table-wrap"><table class="svc-table"><thead><tr>

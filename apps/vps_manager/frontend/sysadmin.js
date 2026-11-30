@@ -12,7 +12,7 @@ async function sysadminPage(view,path,rev){
   catch(err){if(rev===revision)view.innerHTML='<div class="callout error">'+escapeHTML(err.message)+'</div>';return;}
   if(rev!==revision)return;
 
-  const refreshBtn=document.createElement('button');refreshBtn.type='button';refreshBtn.className='button';refreshBtn.dataset.tone='info';refreshBtn.textContent=vt('Làm mới','Refresh');
+  const refreshBtn=document.createElement('button');refreshBtn.type='button';refreshBtn.className='button';refreshBtn.dataset.tone='info';refreshBtn.innerHTML=VPS_REFRESH_SVG+' '+escapeHTML(vt('Làm mới','Refresh'));
   refreshBtn.onclick=()=>render();
   const addUserBtn=document.createElement('button');addUserBtn.type='button';addUserBtn.className='button';addUserBtn.dataset.tone='create';addUserBtn.textContent='+ '+vt('Tạo User','Add User');
   addUserBtn.onclick=()=>openUserModal(null);

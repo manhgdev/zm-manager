@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 from typing import Literal
 from .hostname_worker import valid_hostname
-from . import firewall_service, oci_firewall, sftp_service, stack_transfer
+from . import deploy_service, deploy_transfer, firewall_service, oci_firewall, sftp_service, stack_transfer
 from .terminal import run_terminal_session
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
@@ -116,6 +116,10 @@ def worker(machine, action, params, emit):
         import getpass
         params = dict(params, login_user=machine["user"] if machine["mode"] == "ssh" else getpass.getuser())
         return run_worker(machine, ROOT / "backend/stack_worker.py", {"action": action, "params": params}, True, emit)
+    if action.startswith("deploy-"):
+        import getpass
+        params = dict(params, login_user=machine["user"] if machine["mode"] == "ssh" else getpass.getuser())
+        return run_worker(machine, ROOT / "backend/deploy_worker.py", {"action": action, "params": params}, True, emit)
     if action in {"overview","install","uninstall"}:
         import getpass
         params=dict(params,entries=INSTALL,login_user=machine["user"] if machine["mode"]=="ssh" else getpass.getuser())
@@ -342,8 +346,16 @@ def register(app):
 
     @app.get("/api/vps/machines")
     def machines():
+        overviews = {ov["id"]: (ov.get("data") or {}) for ov in app.state.store.all("vps-overviews")}
         return [
-            {"id": m["id"], "name": m["name"], "host": m.get("host") or "localhost"}
+            {
+                "id": m["id"],
+                "name": m["name"],
+                "host": m.get("host") or "localhost",
+                "user": m.get("user") or "",
+                "mode": m.get("mode") or "ssh",
+                "os": m.get("os") or overviews.get(m["id"], {}).get("os") or "",
+            }
             for m in sorted(app.state.store.all("machines"), key=lambda x: bool(x.get("profile_id")))
         ]
 
@@ -522,12 +534,52 @@ def register(app):
             raise HTTPException(404)
         return queue_job(ident,"docker-"+section,body,record("machines",ident))
 
-    def workspace_bundles_dir():
+    def _workspace_subdir(folder_name: str):
         ws_id = current_workspace_id() or "default"
         safe_ws = "".join(c if c.isalnum() or c in "-_" else "_" for c in ws_id)
-        d = Path(app.state.workspaces.root_dir) / "bundles" / safe_ws
+        d = Path(app.state.workspaces.root_dir) / folder_name / safe_ws
         d.mkdir(parents=True, exist_ok=True)
         return d
+
+    def workspace_bundles_dir():
+        return _workspace_subdir("bundles")
+
+    def workspace_deploy_uploads_dir():
+        return _workspace_subdir("deploy_uploads")
+
+    async def _receive_chunked_upload(request: Request, target_dir: Path, dest: Path, upload_id: str, offset: int, final: bool, inspector):
+        safe_uid = "".join(c for c in (upload_id or "") if c.isalnum() or c in "-_")[:48]
+        part_path = (target_dir / f".upload-{safe_uid}.part") if safe_uid else None
+        try:
+            if part_path is not None:
+                mode = "r+b" if (offset > 0 and part_path.exists()) else "wb"
+                written = 0
+                with part_path.open(mode) as out:
+                    if offset > 0:
+                        out.seek(offset)
+                    async for chunk in request.stream():
+                        if chunk:
+                            out.write(chunk)
+                            written += len(chunk)
+                if not final:
+                    return {"upload_id": safe_uid, "offset": offset + written}
+                part_path.replace(dest)
+            else:
+                with dest.open("wb") as out:
+                    async for chunk in request.stream():
+                        if chunk:
+                            out.write(chunk)
+            return inspector(dest)
+        except ValueError as exc:
+            if part_path is not None:
+                part_path.unlink(missing_ok=True)
+            dest.unlink(missing_ok=True)
+            raise HTTPException(422, str(exc)) from None
+        except Exception as exc:
+            if part_path is not None:
+                part_path.unlink(missing_ok=True)
+            dest.unlink(missing_ok=True)
+            raise HTTPException(500, f"Tải lên thất bại: {exc}") from None
 
     class StackExport(BaseModel):
         pm2_apps: list[str] = Field(default_factory=list, max_length=100)
@@ -578,40 +630,9 @@ def register(app):
         raw_name = Path(filename or "zm-stack.tar.gz").name
         safe_stem = "".join(c if c.isalnum() or c in "-_" else "-" for c in raw_name.removesuffix(".tar.gz").removesuffix(".tgz"))[:48].strip("-") or "stack"
         bdir = workspace_bundles_dir()
-        safe_uid = "".join(c for c in (upload_id or "") if c.isalnum() or c in "-_")[:48]
-        part_path = (bdir / f".upload-{safe_uid}.part") if safe_uid else None
         bundle_id = f"{safe_stem}-{uuid4().hex[:8]}.tar.gz"
         dest = stack_transfer.safe_bundle_path(bdir, bundle_id)
-        try:
-            if part_path is not None:
-                mode = "r+b" if (offset > 0 and part_path.exists()) else "wb"
-                written = 0
-                with part_path.open(mode) as out:
-                    if offset > 0:
-                        out.seek(offset)
-                    async for chunk in request.stream():
-                        if chunk:
-                            out.write(chunk)
-                            written += len(chunk)
-                if not final:
-                    return {"upload_id": safe_uid, "offset": offset + written}
-                part_path.replace(dest)
-            else:
-                with dest.open("wb") as out:
-                    async for chunk in request.stream():
-                        if chunk:
-                            out.write(chunk)
-            return stack_transfer.inspect_bundle(dest)
-        except ValueError as exc:
-            if part_path is not None:
-                part_path.unlink(missing_ok=True)
-            dest.unlink(missing_ok=True)
-            raise HTTPException(422, str(exc)) from None
-        except Exception as exc:
-            if part_path is not None:
-                part_path.unlink(missing_ok=True)
-            dest.unlink(missing_ok=True)
-            raise HTTPException(500, f"Tải lên thất bại: {exc}") from None
+        return await _receive_chunked_upload(request, bdir, dest, upload_id, offset, final, stack_transfer.inspect_bundle)
 
     @app.get("/api/vps/docker/bundles/{bundle_id}/download")
     def download_bundle(bundle_id: str):
@@ -833,6 +854,246 @@ def register(app):
         saved = _saved_cloudflare_token()
         return {"token": saved.get("token", ""), "name": saved.get("name", "default")}
 
+    class DeployAppBody(BaseModel):
+        app_id: str = Field(default="", max_length=64)
+        name: str = Field(min_length=1, max_length=80)
+        target_dir: str = Field(min_length=2, max_length=1024)
+        source_type: Literal["git", "upload", "existing"] = "git"
+        git_url: str = Field(default="", max_length=1024)
+        git_branch: str = Field(default="", max_length=128)
+        git_username: str = Field(default="", max_length=128)
+        git_token: str | None = Field(default=None, max_length=512, repr=False)
+        shallow: bool = True
+        clean_git: bool = True
+        upload_id: str = Field(default="", max_length=128)
+        strip_root: bool = True
+        clean_target: bool = False
+        project_type: Literal["static", "spa", "node_ssr", "web_dev", "docker_compose", "dockerfile", "python", "php", "go", "rust", "java", "dotnet", "ruby", "deno", "custom"] = "node_ssr"
+        package_manager: Literal["none", "npm", "bun", "yarn", "pnpm", "pip", "composer", "go", "cargo", "maven", "gradle", "dotnet", "bundler", "deno"] = "npm"
+        runtime_mode: Literal["none", "pm2", "systemd", "dockerfile", "docker_compose"] = "pm2"
+        install_cmd: str = Field(default="", max_length=1000)
+        build_cmd: str = Field(default="", max_length=1000)
+        start_cmd: str = Field(default="", max_length=1000)
+        output_dir: str = Field(default=".", max_length=256)
+        dockerfile_path: str = Field(default="Dockerfile", max_length=256)
+        compose_file: str = Field(default="compose.yaml", max_length=256)
+        docker_pull: bool = False
+        port: int = Field(default=3000, ge=1, le=65535)
+        container_port: int = Field(default=3000, ge=1, le=65535)
+        public_port: bool = False
+        run_user: str = Field(default="", max_length=64)
+        env_content: str | None = Field(default=None, max_length=65536, repr=False)
+        preserve_paths: list[str] = Field(default_factory=lambda: [".env"], max_length=30)
+        auto_install_tools: bool = True
+        nginx_domain: str = Field(default="", max_length=253)
+        nginx_names: list[str] = Field(default_factory=list, max_length=50)
+        open_firewall: bool = False
+        deploy_now: bool = True
+
+    class DeployRedeployBody(BaseModel):
+        upload_id: str = Field(default="", max_length=128)
+        git_branch: str = Field(default="", max_length=128)
+        clean_target: bool | None = None
+
+    class DeployControlBody(BaseModel):
+        operation: Literal["start", "stop", "restart"]
+
+    class DeployRemoveBody(BaseModel):
+        delete_files: bool = False
+        force: bool = False
+
+    @app.post("/api/vps/deploy/uploads")
+    async def deploy_upload_archive(
+        request: Request,
+        filename: str = Query(default="source.tar.gz", max_length=128),
+        upload_id: str = Query(default="", max_length=64),
+        offset: int = Query(default=0, ge=0),
+        final: bool = Query(default=True),
+    ):
+        udir = workspace_deploy_uploads_dir()
+        try:
+            archive_name = deploy_transfer.make_upload_id(filename)
+            dest = deploy_transfer.safe_upload_path(udir, archive_name)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        return await _receive_chunked_upload(request, udir, dest, upload_id, offset, final, deploy_transfer.inspect_archive)
+
+    @app.delete("/api/vps/deploy/uploads/{upload_id}")
+    def deploy_delete_upload(upload_id: str):
+        try:
+            path = deploy_transfer.safe_upload_path(workspace_deploy_uploads_dir(), upload_id)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        path.unlink(missing_ok=True)
+        return {"deleted": upload_id}
+
+    @app.get("/api/vps/machines/{ident}/deploy/inspect")
+    def deploy_inspect(ident: str, path: str = Query(default="", max_length=1024), run_user: str = Query(default="", max_length=64)):
+        machine = record("machines", ident)
+        try:
+            return worker(machine, "deploy-inspect", {"target_dir": path, "run_user": run_user}, lambda _: None)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @app.get("/api/vps/machines/{ident}/apps")
+    def deploy_list_apps(ident: str):
+        machine = record("machines", ident)
+        apps = [a for a in app.state.store.all("vps-apps") if a.get("machine_id") == ident]
+        statuses = {}
+        status_error = ""
+        if apps:
+            try:
+                res = worker(
+                    machine,
+                    "deploy-status",
+                    {
+                        "apps": [
+                            {
+                                "id": a["id"],
+                                "runtime_mode": a.get("runtime_mode", "none"),
+                                "service_name": a.get("service_name", ""),
+                                "target_dir": a.get("target_dir", ""),
+                                "output_dir": a.get("output_dir", "."),
+                                "compose_file": a.get("compose_file", "compose.yaml"),
+                                "run_user": a.get("run_user", ""),
+                                "port": a.get("port", 3000),
+                            }
+                            for a in apps
+                        ]
+                    },
+                    lambda _: None,
+                )
+                statuses = res.get("statuses") or {}
+            except (OSError, ValueError, RuntimeError) as exc:
+                status_error = str(exc)
+        items = []
+        for rec in apps:
+            pub = deploy_service.public_app_record(rec)
+            pub["live"] = statuses.get(rec["id"]) or {"state": "unknown", "detail": status_error or "Chưa kiểm tra"}
+            items.append(pub)
+        return {"apps": items, "status_error": status_error}
+
+    @app.get("/api/vps/apps/{app_id}/env")
+    def deploy_read_env(app_id: str):
+        rec = record("vps-apps", app_id)
+        return {"id": app_id, "env_content": rec.get("env_content") or ""}
+
+    @app.post("/api/vps/machines/{ident}/apps", status_code=202)
+    def deploy_save_and_run(ident: str, body: DeployAppBody):
+        machine = record("machines", ident)
+        body_dict = body.model_dump()
+        edit_id = (body_dict.pop("app_id", "") or "").strip()
+        existing = record("vps-apps", edit_id) if edit_id else None
+        if existing and existing.get("machine_id") != ident:
+            raise HTTPException(422, "Ứng dụng không thuộc máy chủ đã chọn.")
+        app_id = edit_id or uuid4().hex
+        try:
+            app_cfg = deploy_service.normalize_app_fields(body_dict, existing, app_id, machine)
+            if app_cfg["source_type"] == "upload" and app_cfg["upload_id"]:
+                p = deploy_transfer.safe_upload_path(workspace_deploy_uploads_dir(), app_cfg["upload_id"])
+                deploy_transfer.inspect_archive(p)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        saved = app.state.store.save("vps-apps", app_cfg, app_id)
+        if not body.deploy_now:
+            return {"id": "", "app": deploy_service.public_app_record(saved)}
+        job = queue_job(ident, "deploy-run", {"app_id": app_id, "app_cfg": saved}, machine)
+        return {**job, "app": deploy_service.public_app_record(saved)}
+
+    @app.post("/api/vps/apps/{app_id}/deploy", status_code=202)
+    def deploy_redeploy(app_id: str, body: DeployRedeployBody | None = None):
+        rec = dict(record("vps-apps", app_id))
+        machine = record("machines", rec["machine_id"])
+        if body and body.git_branch.strip():
+            try:
+                rec["git_branch"] = deploy_worker.validate_branch(body.git_branch)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+        if body and body.clean_target is not None:
+            rec["clean_target"] = body.clean_target
+        if body and body.upload_id.strip():
+            try:
+                p = deploy_transfer.safe_upload_path(workspace_deploy_uploads_dir(), body.upload_id.strip())
+                deploy_transfer.inspect_archive(p)
+                rec["source_type"] = "upload"
+                rec["upload_id"] = body.upload_id.strip()
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+        elif rec.get("source_type") == "upload":
+            udir = workspace_deploy_uploads_dir()
+            has_staged = bool(rec.get("upload_id")) and (udir / rec["upload_id"]).is_file()
+            if not has_staged:
+                rec["source_type"] = "existing"
+        app.state.store.save("vps-apps", rec, app_id)
+        return queue_job(rec["machine_id"], "deploy-run", {"app_id": app_id, "app_cfg": rec}, machine)
+
+    @app.post("/api/vps/apps/{app_id}/control", status_code=202)
+    def deploy_control_app(app_id: str, body: DeployControlBody):
+        rec = record("vps-apps", app_id)
+        machine = record("machines", rec["machine_id"])
+        return queue_job(
+            rec["machine_id"],
+            "deploy-control",
+            {
+                "app_id": app_id,
+                "name": rec.get("name", ""),
+                "operation": body.operation,
+                "runtime_mode": rec.get("runtime_mode", "none"),
+                "service_name": rec.get("service_name", ""),
+                "target_dir": rec.get("target_dir", ""),
+                "compose_file": rec.get("compose_file", "compose.yaml"),
+                "start_cmd": rec.get("start_cmd", ""),
+                "port": rec.get("port", 3000),
+                "run_user": rec.get("run_user", ""),
+            },
+            machine,
+        )
+
+    @app.get("/api/vps/apps/{app_id}/logs")
+    def deploy_app_logs(app_id: str):
+        rec = record("vps-apps", app_id)
+        machine = record("machines", rec["machine_id"])
+        try:
+            return worker(
+                machine,
+                "deploy-logs",
+                {
+                    "runtime_mode": rec.get("runtime_mode", "none"),
+                    "service_name": rec.get("service_name", ""),
+                    "target_dir": rec.get("target_dir", ""),
+                    "compose_file": rec.get("compose_file", "compose.yaml"),
+                    "run_user": rec.get("run_user", ""),
+                },
+                lambda _: None,
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @app.delete("/api/vps/apps/{app_id}", status_code=202)
+    def deploy_remove_app(app_id: str, body: DeployRemoveBody | None = None, delete_files: bool = False, force: bool = False):
+        rec = record("vps-apps", app_id)
+        del_files = bool(body.delete_files) if body else bool(delete_files)
+        do_force = bool(body.force) if body else bool(force)
+        if do_force or (rec.get("runtime_mode") == "none" and not del_files):
+            app.state.store.delete("vps-apps", app_id)
+            return {"deleted": app_id, "id": ""}
+        machine = record("machines", rec["machine_id"])
+        return queue_job(
+            rec["machine_id"],
+            "deploy-remove",
+            {
+                "app_id": app_id,
+                "name": rec.get("name", ""),
+                "runtime_mode": rec.get("runtime_mode", "none"),
+                "service_name": rec.get("service_name", ""),
+                "target_dir": rec.get("target_dir", ""),
+                "compose_file": rec.get("compose_file", "compose.yaml"),
+                "run_user": rec.get("run_user", ""),
+                "delete_files": del_files,
+            },
+            machine,
+        )
+
     @app.post("/api/vps/machines/{ident}/{action}", status_code=202)
     def submit(ident: str, action: str, body: Operation):
         if action not in {"site", "nginx-import", "nginx-reload", "install","uninstall","native-install","maintain","service-control","apply","lifecycle","repair-link","external-certificate","renew-ssl","renew-test","ssl-renew-enable","ssl-renew-test","cloudflare-token"}:
@@ -868,10 +1129,21 @@ def register(app):
             ) from None
         labels={"hostname":"Đổi hostname","docker-deploy":"Docker Compose",
                 "stack-export":"Đóng gói Portable Stack","stack-deploy":"Triển khai Portable Stack",
+                "deploy-run":"Deploy ứng dụng","deploy-control":"Điều khiển ứng dụng","deploy-remove":"Gỡ ứng dụng",
                 "maintain":"Bảo trì gói hệ thống","install":"Cài phần mềm","uninstall":"Gỡ phần mềm","native-install":"Cài phần mềm","service-control":"Quản lý dịch vụ","password":"Đặt mật khẩu Linux","firewall":"Firewall","cloudflare-token":"Token Cloudflare"}
         labels.update({"git-"+k:v for k,v in GIT_ACTIONS.items()})
         if action=="docker-container":
             labels[action]="Docker · "+body.operation
+        elif action == "deploy-run":
+            app_name_lbl = ((body if isinstance(body, dict) else body.model_dump()).get("app_cfg") or {}).get("name") or ""
+            if app_name_lbl:
+                labels[action] = f"Deploy · {app_name_lbl}"
+        elif action == "deploy-control":
+            bdict = body if isinstance(body, dict) else body.model_dump()
+            labels[action] = f"{str(bdict.get('operation') or '').capitalize()} · {bdict.get('name') or 'App'}"
+        elif action == "deploy-remove":
+            bdict = body if isinstance(body, dict) else body.model_dump()
+            labels[action] = f"Gỡ ứng dụng · {bdict.get('name') or 'App'}"
         job = dict(
             id=key,
             machine_id=ident,
@@ -960,8 +1232,94 @@ def register(app):
                     stack_transfer.transfer_bundle(machine, "put", local_src, remote_tmp)
                     params["remote_path"] = remote_tmp
                     result = worker(machine, "stack-deploy", params, emit)
+                elif action == "deploy-run":
+                    params = dict(body if isinstance(body, dict) else body.model_dump())
+                    app_id = params["app_id"]
+                    app_cfg = dict(params["app_cfg"])
+                    local_archive = None
+                    try:
+                        if app_cfg.get("auto_install_tools"):
+                            needed_pkgs = deploy_service.required_catalog_packages(app_cfg, CATALOG.keys())
+                            if needed_pkgs:
+                                emit("Kiểm tra & cài công cụ cần thiết trên VPS…")
+                                worker(machine, "install", {"packages": needed_pkgs}, emit)
+                        if app_cfg.get("source_type") == "upload" and app_cfg.get("upload_id"):
+                            udir = workspace_deploy_uploads_dir()
+                            local_archive = deploy_transfer.safe_upload_path(udir, app_cfg["upload_id"])
+                            deploy_transfer.inspect_archive(local_archive)
+                            ext = deploy_transfer.archive_suffix(local_archive.name)
+                            remote_tmp = f"/tmp/zm-deploy-src-{uuid4().hex[:10]}{ext}"
+                            emit(f"Đang đẩy gói mã nguồn {local_archive.name} lên VPS…")
+                            stack_transfer.transfer_bundle(machine, "put", local_archive, remote_tmp)
+                            app_cfg["remote_archive"] = remote_tmp
+                        res = worker(machine, "deploy-run", app_cfg, emit)
+                        if app_cfg.get("nginx_domain"):
+                            domain = app_cfg["nginx_domain"]
+                            inv = worker(machine, "inventory", {}, lambda _: None)
+                            existing_site = next(
+                                (s for s in inv.get("sites", []) if domain in (s.get("domain") or "").lower().split()),
+                                None,
+                            )
+                            site_spec = deploy_service.build_nginx_site_spec(app_cfg, res, inv.get("php_sockets"))
+                            if existing_site:
+                                emit(f"Tên miền {domain} đã có trên Nginx ({existing_site['source']}).")
+                                if (
+                                    existing_site.get("managed")
+                                    and site_spec.get("kind") == "proxy"
+                                    and existing_site.get("port")
+                                    and existing_site.get("port") != site_spec.get("port")
+                                ):
+                                    emit(f"Cập nhật cổng proxy Nginx {domain} → {site_spec['port']}…")
+                                    worker(
+                                        machine,
+                                        "site",
+                                        {
+                                            "operation": "edit",
+                                            "domain": existing_site.get("primary") or domain,
+                                            "port": site_spec["port"],
+                                            "revision": existing_site.get("revision") or "",
+                                        },
+                                        emit,
+                                    )
+                            else:
+                                emit(f"Tạo cấu hình Nginx cho {domain}…")
+                                worker(machine, "site", {"operation": "create", "websites": [site_spec]}, emit)
+                        if app_cfg.get("open_firewall") and app_cfg.get("runtime_mode") != "none":
+                            emit(f"Mở port {app_cfg['port']}/tcp trên Firewall…")
+                            firewall_service.run_change(
+                                machine,
+                                store,
+                                ident,
+                                {"op": "open", "port": str(app_cfg["port"]), "protocols": ["tcp"], "source": "0.0.0.0/0", "layers": ["ufw"]},
+                                fw_call(machine, emit),
+                                emit,
+                            )
+                        store.update_fields(
+                            "vps-apps",
+                            app_id,
+                            {
+                                "last_deploy_at": now(),
+                                "last_status": "succeeded",
+                                "last_commit": res.get("commit", ""),
+                                "last_commit_message": res.get("commit_message", ""),
+                                "last_job_id": key,
+                            },
+                        )
+                        if local_archive is not None:
+                            local_archive.unlink(missing_ok=True)
+                        result = res
+                    except Exception:
+                        store.update_fields("vps-apps", app_id, {"last_status": "failed", "last_job_id": key})
+                        raise
+                elif action == "deploy-control":
+                    params = dict(body if isinstance(body, dict) else body.model_dump())
+                    result = worker(machine, "deploy-control", params, emit)
+                elif action == "deploy-remove":
+                    params = dict(body if isinstance(body, dict) else body.model_dump())
+                    result = worker(machine, "deploy-remove", params, emit)
+                    store.delete("vps-apps", params["app_id"])
                 else:
-                    result = worker(machine, action, body.model_dump(), emit)
+                    result = worker(machine, action, body if isinstance(body, dict) else body.model_dump(), emit)
                 job.update(status="succeeded", result=result)
             except Exception as exc:
                 job.update(status="failed", error=str(exc))
@@ -981,7 +1339,7 @@ def register(app):
                                     store.save("vps-overviews",cached,ident)
                             elif cached:
                                 store.delete("vps-overviews",ident)
-                    if action in {"install","uninstall","native-install","maintain","git-install","git-update"}:
+                    if action in {"install","uninstall","native-install","maintain","git-install","git-update","deploy-run"}:
                         with overview_lock(ident):
                             store.delete("vps-overviews",ident)
                     job["finished_at"] = now()

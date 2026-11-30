@@ -11,7 +11,8 @@ async function gitPage(view, path, rev) {
     delete: vt('Xóa key','Delete key'), unalias: vt('Gỡ alias','Remove alias'), copy: vt('Sao chép','Copy')
   };
   function button(action, tone='info') {
-    return `<button type="button" class="button small" data-tone="${tone}" data-git="${action}">${labels[action]}</button>`;
+    const prefix = action === 'refresh' ? (VPS_REFRESH_SVG + ' ') : '';
+    return `<button type="button" class="button small" data-tone="${tone}" data-git="${action}">${prefix}${labels[action]}</button>`;
   }
   const ready = state.git && state.ssh;
   const unset = vt('Chưa cấu hình','Not configured');

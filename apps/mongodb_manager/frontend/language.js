@@ -504,3 +504,63 @@ document.addEventListener('change',event=>{
   localStorage.setItem('mongo-manager-language',event.target.value);
   location.reload();
 });
+(function initUiZoom(){
+  const key='zm-ui-zoom';
+  const levels=['auto','90','100','110','125','140','150','175','200','300','350'];
+  const autoPct=()=>{
+    const w=window.innerWidth||0;
+    if(w>=3840)return '300';
+    if(w>=3000)return '200';
+    if(w>=2400)return '175';
+    if(w>=2200)return '125';
+    return '100';
+  };
+  const apply=v=>{
+    const pct=v==='auto'?autoPct():v;
+    const z=(!pct||pct==='100')?'':String(Number(pct)/100);
+    document.documentElement.style.zoom=z;
+    if(z)document.documentElement.style.setProperty('--ui-zoom',z);
+    else document.documentElement.style.removeProperty('--ui-zoom');
+  };
+  let saved='auto';
+  try{const raw=localStorage.getItem(key);if(levels.includes(raw))saved=raw;}catch{}
+  apply(saved);
+  const actions=document.querySelector('.top-actions');
+  if(!actions||document.getElementById('ui-zoom'))return;
+  const sel=document.createElement('select');
+  sel.id='ui-zoom';
+  sel.className='language-picker ui-zoom-picker';
+  sel.setAttribute('aria-label','Zoom');
+  const autoLabel=(uiLanguage==='en'?'Auto':'Tự động')+` (${autoPct()}%)`;
+  sel.innerHTML=levels.map(v=>`<option value="${v}"${v===saved?' selected':''}>${v==='auto'?autoLabel:(v+'%')}</option>`).join('');
+  const fitWidth=()=>{
+    const txt=sel.selectedOptions?.[0]?.textContent||'100%';
+    const ctx=document.createElement('canvas').getContext('2d');
+    ctx.font=getComputedStyle(sel).font;
+    sel.style.width=Math.ceil(ctx.measureText(txt).width+34)+'px';
+  };
+  sel.onchange=()=>{
+    try{localStorage.setItem(key,sel.value);}catch{}
+    apply(sel.value);
+    fitWidth();
+  };
+  const demoBtn=document.getElementById('demo-toggle');
+  const langEl=actions.querySelector('select[data-language]');
+  if(demoBtn&&demoBtn.parentElement===actions)demoBtn.insertAdjacentElement('afterend',sel);
+  else if(langEl)langEl.insertAdjacentElement('beforebegin',sel);
+  else actions.prepend(sel);
+  if(langEl&&langEl.parentElement===actions)sel.insertAdjacentElement('afterend',langEl);
+  fitWidth();
+})();
+
+function hostOsBadge(s){
+  const item=s||{};
+  const hay=[item.os,item.name,item.host,item.user].filter(Boolean).join(' ').toLowerCase();
+  let m={label:'Linux',color:'#15803d',bg:'#dcfce7',svg:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 10 3 2.5L7 15"/><path d="M13 15h4"/></svg>'};
+  if(/win|windows|administrator/.test(hay))m={label:'Windows',color:'#0284c7',bg:'#e0f2fe',svg:'<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.1H3V5.5zm8.5-1.2L21 3v8.5h-9.5V4.3zM3 12.5h7.5v7.1L3 18.5v-6zm8.5 0H21V21l-9.5-1.3v-7.2z"/></svg>'};
+  else if(/redhat|rhel|centos|rocky|alma|fedora|oracle|opc|ec2-user/.test(hay))m={label:/oracle|opc/.test(hay)?'Oracle/RHEL':'Red Hat',color:'#dc2626',bg:'#fee2e2',svg:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 14c1.5-4.5 4-7 7-7s5.5 2.5 7 7"/><path d="M3 15c2.5 2 5.5 3 9 3s6.5-1 9-3"/><path d="M9 11.5c1.8-.6 4.2-.6 6 0"/></svg>'};
+  else if(/ubuntu/.test(hay))m={label:'Ubuntu',color:'#ea580c',bg:'#ffedd5',svg:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="5"/><circle cx="12" cy="4" r="1.5" fill="currentColor"/><circle cx="5.2" cy="16" r="1.5" fill="currentColor"/><circle cx="18.8" cy="16" r="1.5" fill="currentColor"/></svg>'};
+  else if(/debian/.test(hay))m={label:'Debian',color:'#be123c',bg:'#ffe4e6',svg:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 12a2 2 0 1 0-2-2c0 2.2 1.8 4 4 4a5 5 0 0 0 5-5c0-3.5-3-6-7-6-4.5 0-8 3.5-8 8 0 5 3.8 9 9 9"/></svg>'};
+  else if(item.mode==='local'||/mac|darwin/.test(hay))m={label:'Local',color:'#475569',bg:'#f1f5f9',svg:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>'};
+  return `<span class="sftp-os-badge" style="color:${m.color};background:${m.bg}" title="${m.label}">${m.svg}</span>`;
+}

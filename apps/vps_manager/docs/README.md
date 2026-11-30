@@ -55,7 +55,9 @@ Mục **Bộ cài của tôi** đọc tên hiển thị, nhóm, tên gói theo A
 | Công cụ VPS | GCC, G++, Make, Git, curl, wget, unzip, zip, Vim, tmux, jq, rsync |
 | Giám sát và mạng | htop, btop, ncdu, vnStat, net-tools, dnsutils, iputils-ping, lsof, cron, netcat, logrotate, Speedtest CLI, Bench.sh |
 | Python và Go | Python 3, pip, venv, lệnh python, pip/setuptools/wheel trong venv, Go từ kho hệ điều hành hoặc PPA longsleep của Ubuntu |
-| Node.js | NVM, Node LTS và npm, Bun, Yarn, fast-cli, NSS, ALSA, PM2, PM2 startup/save, PM2 Logrotate 100M/3 bản/nén |
+| Node.js | NVM, Node LTS và npm, Bun, Yarn, pnpm, fast-cli, NSS, ALSA, PM2, PM2 startup/save, PM2 Logrotate 100M/3 bản/nén |
+| PHP | PHP-FPM, PHP CLI, Composer |
+| Rust & Ngôn ngữ khác | Rust (`rustup` + `cargo`), Deno, Java JDK (`openjdk`), Apache Maven, Gradle, .NET SDK (`dotnet-sdk`), Ruby và Bundler |
 | Media | FFmpeg, libavcodec-extra, aria2, yt-dlp stable/nightly và timer cập nhật nightly lúc 08:00 theo múi giờ VPS |
 | Web, SSL và bảo mật | Nginx, UFW, Fail2ban, OpenSSL, CA certificates, Certbot qua kho gói/Snap/venv, plugin Nginx/Apache/Cloudflare và timer gia hạn |
 | Database và thiết lập | Redis, bật dịch vụ Redis/Nginx/vnStat/cron/Fail2ban, múi giờ Asia/Ho_Chi_Minh |
@@ -123,3 +125,27 @@ Dùng để chạy hoặc cập nhật một project đã có file `compose.yaml
 3. Bấm **Kiểm tra cấu hình**: Manager chạy `docker compose config` để xác thực cú pháp, hiển thị tên project và danh sách service/image trong popup xác nhận (ẩn các biến môi trường nhạy cảm) trước khi chạy `docker compose up -d`.
 
 ![Container trên VM Ubuntu](../../../previews/vps-manager/docker-containers.jpg)
+
+## Deploy & Web Apps
+
+Mục **Deploy & Web Apps** (`#deploy`) sử dụng wizard 3 bước đơn giản (**1. Tên & Nguồn code → 2. Cách chạy & Lệnh → 3. Domain & Deploy**) để đưa mã nguồn lên VPS từ **Git** hoặc **Upload từ máy cá nhân** vào **bất kỳ thư mục hợp lệ nào** (nhập tự do hoặc dùng popup **Duyệt…**), tự nhận diện cấu trúc dự án, cài dependencies, build và vận hành ứng dụng:
+
+1. **Nguồn mã nguồn:**
+   - **Git Clone / Pull:** hỗ trợ repo public lẫn private (dùng SSH key/alias đã cấu hình ở *Git & SSH Key* hoặc nhập username + token HTTPS; token được mã hóa Fernet và nạp tạm qua `GIT_ASKPASS`). Hỗ trợ shallow clone (`--depth 1`) và giữ lại `.env` cùng các thư mục tùy chọn (`preserve_paths`) khi cập nhật.
+   - **Upload ZIP / TAR / Thư mục:** tải lên gói `.zip`, `.tar.gz`, `.tgz`, `.tar` hoặc **Chọn cả thư mục từ máy** (trình duyệt tự đóng gói `.tar`, có tùy chọn bỏ qua `node_modules`/`.git` và truyền theo từng chunk 20 MB).
+   - **Thư mục có sẵn trên VPS:** dùng trực tiếp mã nguồn đã nằm sẵn trên máy chủ.
+2. **Đa dạng loại web & trình cài đặt:**
+   - **Node.js / Bun (API / SSR):** `npm`, `bun`, `yarn`, `pnpm` (Express, NestJS, Next.js, Nuxt, Hono...).
+   - **Frontend SPA:** React, Vite, Vue, Angular, Svelte — cài gói, build ra `dist`/`build`/`out` và phục vụ bằng Nginx SPA.
+   - **Web tĩnh (HTML / CSS / JS):** giải nén/clone và phục vụ trực tiếp qua Nginx.
+   - **Web Dev Server (Hot Reload):** chạy `npm/bun/yarn/pnpm run dev`, Vite/Next dev qua PM2/Systemd và proxy Nginx hỗ trợ WebSocket HMR.
+   - **Docker & Docker Compose:** chạy `Dockerfile` (`docker build` + `docker run`) hoặc `compose.yaml` (`docker compose up -d --build`).
+   - **Rust, Java, C# / .NET, Ruby & Deno:** `cargo` (Actix-web, Axum, Rocket, Poem, Leptos và Trunk WASM SPA), `maven`/`gradle` (Java / Spring Boot), `dotnet` (ASP.NET Core), `bundler` (Ruby on Rails, Puma, Jekyll) và `deno` (Fresh, Hono, Oak).
+   - **Python, PHP/Laravel, Go, Hugo, MkDocs & Custom:** `.venv` + `pip` (FastAPI, Django, Flask, MkDocs), `composer` + `PHP-FPM`, `go build`, `hugo --minify` hoặc lệnh tùy chỉnh hoàn toàn.
+3. **Chế độ chạy nền & tích hợp:**
+   - Hỗ trợ **PM2**, **Systemd service** (`zm-app-*.service`), **Docker Container**, **Docker Compose** và **Không chạy nền (Static / SPA / PHP)**.
+   - Có tùy chọn **Tự kiểm tra & cài công cụ còn thiếu**, **Tự gắn tên miền Nginx**, **Mở port trên UFW**, sửa **`.env`** bảo mật (`0600`), xem 200 dòng log, điều khiển **Start / Stop / Restart** và mở thẳng **SFTP** tại thư mục dự án.
+
+![Giao diện Deploy & Web Apps](../../../previews/vps-manager/deploy-apps.jpg)
+
+![Popup Deploy Project mới dạng wizard 3 bước](../../../previews/vps-manager/deploy-modal.jpg)

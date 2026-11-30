@@ -32,14 +32,14 @@ async function serversPage(view,path,rev){
     const filterOpts='<option value="__all__">'+escapeHTML(vt('Tất cả trạng thái','All servers'))+'</option><option value="">'+escapeHTML(vt('Chỉ máy độc lập','Standalone only'))+'</option>'+(latestClusters||[]).map(c=>'<option value="'+escapeHTML(c.id)+'">'+escapeHTML(c.name)+'</option>').join('');
     modal(vt('Gán / đổi / gỡ cụm cho máy chủ','Assign, change or unlink cluster'),
       '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'
-      +'<input class="search-box" type="search" id="vps-cluster-find" style="flex:1;min-width:180px;max-width:none" placeholder="'+escapeHTML(vt('Tìm máy chủ, IP…','Find server, IP…'))+'">'
-      +'<select id="vps-cluster-filter" style="padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:#fff">'+filterOpts+'</select>'
+      +'<input class="search-box" type="search" id="vps-cluster-find" style="flex:1;min-width:180px;max-width:none;height:34px;padding:0 11px;font-size:11.5px;border-radius:7px" placeholder="'+escapeHTML(vt('Tìm máy chủ, IP…','Find server, IP…'))+'">'
+      +'<select id="vps-cluster-filter" style="height:34px;padding:0 10px;font-size:11.5px;border:1px solid var(--line);border-radius:7px;background:#fff">'+filterOpts+'</select>'
       +'</div>'
       +'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;padding:8px 10px;background:#f7faf8;border:1px solid var(--line);border-radius:8px">'
-      +'<button type="button" class="button small" id="vc-pick-all">'+escapeHTML(vt('Chọn tất cả','Select all'))+'</button>'
-      +'<button type="button" class="button small" id="vc-pick-none">'+escapeHTML(vt('Bỏ chọn','Clear'))+'</button>'
-      +'<select id="vc-batch-target" style="flex:1;min-width:160px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff">'+clusterOpts('')+'</select>'
-      +'<button type="button" class="button small" data-tone="configure" id="vc-batch-apply">'+escapeHTML(vt('Gán các máy đã tick','Apply to checked'))+'</button>'
+      +'<button type="button" class="button small" style="height:30px;min-height:30px" id="vc-pick-all">'+escapeHTML(vt('Chọn tất cả','Select all'))+'</button>'
+      +'<button type="button" class="button small" style="height:30px;min-height:30px" id="vc-pick-none">'+escapeHTML(vt('Bỏ chọn','Clear'))+'</button>'
+      +'<select id="vc-batch-target" style="flex:1;min-width:160px;height:30px;padding:0 10px;font-size:11px;border:1px solid var(--line);border-radius:7px;background:#fff">'+clusterOpts('')+'</select>'
+      +'<button type="button" class="button small" style="height:30px;min-height:30px" data-tone="configure" id="vc-batch-apply">'+escapeHTML(vt('Gán các máy đã tick','Apply to checked'))+'</button>'
       +'</div>'
       +'<small id="vps-cluster-meta" style="display:block;margin-top:6px;color:var(--muted)"></small>'
       +'<div id="vps-cluster-list" style="margin-top:6px;max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px"></div>',
@@ -116,13 +116,13 @@ async function serversPage(view,path,rev){
     if(!slice.length){
       body.innerHTML='<tr><td colspan="6">'+(list.length?vt('Không tìm thấy máy chủ phù hợp.','No matching servers.'):vt('Chưa có máy chủ.','No servers yet.'))+'</td></tr>';
     }
-    const icon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4h16v6H4z M4 14h16v6H4z M7 7h.01 M7 17h.01"/></svg>';
     const badge=(t,c)=>'<span class="badge '+c+'">'+t+'</span>';
     slice.forEach((m,idx)=>{
       const tr=document.createElement('tr');
+      const os=hostOsMeta(m);
       const ipLabel=m.host||(m.mongo_endpoint?m.mongo_endpoint.replace(/:\d+$/,''):'');
       const clusterLabel=m.profile_id?(clusterNames.get(m.profile_id)||vt('Thuộc cụm MongoDB','In a MongoDB cluster')):vt('Chưa liên kết cụm','Unlinked');
-      tr.innerHTML='<td><input type="checkbox" class="srv-pick" value="'+escapeHTML(m.id)+'" '+(selectedIds.has(m.id)?'checked':'')+'></td><td class="row-number">'+(start+idx+1)+'</td><td><div class="host-cell"><span class="server-icon">'+icon+'</span><div><strong>'+escapeHTML(m.name)+'</strong>'+(ipLabel?'<small class="mongo-address">'+escapeHTML(ipLabel)+'</small>':'')+'<small>'+escapeHTML(clusterLabel)+'</small></div></div></td><td>'+badge(m.mode==='ssh'?'SSH':'LOCAL','dark')+' '+(m.mode==='ssh'?'<span class="mono ssh-address">'+escapeHTML(m.user+'@'+(m.host.includes(':')?'['+m.host+']':m.host)+':'+m.port)+'</span>':'')+'</td><td>'+(m.mode==='local'?'—':m.ssh_auth==='password'?vt('Mật khẩu SSH','SSH password')+(m.has_ssh_password?' ✓':''):'SSH key / Agent')+'</td><td><div class="actions"></div></td>';
+      tr.innerHTML='<td><input type="checkbox" class="srv-pick" value="'+escapeHTML(m.id)+'" '+(selectedIds.has(m.id)?'checked':'')+'></td><td class="row-number">'+(start+idx+1)+'</td><td><div class="host-cell"><span class="sftp-os-badge" style="color:'+os.color+';background:'+os.bg+'" title="'+escapeHTML(os.label)+'">'+os.svg+'</span><div><strong>'+escapeHTML(m.name)+'</strong>'+(ipLabel?'<small class="mongo-address">'+escapeHTML(ipLabel)+'</small>':'')+'<small>'+escapeHTML(os.label+' · '+clusterLabel)+'</small></div></div></td><td>'+badge(m.mode==='ssh'?'SSH':'LOCAL','dark')+' '+(m.mode==='ssh'?'<span class="mono ssh-address">'+escapeHTML(m.user+'@'+(m.host.includes(':')?'['+m.host+']':m.host)+':'+m.port)+'</span>':'')+'</td><td>'+(m.mode==='local'?'—':m.ssh_auth==='password'?vt('Mật khẩu SSH','SSH password')+(m.has_ssh_password?' ✓':''):'SSH key / Agent')+'</td><td><div class="actions"></div></td>';
       const act=tr.querySelector('.actions');
       const mk=(text,tone,fn)=>{const b=document.createElement('button');b.type='button';b.className='button small';b.dataset.tone=tone;b.textContent=text;b.onclick=fn;act.append(b);};
       mk(vt('Tổng quan','Overview'),'info',()=>{$('#hosts').value=m.id;localStorage.setItem('vps-selected-machine',m.id);location.hash='overview';});

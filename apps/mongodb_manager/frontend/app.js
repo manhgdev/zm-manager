@@ -24,6 +24,7 @@ const paths = {
   book:'M12 5c-3-2-7-2-10-1v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-3-1-7-1-10 1z M12 5v15',
   trash:'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',
   copy:'M9 9h11v11H9z M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1',
+  edit:'M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name] || paths.grid}"/></svg>`;
 const nav = [
@@ -247,7 +248,7 @@ function replicaMemberActions(member){
 }
 function memberTable(s,full=false){
   if(!s?.members.length)return empty(uiText("Chưa đọc được thành viên"),uiText("Kiểm tra kết nối và quyền xem replica set."),'','');
-  return table([uiText("THÀNH VIÊN"),uiText("VAI TRÒ"),uiText("TRẠNG THÁI"),uiText("ĐỘ TRỄ"),'VOTES / PRIORITY',full?uiText("THAO TÁC"):'UPTIME'],s.members.map((m,i)=>`<tr><td><div class="host-cell"><span class="server-icon">${icon('server')}</span><div><strong>${memberLabel(m,demo?`mongo-0${i+1}`:`Member ${m.id}`)}</strong><small class="mongo-address"><a href="#machines?member=${encodeURIComponent(m.host)}">${esc(m.host)}</a></small></div></div></td><td>${memberBadge(m.state)}</td><td><span class="legend"><span class="dot ${m.health?'green':''}"></span>${m.health?'Healthy':uiText("Không reachable")}</span></td><td class="mono">${m.lag==null?'—':`${m.lag} s`}</td><td class="mono">${m.votes} / ${m.priority}</td><td>${full?replicaMemberActions(m):`${Math.floor(m.uptime/86400)} ${uiText("ngày")}`}</td></tr>`));
+  return table([uiText("THÀNH VIÊN"),uiText("VAI TRÒ"),uiText("TRẠNG THÁI"),uiText("ĐỘ TRỄ"),'VOTES / PRIORITY',full?uiText("THAO TÁC"):'UPTIME'],s.members.map((m,i)=>`<tr data-node="${esc(m.host)}" tabindex="-1"><td><div class="host-cell"><span class="server-icon">${icon('server')}</span><div><strong>${memberLabel(m,demo?`mongo-0${i+1}`:`Member ${m.id}`)}</strong><small class="mongo-address"><a href="#machines?member=${encodeURIComponent(m.host)}">${esc(m.host)}</a></small></div></div></td><td>${memberBadge(m.state)}</td><td><span class="legend"><span class="dot ${m.health?'green':''}"></span>${m.health?'Healthy':uiText("Không reachable")}</span></td><td class="mono">${m.lag==null?'—':`${m.lag} s`}</td><td class="mono">${m.votes} / ${m.priority}</td><td>${full?replicaMemberActions(m):`${Math.floor(m.uptime/86400)} ${uiText("ngày")}`}</td></tr>`));
 }
 function overview(){
   const p=profile(),s=currentStatus;
@@ -273,7 +274,7 @@ function overview(){
 function quickActions(){if(profile())return `<div class="section-title"><h2>${uiText("Thao tác trong cụm")}</h2></div><div class="button-row cluster-actions">${button(uiText("Thêm Secondary"),'node-add','plus')}${button(uiText("Tạo backup"),'backup-new','backup')}${button(uiText("Kiểm tra kết nối"),'diagnose','pulse')}${button(uiText("Nhật ký VPS"),'logs','terminal')}</div>`;return `<div class="section-title"><h2>${uiText("Thao tác nhanh")}</h2><span class="page-number">WORKSPACE TOOLS</span></div><div class="quick-grid"><button class="quick-card" data-act="provision"><span class="quick-icon">${icon('server')}</span><span><strong>${uiText("Cài đặt MongoDB")}</strong><small>${uiText("Chuẩn bị VPS và tạo replica set")}</small></span><span class="quick-arrow">↗</span></button><button class="quick-card" data-act="backup-new"><span class="quick-icon">${icon('backup')}</span><span><strong>${uiText("Tạo bản backup")}</strong><small>${uiText("Lưu lại dữ liệu của cụm")}</small></span><span class="quick-arrow">↗</span></button><button class="quick-card" data-act="diagnose"><span class="quick-icon">${icon('pulse')}</span><span><strong>${uiText("Kiểm tra kết nối")}</strong><small>${uiText("Chẩn đoán các node từ máy quản trị")}</small></span><span class="quick-arrow">↗</span></button></div><div class="section-title"></div>`;}
 function activityList(list){return `<div class="activity">${list.map(j=>`<div class="activity-row"><span class="activity-icon">${icon(j.status==='succeeded'?'check':'clock')}</span><div class="activity-text"><button class="text-button" data-act="job-open" data-id="${esc(j.id)}">${esc(j.label)}</button><small>${esc(j.target)}</small></div><span class="activity-time">${formatDate(j.created_at)}</span>${jobBadge(j)}</div>`).join('')}</div>`;}
 function clustersPage(){
- return heading(uiText("Các cụm MongoDB"),uiText("Thêm, sửa kết nối hoặc xóa hồ sơ cụm khỏi ứng dụng."),button(uiText("SSH cho tất cả các cụm"),'ssh-bulk')+button(uiText("Thêm cụm"),'profile-new','plus','primary'))+onboardingCards()+panel(uiText("Danh sách cụm"),profiles().length?table([uiText("TÊN CỤM"),'REPLICA SET','SEED / MEMBER',uiText("THAO TÁC")],profiles().map(p=>`<tr><td><strong>${esc(p.name)}</strong></td><td>${esc(p.replica_set||'Standalone')}</td><td class="mono">${p.seeds.map(esc).join('<br>')}</td><td><div class="actions">${button(uiText("Mở"),'profile-open','','small',`data-id="${esc(p.id)}"`)}${button(uiText("Sửa"),'profile-edit','','small',`data-id="${esc(p.id)}"`)}${button(uiText("Xóa"),'profile-delete','trash','small danger',`data-id="${esc(p.id)}"`)}</div></td></tr>`)):empty(uiText("Chưa có cụm"),uiText("Bấm Thêm cụm rồi nhập seed và tài khoản MongoDB.")))+`<div class="callout neutral">${uiText("Xóa hồ sơ chỉ bỏ kết nối khỏi ứng dụng. Dữ liệu, user MongoDB và replica set trên VPS vẫn giữ nguyên.")}</div>`;
+ return heading(uiText("Các cụm MongoDB"),uiText("Thêm, sửa kết nối hoặc xóa hồ sơ cụm khỏi ứng dụng."),button(uiText("SSH cho tất cả các cụm"),'ssh-bulk','edit')+button(uiText("Thêm cụm"),'profile-new','plus','primary'))+onboardingCards()+panel(uiText("Danh sách cụm"),profiles().length?table([uiText("TÊN CỤM"),'REPLICA SET','SEED / MEMBER',uiText("THAO TÁC")],profiles().map(p=>`<tr><td><strong>${esc(p.name)}</strong></td><td>${esc(p.replica_set||'Standalone')}</td><td class="mono">${p.seeds.map(esc).join('<br>')}</td><td><div class="actions">${button(uiText("Mở"),'profile-open','external','small',`data-id="${esc(p.id)}"`)}${button(uiText("Sửa"),'profile-edit','edit','small',`data-id="${esc(p.id)}"`)}${button(uiText("Xóa"),'profile-delete','trash','small danger',`data-id="${esc(p.id)}"`)}</div></td></tr>`)):empty(uiText("Chưa có cụm"),uiText("Bấm Thêm cụm rồi nhập seed và tài khoản MongoDB.")))+`<div class="callout neutral">${uiText("Xóa hồ sơ chỉ bỏ kết nối khỏi ứng dụng. Dữ liệu, user MongoDB và replica set trên VPS vẫn giữ nguyên.")}</div>`;
 }
 const hostnameBatches=new Set();
 function workspaceSSHHosts(){return machines().filter(m=>m.mode==='ssh'&&(m.profile_id||'')===(profile()?.id||''));}
@@ -296,7 +297,7 @@ function machinePage(){
  const pageItems=filteredLinked.slice(start,start+mongoServerPageSize);
  const rows=pageItems.map((m,index)=>{
    const member=findMember(m);
-   return `<tr data-node="${esc(m.mongo_endpoint)}" tabindex="-1"><td class="row-number">${start+index+1}</td><td><div class="host-cell"><span class="server-icon">${icon('server')}</span><div><strong>${member?.id!=null?memberLabel(member,m.name):esc(m.name)}</strong>${m.mongo_endpoint?`<small class="mongo-address">${esc(m.mongo_endpoint)}</small>`:''}${member?.state?memberBadge(member.state):''}</div></div></td><td>${badge(m.mode==='ssh'?'SSH':'LOCAL','dark')} ${m.mode==='ssh'?`<span class="mono ssh-address">${esc(m.user)}@${esc(m.host.includes(':')?'['+m.host+']':m.host)}:${esc(m.port)}</span>`:''}</td><td class="mono">${esc(m.service)}<small>${esc(profiles().find(p=>p.id===m.profile_id)?.name||uiText("Chưa liên kết cụm"))}</small></td><td><div class="actions">${!member&&profile()&&currentStatus&&m.mode==='ssh'?button(uiText("Thêm làm Secondary"),'join-fresh','plus','small',`data-id="${esc(m.id)}"`):''}${button(uiText("Kiểm tra"),'preflight','pulse','small',`data-id="${esc(m.id)}"`)}${button(uiText("Dịch vụ"),'service','','small',`data-id="${esc(m.id)}"`)}${button(dataLabel('Nhật ký','Logs'),'logs','terminal','small',`data-id="${esc(m.id)}"`)}${button(uiText("Sửa"),'machine-edit','','small',`data-id="${esc(m.id)}"`)}${button(uiText("Xoá"),'machine-delete','trash','small danger',`data-id="${esc(m.id)}"`)}</div></td></tr>`;
+   return `<tr data-node="${esc(m.mongo_endpoint)}" tabindex="-1"><td class="row-number">${start+index+1}</td><td><div class="host-cell">${hostOsBadge(m)}<div><strong>${member?.id!=null?memberLabel(member,m.name):esc(m.name)}</strong>${m.mongo_endpoint?`<small class="mongo-address">${esc(m.mongo_endpoint)}</small>`:''}${member?.state?memberBadge(member.state):''}</div></div></td><td>${badge(m.mode==='ssh'?'SSH':'LOCAL','dark')} ${m.mode==='ssh'?`<span class="mono ssh-address">${esc(m.user)}@${esc(m.host.includes(':')?'['+m.host+']':m.host)}:${esc(m.port)}</span>`:''}</td><td class="mono">${esc(m.service)}<small>${esc(profiles().find(p=>p.id===m.profile_id)?.name||uiText("Chưa liên kết cụm"))}</small></td><td><div class="actions">${!member&&profile()&&currentStatus&&m.mode==='ssh'?button('Secondary','join-fresh','plus','small',`data-id="${esc(m.id)}" title="${esc(uiText("Thêm làm Secondary"))}"`):''}${button(uiText("Kiểm tra"),'preflight','pulse','small',`data-id="${esc(m.id)}"`)}${button(uiText("Dịch vụ"),'service','settings','small',`data-id="${esc(m.id)}"`)}${button(dataLabel('Nhật ký','Logs'),'logs','terminal','small',`data-id="${esc(m.id)}"`)}${button(uiText("Sửa"),'machine-edit','edit','small',`data-id="${esc(m.id)}"`)}${button(uiText("Xoá"),'machine-delete','trash','small danger',`data-id="${esc(m.id)}"`)}</div></td></tr>`;
  });
  const discovered=[];
  const sortedMembers=[...members].sort((a,b)=>((a.state==='PRIMARY'?0:1)-(b.state==='PRIMARY'?0:1))||String(profile()?.member_hostnames?.[a.host]||a.host||'').localeCompare(String(profile()?.member_hostnames?.[b.host]||b.host||''),undefined,{numeric:true,sensitivity:'base'}));
@@ -488,7 +489,7 @@ document.addEventListener('submit',async event=>{
  }catch(error){formError(error);}finally{submit.disabled=false;}
 });
 function settingsPage(){const p=profile();const usersBtn=currentAuth?.can_manage_users?button(dataLabel('Quản lý người dùng →','Manage users →'),'manage-users','users','small','data-tone="info"'):'';return heading(uiText("Cấu hình workspace"),uiText("Thông tin kết nối và các thiết lập của cụm đang chọn."),button(uiText("Chỉnh kết nối"),'profile-edit','settings','primary'))+(demo?'':panel(dataLabel('Tài khoản & Lưu trữ','Account & Storage'),'',dataLabel('Tài khoản đăng nhập, phân quyền người dùng và chế độ lưu trữ.','Web login, user roles, and data storage.'),`<div class="actions">${usersBtn}${button(dataLabel('Lưu trữ dữ liệu (SQLite / MongoDB)','Data Storage (SQLite / MongoDB)'),'storage-settings','db','small','data-tone="info"')}${button(dataLabel('Tài khoản của tôi','My account'),'manager-admin','settings','small','data-tone="configure"')}</div>`))+sshSettingsPanel()+panel(uiText("Hồ sơ MongoDB"),p?`<div class="panel-body">${[[uiText("Tên cụm"),p.name],['Seed list',p.seeds.join(', ')],['Replica set',p.replica_set||'Standalone'],['Username',p.username||uiText("Không dùng")],['Auth database',p.auth_db],['TLS',p.tls?uiText("Bật"):uiText("Tắt")]].map(([k,v])=>`<div class="key-value"><span>${k}</span><strong>${esc(v)}</strong></div>`).join('')}<div class="section-title"></div><div class="actions">${button(uiText("Chỉnh kết nối"),'profile-edit','settings','primary')}${button(uiText("Chuỗi kết nối"),'connection','external')}${button(uiText("Xóa hồ sơ"),'profile-delete','trash','danger')}</div></div>`:empty(uiText("Chưa chọn cụm"),uiText("Tạo hồ sơ kết nối trước khi cấu hình.")))+`<div class="callout neutral">${uiText("Hồ sơ và mật khẩu được mã hóa trên máy quản trị. Khóa mã hóa nằm cùng thư mục dữ liệu, chỉ tài khoản hệ điều hành hiện tại có quyền đọc. SSH hỗ trợ mật khẩu hoặc key/agent của tài khoản chạy ứng dụng.")}</div>`;}
-function diagnosticsPage(){return heading(uiText("Chẩn đoán & nâng cấp"),uiText("Kiểm tra kết nối MongoDB, môi trường máy chủ và nâng cấp phiên bản."),`<a class="button" data-tone="configure" href="#upgrade">${icon('arrow')}${uiText("Phiên bản & nâng cấp")}</a>`+button(uiText("Kiểm tra kết nối"),'diagnose','pulse','primary'))+`<div class="cards">${feature(uiText("Kết nối các node"),uiText("Kết nối trực tiếp từng seed, xác thực và đọc vai trò từ máy quản trị."),'cluster','diagnose',uiText("Chạy chẩn đoán"))}${feature(uiText("Môi trường VPS"),uiText("Kiểm tra Ubuntu, CPU, kernel, đĩa, package và service qua SSH."),'server','preflight',uiText("Kiểm tra máy"))}${feature(uiText("Nhật ký MongoDB"),uiText("Xem journal của service để xác định lỗi startup, quyền hoặc port."),'terminal','logs',uiText("Đọc nhật ký"))}</div><div class="section-title"><h2>${uiText("Kết quả kiểm tra")}</h2></div><div id="query-result">${empty(uiText("Sẵn sàng kiểm tra"),uiText("Chọn một phép kiểm tra phía trên. Các bước chẩn đoán chỉ đọc thông tin."),'','','pulse')}</div>`;}
+function diagnosticsPage(){const upgradeCard=`<article class="feature-card"><span class="quick-icon">${icon('arrow')}</span><h2>${uiText("Phiên bản & nâng cấp")}</h2><p>${uiText("Kiểm tra tương thích Ubuntu, MongoDB và nâng cấp phiên bản an toàn.")}</p><a class="button" data-tone="configure" href="#upgrade">${icon('arrow')}${uiText("Mở nâng cấp")}</a></article>`;return heading(uiText("Chẩn đoán & nâng cấp"),uiText("Kiểm tra kết nối MongoDB, môi trường máy chủ và nâng cấp phiên bản."),`<a class="button" data-tone="configure" href="#upgrade">${icon('arrow')}${uiText("Phiên bản & nâng cấp")}</a>`+button(uiText("Kiểm tra kết nối"),'diagnose','pulse','primary'))+`<div class="cards diag-cards">${feature(uiText("Kết nối các node"),uiText("Kết nối trực tiếp từng seed, xác thực và đọc vai trò từ máy quản trị."),'cluster','diagnose',uiText("Chạy chẩn đoán"))}${feature(uiText("Môi trường VPS"),uiText("Kiểm tra Ubuntu, CPU, kernel, đĩa, package và service qua SSH."),'server','preflight',uiText("Kiểm tra máy"))}${feature(uiText("Nhật ký MongoDB"),uiText("Xem journal của service để xác định lỗi startup, quyền hoặc port."),'terminal','logs',uiText("Đọc nhật ký"))}${upgradeCard}</div><div class="section-title"><h2>${uiText("Kết quả kiểm tra")}</h2></div><div id="query-result">${empty(uiText("Sẵn sàng kiểm tra"),uiText("Chọn một phép kiểm tra phía trên. Các bước chẩn đoán chỉ đọc thông tin."),'','','pulse')}</div>`;}
 function hostCompatibilityPanel(){
   const hosts=machines().filter(m=>(m.profile_id||'')===(profile()?.id||''));
   if(!hosts.length)return panel('Ubuntu',empty(dataLabel('Chưa có máy để kiểm tra','No hosts to inspect'),'', 'machine-new',uiText('Thêm máy')));
@@ -643,7 +644,7 @@ async function render(){
       }
     }
     if(currentRoute==='upgrade')loadCompatibility();
-    if(currentRoute==='machines'){
+    if(currentRoute==='machines'||currentRoute==='replica'){
       const endpoint=new URLSearchParams(location.hash.split('?')[1]).get('member');
       const row=Array.from(document.querySelectorAll('tr[data-node]')).find(r=>r.dataset.node===endpoint);
       if(row){
@@ -687,7 +688,31 @@ function confirmProfileDeletion(name,machineId){
     api('/machines/'+machineId+'/delete-check').then(result=>{
       status.textContent=name+' · '+result.service+' · '+dataLabel('Đã dừng. Manager sẽ kiểm tra lại khi xác nhận xóa.','Stopped. Manager will check again on confirmation.');
       if(dialog.open)submit.disabled=false;
-    }).catch(error=>{status.textContent=error.message;status.setAttribute('role','alert');});
+    }).catch(error=>{
+      status.textContent=error.message;
+      status.setAttribute('role','alert');
+      const m=machines().find(x=>x.id===machineId);
+      if(dialog.open&&(m?.mongo_endpoint||m?.profile_id||/replica set/i.test(error.message||''))){
+        const go=document.createElement('button');
+        go.type='button';
+        go.className='button';
+        go.dataset.tone='configure';
+        go.innerHTML=icon('replica')+esc(dataLabel('Mở Replica Set','Open Replica Set'))+' →';
+        go.onclick=async()=>{
+          if(m?.profile_id&&m.profile_id!==selected){
+            selected=m.profile_id;
+            localStorage.setItem('mongo-manager-profile',selected);
+            currentStatus=null;
+          }
+          dialog.close('cancel');
+          if($('#modal').open)$('#modal').close();
+          const q=m?.mongo_endpoint?('?member='+encodeURIComponent(m.mongo_endpoint)):'';
+          location.hash='replica'+q;
+          await render();
+        };
+        dialog.querySelector('.modal-footer').prepend(go);
+      }
+    });
   }
   document.body.append(dialog);
   return new Promise(resolve=>{
@@ -1219,7 +1244,7 @@ function showJob(job){
     }
     timing='<div class="review-params">'+rows.map(([key,val])=>`<div class="review-row"><span>${esc(key)}</span><strong>${esc(val)}</strong></div>`).join('')+'</div>';
   }
-  let footer=button(uiText('Đóng'),'modal-close');
+  let footer=button(dataLabel('Sao chép','Copy'),'job-copy','copy','',`data-id="${esc(job.id)}"`)+button(uiText('Đóng'),'modal-close');
   if(job.action==='preflight'&&job.status==='failed'&&job.error?.includes('Chưa có khóa của'))footer+=sshKeyButton(job.machine_id);
   if(job.action==='ubuntu_upgrade'&&!running){
     const action=job.status==='failed'?'ubuntu-verify':'ubuntu-recheck';
@@ -1557,7 +1582,7 @@ document.addEventListener('click',async event=>{
       const checkedIds=new Set();
       const clusterOpts=sel=>`<option value="" ${!sel?'selected':''}>${esc(dataLabel('Độc lập (không thuộc cụm)','Standalone (unlinked)'))}</option>`+profiles().map(p=>`<option value="${esc(p.id)}" ${p.id===sel?'selected':''}>${esc(p.name)}</option>`).join('');
       const filterOpts=`<option value="__all__">${esc(dataLabel('Tất cả trạng thái','All servers'))}</option><option value="">${esc(dataLabel('Chỉ máy độc lập','Standalone only'))}</option>`+profiles().map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
-      modal(dataLabel('Gán / đổi / gỡ cụm cho máy chủ','Assign, change or unlink cluster'),`<form id="cluster-assign-form"><div class="modal-body"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input class="search-box" type="search" id="cluster-assign-find" style="flex:1;min-width:180px;max-width:none" placeholder="${esc(dataLabel('Tìm máy chủ, IP…','Find server, IP…'))}"><select id="cluster-assign-filter" style="padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:#fff">${filterOpts}</select></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;padding:8px 10px;background:#f7faf8;border:1px solid var(--line);border-radius:8px"><button type="button" class="button small" id="ca-pick-all">${esc(dataLabel('Chọn tất cả','Select all'))}</button><button type="button" class="button small" id="ca-pick-none">${esc(dataLabel('Bỏ chọn','Clear'))}</button><select id="ca-batch-target" style="flex:1;min-width:160px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff">${clusterOpts(cur)}</select><button type="button" class="button small" data-tone="configure" id="ca-batch-apply">${esc(dataLabel('Gán các máy đã tick','Apply to checked'))}</button></div><small id="cluster-assign-meta" style="display:block;margin-top:6px;color:var(--muted)"></small><div id="cluster-assign-list" style="margin-top:6px;max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px"></div><div id="form-error"></div></div><div class="modal-footer">${button(uiText("Hủy"),'modal-close')}<button class="button primary" type="submit">${icon('check')}${uiText("Xác nhận")}</button></div></form>`);
+      modal(dataLabel('Gán / đổi / gỡ cụm cho máy chủ','Assign, change or unlink cluster'),`<form id="cluster-assign-form"><div class="modal-body"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input class="search-box" type="search" id="cluster-assign-find" style="flex:1;min-width:180px;max-width:none;height:34px;padding:0 11px;font-size:11.5px;border-radius:7px" placeholder="${esc(dataLabel('Tìm máy chủ, IP…','Find server, IP…'))}"><select id="cluster-assign-filter" style="height:34px;padding:0 10px;font-size:11.5px;border:1px solid var(--line);border-radius:7px;background:#fff">${filterOpts}</select></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;padding:8px 10px;background:#f7faf8;border:1px solid var(--line);border-radius:8px"><button type="button" class="button small" style="height:30px;min-height:30px" id="ca-pick-all">${esc(dataLabel('Chọn tất cả','Select all'))}</button><button type="button" class="button small" style="height:30px;min-height:30px" id="ca-pick-none">${esc(dataLabel('Bỏ chọn','Clear'))}</button><select id="ca-batch-target" style="flex:1;min-width:160px;height:30px;padding:0 10px;font-size:11px;border:1px solid var(--line);border-radius:7px;background:#fff">${clusterOpts(cur)}</select><button type="button" class="button small" style="height:30px;min-height:30px" data-tone="configure" id="ca-batch-apply">${esc(dataLabel('Gán các máy đã tick','Apply to checked'))}</button></div><small id="cluster-assign-meta" style="display:block;margin-top:6px;color:var(--muted)"></small><div id="cluster-assign-list" style="margin-top:6px;max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px"></div><div id="form-error"></div></div><div class="modal-footer">${button(uiText("Hủy"),'modal-close')}<button class="button primary" type="submit">${icon('check')}${uiText("Xác nhận")}</button></div></form>`);
       const listBox=$('#cluster-assign-list'),metaBox=$('#cluster-assign-meta'),findBox=$('#cluster-assign-find'),filterBox=$('#cluster-assign-filter');
       const getMatched=()=>{
         const q=(findBox.value||'').toLowerCase().trim(),f=filterBox.value;
@@ -1646,6 +1671,18 @@ document.addEventListener('click',async event=>{
       modal(uiText("Bắt đầu sử dụng"),`<div class="modal-body"><ol class="step-list"><li><strong>${uiText("Kết nối MongoDB đang chạy")}</strong>${uiText("Thêm hồ sơ với seed, replica set và tài khoản có đủ quyền. Không cần SSH để xem cụm hoặc quản lý user.")}</li><li><strong>${uiText("Quản lý VPS")}</strong>${uiText("Thêm máy SSH bằng mật khẩu hoặc key/agent. Kiểm tra known_hosts và sudo -n trước; chạy Kiểm tra môi trường.")}</li><li><strong>${uiText("Cài một VPS mới")}</strong>${uiText("Cài package trước, sau đó tạo replica set một node. Setup thành công sẽ tạo hồ sơ kết nối tự động.")}</li><li><strong>${uiText("Theo dõi tác vụ")}</strong>${uiText("Xem trước đích, xác nhận rồi chạy. Mở Lịch sử tác vụ để xem tiến độ và kết quả.")}</li></ol><div class="section-title"></div><div class="callout neutral">${uiText("Web lắng nghe trên localhost. Nếu chạy trên VPS, dùng SSH tunnel:")}<br><code>ssh -L 8765:127.0.0.1:8765 user@vps</code></div></div>`,button(uiText("Đã hiểu"),'modal-close'));return;
     }
     if(act==='job-open'){await openJob(target.dataset.id);return;}
+    if(act==='job-copy'){
+      const job=jobs().find(j=>j.id===target.dataset.id);
+      const pres=[...$('#modal .modal-body').querySelectorAll('pre')];
+      const raw=job?.result?.log||(job?.result?(typeof job.result==='string'?job.result:JSON.stringify(job.result,null,2)):pres.map(p=>p.textContent).join('\n\n'));
+      if(raw){
+        await navigator.clipboard?.writeText(raw);
+        const prev=target.innerHTML;
+        target.textContent='✓ '+dataLabel('Đã sao chép','Copied');
+        setTimeout(()=>{if(target.isConnected)target.innerHTML=prev;},2000);
+      }
+      return;
+    }
     if(act==='diagnose'){target.disabled=true;await runDiagnostics();return;}
     if(act==='collections'){await openDataExplorer(target.dataset.db);return;}
     if(['member-remove','member-convert','step-down'].includes(act)){

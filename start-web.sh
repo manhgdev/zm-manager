@@ -80,4 +80,4 @@ then
 fi
 echo 'MongoDB Manager: http://127.0.0.1:8765'
 echo 'Chỉ lắng nghe trên máy này. Ctrl+C để dừng.'
-exec .venv/bin/python -m uvicorn gateway.app:app --host 127.0.0.1 --port 8765 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1,::1 --timeout-graceful-shutdown 5
+exec .venv/bin/python -m uvicorn gateway.app:app --host 127.0.0.1 --port 8765 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1,::1 --timeout-graceful-shutdown 5 --reload --reload-dir apps --reload-dir shared --reload-dir gateway --reload-include '*.py' --reload-include '*.html' --reload-include '*.js' --reload-include '*.css'

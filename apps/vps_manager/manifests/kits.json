@@ -50,14 +50,28 @@
     "node-lts",
     "bun",
     "yarn",
+    "pnpm",
     "pm2",
     "pm2-startup",
     "pm2-logrotate",
     "fast-cli"
   ],
+  "PHP": [
+    "php-fpm",
+    "composer"
+  ],
   "Go": [
     "golang-go",
     "go-backports"
+  ],
+  "Rust & Ngôn ngữ khác": [
+    "rust",
+    "deno",
+    "openjdk",
+    "maven",
+    "gradle",
+    "dotnet-sdk",
+    "bundler"
   ],
   "Media": [
     "ffmpeg",

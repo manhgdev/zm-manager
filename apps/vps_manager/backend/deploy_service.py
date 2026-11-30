@@ -1,0 +1,230 @@
+"""Shared helpers for normalizing, redacting, and orchestrating Deploy & Web Apps."""
+from __future__ import annotations
+
+import posixpath
+import re
+from typing import Iterable
+from uuid import uuid4
+
+from . import deploy_worker
+
+DOMAIN_RE = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
+
+
+def count_env_vars(env_content: str) -> int:
+    count = 0
+    for raw in (env_content or "").splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#") and "=" in line:
+            count += 1
+    return count
+
+
+def make_service_name(name: str, app_id: str) -> str:
+    slug = re.sub(r"[^a-z0-9-]+", "-", (name or "app").lower()).strip("-")[:32] or "app"
+    suffix = re.sub(r"[^a-z0-9]+", "", (app_id or "").lower())[:6] or uuid4().hex[:6]
+    candidate = f"zm-app-{slug}-{suffix}"
+    return candidate[:60]
+
+
+def public_app_record(record: dict) -> dict:
+    """Strip secrets (`git_token`, `env_content`) before returning an app record to the UI."""
+    out = {k: v for k, v in record.items() if k not in {"git_token", "env_content"}}
+    out["has_git_token"] = bool(record.get("git_token"))
+    out["env_count"] = count_env_vars(record.get("env_content") or "")
+    return out
+
+
+def required_catalog_packages(app_cfg: dict, catalog_keys: Iterable[str]) -> list[str]:
+    """Compute Software Center catalog package IDs needed for an app deployment."""
+    available = set(catalog_keys)
+    needed: list[str] = []
+
+    def add(pkg_id: str) -> None:
+        if pkg_id in available and pkg_id not in needed:
+            needed.append(pkg_id)
+
+    if app_cfg.get("source_type") == "git":
+        add("git")
+    elif app_cfg.get("source_type") == "upload" and str(app_cfg.get("upload_id") or "").lower().endswith(".zip"):
+        add("unzip")
+
+    pm = app_cfg.get("package_manager") or "none"
+    pm_map = {
+        "npm": ["node-lts"],
+        "yarn": ["yarn"],
+        "pnpm": ["pnpm"],
+        "bun": ["bun"],
+        "pip": ["python-env"],
+        "composer": ["composer"],
+        "go": ["golang-go"],
+        "cargo": ["rust"],
+        "deno": ["deno"],
+        "maven": ["maven"],
+        "gradle": ["gradle"],
+        "dotnet": ["dotnet-sdk"],
+        "bundler": ["bundler"],
+    }
+    for pkg in pm_map.get(pm, []):
+        add(pkg)
+
+    if app_cfg.get("project_type") == "php":
+        add("php-fpm")
+        if pm == "composer":
+            add("composer")
+
+    rt = app_cfg.get("runtime_mode") or "none"
+    if rt == "pm2":
+        add("pm2")
+        add("pm2-startup")
+    elif rt in {"dockerfile", "docker_compose"}:
+        add("docker-engine")
+        add("docker-service")
+        add("docker-compose")
+
+    if (app_cfg.get("nginx_domain") or "").strip():
+        add("nginx")
+        add("nginx-service")
+
+    return needed
+
+
+def normalize_app_fields(body_dict: dict, existing: dict | None, app_id: str, machine: dict) -> dict:
+    """Validate and merge incoming DeployAppBody values with an existing app record."""
+    target_dir = str(deploy_worker.validate_target_dir(body_dict.get("target_dir") or ""))
+    source_type = body_dict.get("source_type") or "git"
+    if source_type == "git":
+        deploy_worker.validate_git_url(body_dict.get("git_url") or "")
+        deploy_worker.validate_branch(body_dict.get("git_branch") or "")
+    elif source_type == "upload" and not body_dict.get("upload_id"):
+        if not existing:
+            raise ValueError("Hãy tải lên tệp nén hoặc thư mục mã nguồn trước khi deploy.")
+
+    raw_domain = (body_dict.get("nginx_domain") or "").strip().lower()
+    if raw_domain and not DOMAIN_RE.fullmatch(raw_domain):
+        raise ValueError("Tên miền Nginx không hợp lệ.")
+    extra_names = []
+    for item in body_dict.get("nginx_names") or []:
+        clean = str(item or "").strip().lower()
+        if not clean:
+            continue
+        if not DOMAIN_RE.fullmatch(clean.removeprefix("*.")):
+            raise ValueError(f"Domain phụ không hợp lệ: {clean}")
+        if clean != raw_domain and clean not in extra_names:
+            extra_names.append(clean)
+
+    run_user = (body_dict.get("run_user") or "").strip()
+    if run_user and not deploy_worker.USERNAME_RE.fullmatch(run_user):
+        raise ValueError("Tên tài khoản Linux không hợp lệ.")
+
+    output_dir = deploy_worker.validate_relative_path(body_dict.get("output_dir") or ".", ".")
+    dockerfile_path = deploy_worker.validate_relative_path(body_dict.get("dockerfile_path") or "Dockerfile", "Dockerfile")
+    compose_file = deploy_worker.validate_relative_path(body_dict.get("compose_file") or "compose.yaml", "compose.yaml")
+
+    git_token = body_dict.get("git_token")
+    if git_token is None:
+        git_token = (existing or {}).get("git_token", "")
+
+    env_content = body_dict.get("env_content")
+    if env_content is None:
+        env_content = (existing or {}).get("env_content", "")
+
+    service_name = (existing or {}).get("service_name") or ""
+    if not deploy_worker.SERVICE_NAME_RE.fullmatch(service_name):
+        service_name = make_service_name(body_dict.get("name") or "app", app_id)
+
+    preserve = []
+    for item in body_dict.get("preserve_paths") or [".env"]:
+        rel = deploy_worker.validate_relative_path(str(item), "")
+        if rel and rel != "." and rel not in preserve:
+            preserve.append(rel)
+    if ".env" not in preserve:
+        preserve.insert(0, ".env")
+
+    return {
+        "id": app_id,
+        "machine_id": machine["id"],
+        "name": (body_dict.get("name") or "").strip(),
+        "service_name": service_name,
+        "target_dir": target_dir,
+        "source_type": source_type,
+        "git_url": (body_dict.get("git_url") or "").strip(),
+        "git_branch": (body_dict.get("git_branch") or "").strip(),
+        "git_username": (body_dict.get("git_username") or "").strip(),
+        "git_token": git_token,
+        "shallow": bool(body_dict.get("shallow", True)),
+        "clean_git": bool(body_dict.get("clean_git", True)),
+        "upload_id": (body_dict.get("upload_id") or "").strip(),
+        "strip_root": bool(body_dict.get("strip_root", True)),
+        "clean_target": bool(body_dict.get("clean_target", False)),
+        "project_type": body_dict.get("project_type") or "node_ssr",
+        "package_manager": body_dict.get("package_manager") or "npm",
+        "runtime_mode": body_dict.get("runtime_mode") or "pm2",
+        "install_cmd": (body_dict.get("install_cmd") or "").strip(),
+        "build_cmd": (body_dict.get("build_cmd") or "").strip(),
+        "start_cmd": (body_dict.get("start_cmd") or "").strip(),
+        "output_dir": output_dir,
+        "dockerfile_path": dockerfile_path,
+        "compose_file": compose_file,
+        "docker_pull": bool(body_dict.get("docker_pull", False)),
+        "port": int(body_dict.get("port") or 3000),
+        "container_port": int(body_dict.get("container_port") or body_dict.get("port") or 3000),
+        "public_port": bool(body_dict.get("public_port", False)),
+        "run_user": run_user,
+        "env_content": env_content,
+        "preserve_paths": preserve,
+        "auto_install_tools": bool(body_dict.get("auto_install_tools", True)),
+        "nginx_domain": raw_domain,
+        "nginx_names": extra_names,
+        "open_firewall": bool(body_dict.get("open_firewall", False)),
+        "last_deploy_at": (existing or {}).get("last_deploy_at", ""),
+        "last_commit": (existing or {}).get("last_commit", ""),
+        "last_commit_message": (existing or {}).get("last_commit_message", ""),
+        "last_status": (existing or {}).get("last_status", ""),
+        "last_job_id": (existing or {}).get("last_job_id", ""),
+    }
+
+
+def build_nginx_site_spec(app_cfg: dict, deploy_result: dict, php_sockets: list[str] | None = None) -> dict:
+    """Build a website spec compatible with worker.create_websites for a deployed app."""
+    domain = (app_cfg.get("nginx_domain") or "").strip().lower()
+    names = list(app_cfg.get("nginx_names") or [])
+    ptype = app_cfg.get("project_type") or "node_ssr"
+    rt = app_cfg.get("runtime_mode") or "none"
+    target_dir = deploy_result.get("target_dir") or app_cfg.get("target_dir") or "/var/www/html"
+    rel_out = (app_cfg.get("output_dir") or ".").strip() or "."
+    serve_dir = target_dir if rel_out == "." else posixpath.join(target_dir, rel_out)
+
+    if rt == "none" and ptype in {"static", "spa", "php"}:
+        if ptype == "php":
+            sock = (php_sockets or ["/run/php/php-fpm.sock"])[0]
+            return {
+                "domain": domain,
+                "names": names,
+                "kind": "PHP",
+                "backend": f"unix:{sock}",
+                "directory": serve_dir,
+                "port": 80,
+                "gzip": True,
+                "save_dir": "sites-available",
+            }
+        return {
+            "domain": domain,
+            "names": names,
+            "kind": "spa" if ptype == "spa" else "static",
+            "directory": serve_dir,
+            "port": 80,
+            "gzip": True,
+            "save_dir": "sites-available",
+        }
+
+    port = int(app_cfg.get("port") or 3000)
+    return {
+        "domain": domain,
+        "names": names,
+        "kind": "proxy",
+        "backend": f"127.0.0.1:{port}",
+        "port": port,
+        "gzip": True,
+        "save_dir": "sites-available",
+    }

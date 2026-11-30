@@ -1,0 +1,1248 @@
+// Deploy & Web Apps management: Git clone/pull, archive/folder upload, auto-detect, build & runtime control.
+const DEPLOY_PRESETS = {
+  node_ssr: {
+    label: ['Node.js / Bun (API / SSR)', 'Node.js / Bun (API / SSR)'],
+    pm: 'npm',
+    runtime: 'pm2',
+    install: 'npm install',
+    build: 'npm run build',
+    start: 'npm run start',
+    output: '.',
+    port: 3000,
+    nginxKind: 'proxy',
+  },
+  spa: {
+    label: ['Frontend SPA (React / Vite / Vue)', 'Frontend SPA (React / Vite / Vue)'],
+    pm: 'npm',
+    runtime: 'none',
+    install: 'npm install',
+    build: 'npm run build',
+    start: '',
+    output: 'dist',
+    port: 3000,
+    nginxKind: 'spa',
+  },
+  static: {
+    label: ['Web tĩnh (HTML / CSS / JS)', 'Static Website (HTML / CSS / JS)'],
+    pm: 'none',
+    runtime: 'none',
+    install: '',
+    build: '',
+    start: '',
+    output: '.',
+    port: 80,
+    nginxKind: 'static',
+  },
+  web_dev: {
+    label: ['Web Dev Server (Hot Reload)', 'Web Dev Server (Hot Reload)'],
+    pm: 'npm',
+    runtime: 'systemd',
+    install: 'npm install',
+    build: '',
+    start: 'npm run dev -- --host 127.0.0.1 --port ${PORT:-5173}',
+    output: '.',
+    port: 5173,
+    nginxKind: 'proxy',
+  },
+  docker_compose: {
+    label: ['Docker Compose', 'Docker Compose'],
+    pm: 'none',
+    runtime: 'docker_compose',
+    install: '',
+    build: '',
+    start: '',
+    output: '.',
+    port: 3000,
+    nginxKind: 'proxy',
+  },
+  dockerfile: {
+    label: ['Dockerfile (Container)', 'Dockerfile (Container)'],
+    pm: 'none',
+    runtime: 'dockerfile',
+    install: '',
+    build: '',
+    start: '',
+    output: '.',
+    port: 3000,
+    nginxKind: 'proxy',
+  },
+  python: {
+    label: ['Python Web (FastAPI / Django / Flask)', 'Python Web (FastAPI / Django / Flask)'],
+    pm: 'pip',
+    runtime: 'systemd',
+    install: '.venv/bin/pip install -r requirements.txt',
+    build: '',
+    start: '.venv/bin/uvicorn main:app --host 127.0.0.1 --port ${PORT:-8000}',
+    output: '.',
+    port: 8000,
+    nginxKind: 'proxy',
+  },
+  php: {
+    label: ['PHP / Laravel (PHP-FPM)', 'PHP / Laravel (PHP-FPM)'],
+    pm: 'composer',
+    runtime: 'none',
+    install: 'composer install --no-dev --optimize-autoloader',
+    build: '',
+    start: '',
+    output: 'public',
+    port: 80,
+    nginxKind: 'PHP',
+  },
+  go: {
+    label: ['Go Web / Binary', 'Go Web / Binary'],
+    pm: 'go',
+    runtime: 'systemd',
+    install: 'go mod download',
+    build: 'go build -o .zm-app-bin .',
+    start: './.zm-app-bin',
+    output: '.',
+    port: 8080,
+    nginxKind: 'proxy',
+  },
+  rust: {
+    label: ['Rust (Actix / Axum / Cargo)', 'Rust (Actix / Axum / Cargo)'],
+    pm: 'cargo',
+    runtime: 'systemd',
+    install: 'cargo fetch',
+    build: 'cargo build --release',
+    start: './target/release/app',
+    output: '.',
+    port: 8080,
+    nginxKind: 'proxy',
+  },
+  java: {
+    label: ['Java / Spring Boot', 'Java / Spring Boot'],
+    pm: 'maven',
+    runtime: 'systemd',
+    install: 'mvn -B dependency:go-offline',
+    build: 'mvn -B package -DskipTests',
+    start: 'sh -c \'exec java -Dserver.port=${PORT:-8080} -jar "$(ls -t target/*.jar | grep -v original | head -n 1)"\'',
+    output: '.',
+    port: 8080,
+    nginxKind: 'proxy',
+  },
+  dotnet: {
+    label: ['C# / .NET (ASP.NET Core)', 'C# / .NET (ASP.NET Core)'],
+    pm: 'dotnet',
+    runtime: 'systemd',
+    install: 'dotnet restore',
+    build: 'dotnet publish -c Release -o .zm-publish',
+    start: 'dotnet .zm-publish/App.dll --urls http://127.0.0.1:${PORT:-5000}',
+    output: '.',
+    port: 5000,
+    nginxKind: 'proxy',
+  },
+  ruby: {
+    label: ['Ruby / Rails / Sinatra', 'Ruby / Rails / Sinatra'],
+    pm: 'bundler',
+    runtime: 'systemd',
+    install: 'bundle install',
+    build: '',
+    start: 'bundle exec puma -b tcp://127.0.0.1:${PORT:-3000}',
+    output: '.',
+    port: 3000,
+    nginxKind: 'proxy',
+  },
+  deno: {
+    label: ['Deno (Fresh / Hono / Oak)', 'Deno (Fresh / Hono / Oak)'],
+    pm: 'deno',
+    runtime: 'systemd',
+    install: 'deno cache main.ts',
+    build: '',
+    start: 'deno task start',
+    output: '.',
+    port: 8000,
+    nginxKind: 'proxy',
+  },
+  custom: {
+    label: ['Tùy chỉnh (Custom)', 'Custom Commands'],
+    pm: 'none',
+    runtime: 'systemd',
+    install: '',
+    build: '',
+    start: '',
+    output: '.',
+    port: 3000,
+    nginxKind: 'proxy',
+  },
+};
+
+function deployCommandsForPm(presetKey, pm) {
+  if (presetKey === 'java') {
+    if (pm === 'maven') {
+      return {
+        install: 'mvn -B dependency:go-offline',
+        build: 'mvn -B package -DskipTests',
+        start: 'sh -c \'exec java -Dserver.port=${PORT:-8080} -jar "$(ls -t target/*.jar | grep -v original | head -n 1)"\'',
+      };
+    }
+    if (pm === 'gradle') {
+      return {
+        install: '',
+        build: 'gradle build -x test',
+        start: 'sh -c \'exec java -Dserver.port=${PORT:-8080} -jar "$(ls -t build/libs/*.jar | grep -v plain | head -n 1)"\'',
+      };
+    }
+  }
+  if (!['npm', 'bun', 'yarn', 'pnpm'].includes(pm)) return null;
+  if (presetKey === 'node_ssr') {
+    return {install: `${pm} install`, build: `${pm} run build`, start: `${pm} run start`};
+  }
+  if (presetKey === 'spa') {
+    return {install: `${pm} install`, build: `${pm} run build`, start: ''};
+  }
+  if (presetKey === 'web_dev') {
+    const sep = pm === 'npm' ? ' -- ' : ' ';
+    return {install: `${pm} install`, build: '', start: `${pm} run dev${sep}--host 127.0.0.1 --port \${PORT:-5173}`};
+  }
+  return null;
+}
+
+function deployEncodeUtf8(str) {
+  return new TextEncoder().encode(str || '');
+}
+
+function buildTarHeader(nameBytes, size, typeFlag) {
+  const hdr = new Uint8Array(512);
+  const putStr = (offset, maxLen, text) => {
+    const bytes = typeof text === 'string' ? deployEncodeUtf8(text) : text;
+    hdr.set(bytes.subarray(0, maxLen), offset);
+  };
+  const putOct = (offset, len, val) => {
+    const s = Math.max(0, Math.floor(val)).toString(8).padStart(len - 1, '0') + '\0';
+    putStr(offset, len, s);
+  };
+  putStr(0, 100, nameBytes);
+  putOct(100, 8, typeFlag === '5' ? 0o755 : 0o644);
+  putOct(108, 8, 0);
+  putOct(116, 8, 0);
+  putOct(124, 12, size);
+  putOct(136, 12, Math.floor(Date.now() / 1000));
+  for (let i = 148; i < 156; i++) hdr[i] = 32;
+  hdr[156] = typeFlag.charCodeAt(0);
+  putStr(257, 6, 'ustar\0');
+  putStr(263, 2, '00');
+  let sum = 0;
+  for (let i = 0; i < 512; i++) sum += hdr[i];
+  const chk = sum.toString(8).padStart(6, '0') + '\0 ';
+  putStr(148, 8, chk);
+  return hdr;
+}
+
+async function buildTarBlobFromFiles(fileList, skipHeavy = true) {
+  const skipDirs = new Set(['node_modules', '.git', '.next', '.nuxt', '.venv', 'venv', '__pycache__', '.cache']);
+  const chunks = [];
+  let kept = 0;
+  for (const file of Array.from(fileList || [])) {
+    const rawRel = (file.webkitRelativePath || file.name || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!rawRel) continue;
+    const parts = rawRel.split('/').filter(Boolean);
+    if (!parts.length || parts.includes('..')) continue;
+    if (skipHeavy && parts.some(seg => skipDirs.has(seg))) continue;
+    const relPath = parts.join('/');
+    const nameBytes = deployEncodeUtf8(relPath);
+    if (nameBytes.length > 99) {
+      const longPayload = deployEncodeUtf8(relPath + '\0');
+      chunks.push(buildTarHeader(deployEncodeUtf8('././@LongLink'), longPayload.length, 'L'));
+      chunks.push(longPayload);
+      const lpad = (512 - (longPayload.length % 512)) % 512;
+      if (lpad) chunks.push(new Uint8Array(lpad));
+    }
+    const buf = new Uint8Array(await file.arrayBuffer());
+    chunks.push(buildTarHeader(nameBytes.subarray(0, 99), buf.length, '0'));
+    chunks.push(buf);
+    const pad = (512 - (buf.length % 512)) % 512;
+    if (pad) chunks.push(new Uint8Array(pad));
+    kept++;
+  }
+  if (!kept) throw new Error(vt('Không có tệp hợp lệ nào để đóng gói.', 'No valid files found to package.'));
+  chunks.push(new Uint8Array(1024));
+  return {blob: new Blob(chunks, {type: 'application/x-tar'}), fileCount: kept};
+}
+
+async function uploadDeployArchive(fileOrBlob, filename, onProgress) {
+  const wsHeaders = window.zmWorkspaceHelper ? window.zmWorkspaceHelper.headers() : {};
+  const CHUNK_BYTES = 20 * 1024 * 1024;
+  const size = fileOrBlob.size || 0;
+  const uploadId = size > CHUNK_BYTES ? (Date.now().toString(36) + Math.random().toString(36).slice(2, 8)) : '';
+  let data = null;
+  for (let offset = 0; offset < Math.max(size, 1); offset += CHUNK_BYTES) {
+    const end = Math.min(size, offset + CHUNK_BYTES);
+    const slice = size ? fileOrBlob.slice(offset, end) : fileOrBlob;
+    const isFinal = !uploadId || end >= size;
+    const q = new URLSearchParams({filename: filename || 'source.tar'});
+    if (uploadId) {
+      q.set('upload_id', uploadId);
+      q.set('offset', String(offset));
+      q.set('final', isFinal ? 'true' : 'false');
+    }
+    if (onProgress) onProgress(size ? Math.round((offset / size) * 100) : 0);
+    const res = await fetch('/api/vps/deploy/uploads?' + q.toString(), {
+      method: 'POST',
+      headers: {'Content-Type': 'application/octet-stream', 'X-MongoDB-Manager': '1', 'X-CSRF-Token': csrf, ...wsHeaders},
+      body: slice,
+    });
+    if (res.status === 401) {
+      managerLogin();
+      throw new Error('HTTP 401');
+    }
+    data = await res.json();
+    if (!res.ok) throw new Error(data.detail || vt('Tải lên thất bại', 'Upload failed'));
+    if (isFinal) break;
+  }
+  return data;
+}
+
+function openVpsDirBrowser(machinePath, initialDir, onSelect) {
+  const dlg = document.createElement('dialog');
+  dlg.className = 'conf-preview-dialog deploy-dir-dialog';
+  dlg.innerHTML = `<div class="modal-header"><div><h2>${vt('Chọn thư mục trên VPS', 'Browse VPS directory')}</h2><p class="mono" id="dp-dir-cur" style="margin:4px 0 0;font-size:12px;color:#5c7065"></p></div><button type="button" class="icon-button dp-close" aria-label="${vt('Đóng', 'Close')}">×</button></div>
+    <div class="modal-body" style="display:grid;gap:10px;padding-top:12px">
+      <div class="deploy-dir-bar">
+        <button type="button" class="button small" id="dp-up">↑ ${vt('Lên', 'Up')}</button>
+        <input type="text" id="dp-path-input" placeholder="/var/www/my-app" spellcheck="false">
+        <button type="button" class="button small" data-tone="info" id="dp-go">${vt('Mở', 'Open')}</button>
+        <button type="button" class="button small" data-tone="create" id="dp-mkdir-toggle">+ ${vt('Tạo thư mục', 'New folder')}</button>
+      </div>
+      <div id="dp-mkdir-box" class="deploy-mkdir-box" hidden>
+        <input type="text" id="dp-mkdir-name" placeholder="my-app">
+        <button type="button" class="button small primary" id="dp-mkdir-save">${vt('Tạo', 'Create')}</button>
+      </div>
+      <p id="dp-err" role="alert" hidden></p>
+      <div id="dp-list" class="deploy-dir-list"></div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="button dp-close">${vt('Hủy', 'Cancel')}</button>
+      <button type="button" class="button primary" id="dp-choose">${vt('Chọn thư mục này', 'Select this directory')}</button>
+    </div>`;
+  document.body.append(dlg);
+  const close = () => dlg.close();
+  dlg.querySelectorAll('.dp-close').forEach(b => b.onclick = close);
+  dlg.addEventListener('close', () => dlg.remove(), {once: true});
+  dlg.showModal();
+
+  let curPath = initialDir || '/';
+  const curLabel = dlg.querySelector('#dp-dir-cur');
+  const pathInput = dlg.querySelector('#dp-path-input');
+  const listEl = dlg.querySelector('#dp-list');
+  const errEl = dlg.querySelector('#dp-err');
+  const mkdirBox = dlg.querySelector('#dp-mkdir-box');
+  const mkdirName = dlg.querySelector('#dp-mkdir-name');
+
+  const setErr = msg => {
+    errEl.hidden = !msg;
+    errEl.textContent = msg || '';
+  };
+
+  async function load(dir) {
+    setErr('');
+    listEl.innerHTML = `<div class="deploy-dir-empty">${vt('Đang đọc thư mục…', 'Loading directory…')}</div>`;
+    try {
+      const q = new URLSearchParams({show_hidden: 'true'});
+      if (dir) q.set('path', dir);
+      const res = await api(machinePath + '/sftp/list?' + q.toString());
+      if (!dlg.isConnected) return;
+      curPath = res.cwd || dir || '/';
+      curLabel.textContent = curPath;
+      pathInput.value = curPath;
+      const dirs = (res.entries || []).filter(e => e.type === 'dir');
+      if (!dirs.length) {
+        listEl.innerHTML = `<div class="deploy-dir-empty">${vt('Không có thư mục con.', 'No subdirectories.')}</div>`;
+        return;
+      }
+      listEl.replaceChildren();
+      for (const d of dirs) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'deploy-dir-item';
+        btn.innerHTML = `<span>📁</span><strong>${escapeHTML(d.name)}</strong><small>${escapeHTML(d.perms || '')}</small>`;
+        btn.onclick = () => load(d.path);
+        listEl.append(btn);
+      }
+    } catch (err) {
+      if (dlg.isConnected) {
+        setErr(err.message);
+        listEl.innerHTML = '';
+      }
+    }
+  }
+
+  dlg.querySelector('#dp-up').onclick = () => {
+    if (!curPath || curPath === '/') return;
+    const clean = curPath.replace(/\/+$/, '');
+    const idx = clean.lastIndexOf('/');
+    load(idx <= 0 ? '/' : clean.slice(0, idx));
+  };
+  dlg.querySelector('#dp-go').onclick = () => load(pathInput.value.trim() || '/');
+  pathInput.onkeydown = e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      load(pathInput.value.trim() || '/');
+    }
+  };
+  dlg.querySelector('#dp-mkdir-toggle').onclick = () => {
+    mkdirBox.hidden = !mkdirBox.hidden;
+    if (!mkdirBox.hidden) mkdirName.focus();
+  };
+  dlg.querySelector('#dp-mkdir-save').onclick = async () => {
+    const raw = mkdirName.value.trim();
+    if (!raw || raw.includes('/') || raw === '..') {
+      setErr(vt('Tên thư mục không hợp lệ.', 'Invalid folder name.'));
+      return;
+    }
+    const nextPath = (curPath === '/' ? '' : curPath.replace(/\/+$/, '')) + '/' + raw;
+    try {
+      await api(machinePath + '/sftp/mkdir', {path: nextPath});
+      mkdirName.value = '';
+      mkdirBox.hidden = true;
+      await load(nextPath);
+    } catch (err) {
+      setErr(err.message);
+    }
+  };
+  dlg.querySelector('#dp-choose').onclick = () => {
+    const chosen = pathInput.value.trim() || curPath;
+    onSelect(chosen);
+    close();
+  };
+  load(initialDir || '/var/www');
+}
+
+function deployBadgeMeta(state) {
+  const map = {
+    running: {tone: 'create', label: vt('Đang chạy', 'Running')},
+    ready: {tone: 'create', label: vt('Sẵn sàng', 'Ready')},
+    stopped: {tone: 'off', label: vt('Đã dừng', 'Stopped')},
+    unbuilt: {tone: 'warning', label: vt('Chưa build', 'Not built')},
+    missing: {tone: 'remove', label: vt('Thiếu thư mục', 'Missing dir')},
+    error: {tone: 'remove', label: vt('Lỗi', 'Error')},
+    unknown: {tone: 'info', label: vt('Chưa kiểm tra', 'Unchecked')},
+  };
+  return map[state] || map.unknown;
+}
+
+async function deployPage(view, path, rev) {
+  view.innerHTML = `<div class="loading"><span class="spinner"></span> ${escapeHTML(vt('Đang tải danh sách ứng dụng…', 'Loading deployed apps…'))}</div>`;
+  const hostId = $('#hosts').value;
+  let data = {apps: [], status_error: ''};
+  try {
+    data = await api(path + '/apps');
+  } catch (err) {
+    if (rev !== revision) return;
+    view.innerHTML = `<article class="panel"><div class="panel-body"><p role="alert">${escapeHTML(err.message)}</p></div></article>`;
+    return;
+  }
+  if (rev !== revision) return;
+
+  const apps = data.apps || [];
+  const runningCount = apps.filter(a => ['running', 'ready'].includes(a.live?.state)).length;
+  const stoppedCount = apps.filter(a => ['stopped', 'error', 'missing', 'unbuilt'].includes(a.live?.state)).length;
+
+  const refreshBtn = document.createElement('button');
+  refreshBtn.type = 'button';
+  refreshBtn.className = 'button';
+  refreshBtn.dataset.tone = 'info';
+  refreshBtn.innerHTML = VPS_REFRESH_SVG + ' ' + escapeHTML(vt('Làm mới', 'Refresh'));
+  refreshBtn.onclick = () => {
+    vpsGetCache.clear();
+    render();
+  };
+
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'button';
+  addBtn.dataset.tone = 'create';
+  addBtn.id = 'deploy-new-btn';
+  addBtn.textContent = '+ ' + vt('Deploy Project mới', 'New Deployment');
+  addBtn.onclick = () => openDeployModal();
+  $('#heading-actions').append(refreshBtn, addBtn);
+
+  const quickPresets = [
+    {key: 'node_ssr', title: 'Node.js / Bun · PM2', sub: 'npm / bun / yarn / pnpm · Next, Nest, Express'},
+    {key: 'spa', title: 'Frontend SPA · Nginx', sub: 'React, Vite, Vue, Angular, Svelte → dist/'},
+    {key: 'static', title: 'Web tĩnh · HTML', sub: 'Upload ZIP/Folder hoặc Git · Hugo, HTML/CSS/JS'},
+    {key: 'web_dev', title: 'Web Dev · Hot Reload', sub: 'npm/bun dev · Vite/Next dev + WS Nginx'},
+    {key: 'docker_compose', title: 'Docker / Compose', sub: 'Dockerfile hoặc compose.yaml + .env'},
+    {key: 'rust', title: 'Rust · Cargo', sub: 'Actix-web, Axum, Rocket, Leptos, Trunk WASM'},
+    {key: 'python', title: 'Python · FastAPI / Django', sub: '.venv + pip · Uvicorn, Gunicorn, Flask'},
+    {key: 'php', title: 'PHP / Laravel · Composer', sub: 'PHP-FPM + Composer (Laravel, WordPress)'},
+    {key: 'java', title: 'Go · Java · .NET · Ruby · Deno', sub: 'Go, Spring Boot, ASP.NET Core, Rails, Deno'},
+  ];
+
+  view.innerHTML = `
+    <div class="deploy-summary-grid">
+      <div class="vps-box deploy-stat"><span>${vt('Tổng dự án trên VPS', 'Total apps on VPS')}</span><strong>${apps.length}</strong></div>
+      <div class="vps-box deploy-stat"><span>${vt('Đang chạy / Sẵn sàng', 'Running / Ready')}</span><strong style="color:#166044">${runningCount}</strong></div>
+      <div class="vps-box deploy-stat"><span>${vt('Đã dừng / Cần kiểm tra', 'Stopped / Needs attention')}</span><strong style="color:${stoppedCount ? '#9e3035' : '#47585f'}">${stoppedCount}</strong></div>
+    </div>
+    ${data.status_error ? `<div class="callout error" style="margin-bottom:12px">${escapeHTML(data.status_error)}</div>` : ''}
+    <section class="panel deploy-presets-panel" style="margin-bottom:14px">
+      <div class="panel-head">
+        <div>
+          <h2>${vt('Triển khai nhanh theo loại web', 'Quick Deploy by Web Type')}</h2>
+          <p>${vt('Chọn mẫu phù hợp để tải mã nguồn qua Git hoặc Upload vào thư mục bất kỳ trên VPS.', 'Pick a preset to pull via Git or upload source into any directory on this server.')}</p>
+        </div>
+      </div>
+      <div class="panel-body deploy-preset-strip">
+        ${quickPresets.map(p => `<button type="button" class="deploy-preset-card" data-preset="${p.key}"><strong>${escapeHTML(p.title)}</strong><small>${escapeHTML(p.sub)}</small></button>`).join('')}
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <div class="deploy-filters">
+          <input class="domain-search" type="search" id="deploy-search" placeholder="${vt('Tìm tên app, thư mục, domain…', 'Search app, directory, domain…')}">
+          <select id="deploy-type-filter" aria-label="${vt('Loại web', 'Web type')}">
+            <option value="">${vt('Mọi loại web', 'All web types')}</option>
+            ${Object.entries(DEPLOY_PRESETS).map(([k, v]) => `<option value="${k}">${escapeHTML(v.label[vpsEnglish ? 1 : 0])}</option>`).join('')}
+          </select>
+          <select id="deploy-state-filter" aria-label="${vt('Trạng thái', 'Status')}">
+            <option value="">${vt('Mọi trạng thái', 'All states')}</option>
+            <option value="running">${vt('Đang chạy / Sẵn sàng', 'Running / Ready')}</option>
+            <option value="stopped">${vt('Đã dừng / Lỗi', 'Stopped / Error')}</option>
+          </select>
+        </div>
+      </div>
+      <div class="panel-body" id="deploy-list"></div>
+    </section>
+  `;
+
+  for (const btn of view.querySelectorAll('.deploy-preset-card')) {
+    btn.onclick = () => openDeployModal({project_type: btn.dataset.preset});
+  }
+
+  const listEl = $('#deploy-list');
+  const searchEl = $('#deploy-search');
+  const typeFilter = $('#deploy-type-filter');
+  const stateFilter = $('#deploy-state-filter');
+
+  function drawApps() {
+    const q = (searchEl.value || '').trim().toLowerCase();
+    const tf = typeFilter.value;
+    const sf = stateFilter.value;
+    const filtered = apps.filter(a => {
+      if (tf && a.project_type !== tf) return false;
+      const st = a.live?.state || 'unknown';
+      if (sf === 'running' && !['running', 'ready'].includes(st)) return false;
+      if (sf === 'stopped' && ['running', 'ready'].includes(st)) return false;
+      if (!q) return true;
+      return [a.name, a.target_dir, a.nginx_domain, a.git_url, a.project_type, a.runtime_mode].filter(Boolean).join(' ').toLowerCase().includes(q);
+    });
+    listEl.replaceChildren();
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="deploy-empty">
+        <p>${escapeHTML(apps.length ? vt('Không tìm thấy dự án phù hợp bộ lọc.', 'No projects match the current filter.') : vt('Chưa có dự án nào được deploy trên VPS này. Bấm "+ Deploy Project mới" hoặc chọn một mẫu phía trên để bắt đầu.', 'No deployed projects on this server yet. Click "+ New Deployment" or pick a preset above to start.'))}</p>
+      </div>`;
+      return;
+    }
+
+    for (const app of filtered) {
+      const live = app.live || {};
+      const badge = deployBadgeMeta(live.state);
+      const preset = DEPLOY_PRESETS[app.project_type] || DEPLOY_PRESETS.custom;
+      const rtLabels = {pm2: 'PM2', systemd: 'Systemd', dockerfile: 'Docker', docker_compose: 'Compose', none: vt('Tĩnh / Nginx', 'Static / Nginx')};
+      const row = document.createElement('article');
+      row.className = 'deploy-app-row';
+      const hasRuntime = app.runtime_mode !== 'none';
+      const isUp = live.state === 'running';
+      const domainHtml = app.nginx_domain
+        ? `<a class="deploy-domain-link" href="http://${escapeHTML(app.nginx_domain)}" target="_blank" rel="noopener noreferrer">${escapeHTML(app.nginx_domain)} ↗</a>`
+        : `<button type="button" class="text-button" data-op="bind-domain">+ ${vt('Gắn domain Nginx', 'Attach Nginx domain')}</button>`;
+
+      row.innerHTML = `
+        <div class="deploy-app-main">
+          <div class="deploy-app-title">
+            <strong>${escapeHTML(app.name)}</strong>
+            <span class="site-tag" data-tone="${badge.tone}">${escapeHTML(badge.label)}</span>
+            <span class="site-tag site-kind">${escapeHTML(preset.label[vpsEnglish ? 1 : 0])}</span>
+            <span class="site-tag" data-tone="info">${escapeHTML(rtLabels[app.runtime_mode] || app.runtime_mode)}</span>
+            ${app.package_manager && app.package_manager !== 'none' ? `<span class="site-tag" data-protocol="http">${escapeHTML(app.package_manager)}</span>` : ''}
+          </div>
+          <div class="deploy-app-meta">
+            <span>📁 <code>${escapeHTML(app.target_dir)}</code></span>
+            ${hasRuntime ? `<span>🔌 :${escapeHTML(String(app.port))}${live.port_listening ? ' · ' + vt('Đang lắng nghe', 'Listening') : ''}</span>` : `<span>📂 ${escapeHTML(app.output_dir || '.')}</span>`}
+            <span>🌐 ${domainHtml}</span>
+            ${app.source_type === 'git' && app.git_url ? `<span>🔀 ${escapeHTML(app.git_branch || 'default')}${live.git_commit || app.last_commit ? ' @ ' + escapeHTML(live.git_commit || app.last_commit) : ''}</span>` : ''}
+            ${app.env_count ? `<span>🔐 ${app.env_count} .env</span>` : ''}
+          </div>
+          ${live.detail ? `<small class="deploy-detail-line">${escapeHTML(live.detail)}</small>` : ''}
+        </div>
+        <div class="deploy-app-actions">
+          <button type="button" class="button small" data-tone="create" data-op="redeploy">${vt('Deploy / Cập nhật', 'Deploy / Update')}</button>
+          ${hasRuntime ? (isUp
+            ? `<button type="button" class="button small" data-tone="configure" data-op="restart">Restart</button><button type="button" class="button small" data-tone="warning" data-op="stop">Stop</button>`
+            : `<button type="button" class="button small" data-tone="create" data-op="start">Start</button>`) : ''}
+          ${hasRuntime ? `<button type="button" class="button small" data-tone="info" data-op="logs">Log</button>` : ''}
+          <button type="button" class="button small" data-tone="configure" data-op="edit">${vt('Sửa & .env', 'Edit & .env')}</button>
+          <button type="button" class="button small" data-op="sftp">SFTP</button>
+          <button type="button" class="button small" data-tone="remove" data-op="remove">${vt('Xóa', 'Delete')}</button>
+        </div>
+      `;
+
+      row.querySelector('[data-op="redeploy"]').onclick = () => openRedeployModal(app);
+      if (row.querySelector('[data-op="start"]')) row.querySelector('[data-op="start"]').onclick = () => openControlModal(app, 'start');
+      if (row.querySelector('[data-op="stop"]')) row.querySelector('[data-op="stop"]').onclick = () => openControlModal(app, 'stop');
+      if (row.querySelector('[data-op="restart"]')) row.querySelector('[data-op="restart"]').onclick = () => openControlModal(app, 'restart');
+      if (row.querySelector('[data-op="logs"]')) row.querySelector('[data-op="logs"]').onclick = () => openLogsModal(app);
+      row.querySelector('[data-op="edit"]').onclick = () => openEditModal(app);
+      if (row.querySelector('[data-op="bind-domain"]')) row.querySelector('[data-op="bind-domain"]').onclick = () => openEditModal(app, true);
+      row.querySelector('[data-op="sftp"]').onclick = () => window.openSftpForMachine(hostId, app.target_dir);
+      row.querySelector('[data-op="remove"]').onclick = () => openRemoveModal(app);
+      listEl.append(row);
+    }
+  }
+
+  searchEl.oninput = drawApps;
+  typeFilter.onchange = drawApps;
+  stateFilter.onchange = drawApps;
+  drawApps();
+
+  function openControlModal(app, op) {
+    modal(
+      `${op.toUpperCase()} · ${app.name}`,
+      `<p>${escapeHTML($('#hosts').selectedOptions[0]?.textContent || '')} · <code>${escapeHTML(app.service_name)}</code></p><p>${vt('Thực hiện thao tác điều khiển ứng dụng trên VPS?', 'Run control operation on this server?')}</p>`,
+      async () => {
+        const res = await api(`vps/apps/${encodeURIComponent(app.id)}/control`, {operation: op});
+        if ($('dialog')?.open) $('dialog').close();
+        return trackJobBanner(res.id);
+      },
+    );
+  }
+
+  async function openLogsModal(app) {
+    modal(`Log · ${app.name}`, `<pre id="dp-log-pre">${escapeHTML(vt('Đang đọc nhật ký ứng dụng…', 'Loading application logs…'))}</pre>`, async () => {});
+    try {
+      const res = await api(`vps/apps/${encodeURIComponent(app.id)}/logs`);
+      const pre = $('#dp-log-pre');
+      if (pre && pre.isConnected) pre.textContent = res.text || vt('Chưa có log.', 'No logs yet.');
+    } catch (err) {
+      const pre = $('#dp-log-pre');
+      if (pre && pre.isConnected) pre.textContent = '✗ ' + err.message;
+    }
+  }
+
+  function openRemoveModal(app) {
+    modal(
+      vt('Xóa dự án', 'Delete project') + ' · ' + app.name,
+      `<p>${vt('Thao tác này sẽ dừng và gỡ tiến trình/service', 'This will stop and remove service')} <code>${escapeHTML(app.service_name)}</code>.</p>
+       <label><input type="checkbox" name="delete_files"> ${vt('Xóa luôn thư mục mã nguồn trên VPS:', 'Also delete source directory on VPS:')} <code>${escapeHTML(app.target_dir)}</code></label>
+       <label><input type="checkbox" name="force"> ${vt('Xóa khỏi danh sách ngay cả khi VPS không kết nối được', 'Remove from list even if VPS is unreachable')}</label>`,
+      async form => {
+        const res = await api(`vps/apps/${encodeURIComponent(app.id)}`, {
+          delete_files: form.get('delete_files') === 'on',
+          force: form.get('force') === 'on',
+        }, 'DELETE');
+        if ($('dialog')?.open) $('dialog').close();
+        if (res.id) return trackJobBanner(res.id);
+        vpsGetCache.clear();
+        await render();
+      },
+    );
+  }
+
+  function openRedeployModal(app) {
+    const isGit = app.source_type === 'git';
+    const isUpload = app.source_type === 'upload';
+    let uploadedId = '';
+    modal(
+      vt('Deploy / Cập nhật', 'Deploy / Update') + ' · ' + app.name,
+      `<p>📁 <code>${escapeHTML(app.target_dir)}</code></p>
+       ${isGit ? `<label class="field">${vt('Branch Git', 'Git branch')}<input name="git_branch" value="${escapeHTML(app.git_branch || '')}" placeholder="main"></label>
+       <label><input type="checkbox" name="clean_target" ${app.clean_git ? 'checked' : ''}> ${vt('Reset sạch theo commit mới nhất (git reset --hard)', 'Hard reset to latest commit (git reset --hard)')}</label>` : ''}
+       ${isUpload ? `<div class="deploy-upload-box">
+         <p style="margin:0 0 8px">${vt('Chọn tệp nén mới (.zip, .tar.gz, .tgz, .tar) hoặc thư mục để cập nhật, hoặc để trống để chạy lại từ code đang có trên VPS.', 'Pick a new archive (.zip, .tar.gz, .tgz, .tar) or folder to update, or leave empty to rebuild from the existing directory.')}</p>
+         <div class="actions">
+           <input type="file" id="dp-reup-file" accept=".zip,.tar.gz,.tgz,.tar">
+           <input type="file" id="dp-reup-dir" webkitdirectory directory multiple hidden>
+           <button type="button" class="button small" id="dp-reup-dir-btn">📁 ${vt('Chọn thư mục từ máy', 'Pick local folder')}</button>
+         </div>
+         <label><input type="checkbox" id="dp-reup-skip" checked> ${vt('Bỏ qua node_modules / .git khi nén thư mục', 'Skip node_modules / .git when packing folder')}</label>
+         <small id="dp-reup-status"></small>
+       </div>` : ''}
+       ${!isGit && !isUpload ? `<p>${vt('Chạy lại các bước cài dependencies, build và khởi động lại từ thư mục hiện tại trên VPS.', 'Re-run install, build and restart from the existing directory on VPS.')}</p>` : ''}`,
+      async form => {
+        const payload = {};
+        if (isGit) {
+          payload.git_branch = (form.get('git_branch') || '').toString().trim();
+          payload.clean_target = form.get('clean_target') === 'on';
+        }
+        if (uploadedId) payload.upload_id = uploadedId;
+        const res = await api(`vps/apps/${encodeURIComponent(app.id)}/deploy`, payload);
+        if ($('dialog')?.open) $('dialog').close();
+        return trackJobBanner(res.id);
+      },
+    );
+    if (isUpload) {
+      const fInput = $('#dp-reup-file'), dInput = $('#dp-reup-dir'), dBtn = $('#dp-reup-dir-btn'), stEl = $('#dp-reup-status');
+      const runUp = async (blob, fname) => {
+        stEl.textContent = vt('Đang tải lên…', 'Uploading…');
+        const info = await uploadDeployArchive(blob, fname, pct => {stEl.textContent = vt('Đang tải lên… ', 'Uploading… ') + pct + '%';});
+        uploadedId = info.id;
+        stEl.textContent = `✓ ${info.id} (${info.file_count} files)`;
+      };
+      fInput.onchange = () => {
+        if (fInput.files[0]) runUp(fInput.files[0], fInput.files[0].name).catch(e => {stEl.textContent = '✗ ' + e.message;});
+      };
+      dBtn.onclick = () => dInput.click();
+      dInput.onchange = async () => {
+        if (!dInput.files.length) return;
+        try {
+          stEl.textContent = vt('Đang đóng gói thư mục…', 'Packing folder…');
+          const packed = await buildTarBlobFromFiles(dInput.files, $('#dp-reup-skip').checked);
+          await runUp(packed.blob, 'folder-upload.tar');
+        } catch (err) {
+          stEl.textContent = '✗ ' + err.message;
+        }
+      };
+    }
+  }
+
+  async function openEditModal(app, focusDomain = false) {
+    let envContent = '';
+    if (!previewMode) {
+      try {
+        const res = await api(`vps/apps/${encodeURIComponent(app.id)}/env`);
+        envContent = res.env_content || '';
+      } catch {}
+    } else {
+      envContent = 'NODE_ENV=production\nPORT=' + (app.port || 3000);
+    }
+    openDeployModal({...app, env_content: envContent, app_id: app.id, _openAdvanced: focusDomain});
+  }
+
+  function openDeployModal(initial = {}) {
+    const isEdit = Boolean(initial.app_id);
+    const presetKey = initial.project_type || 'node_ssr';
+    const preset = DEPLOY_PRESETS[presetKey] || DEPLOY_PRESETS.node_ssr;
+    const initSource = initial.source_type || 'git';
+    const initPm = initial.package_manager || preset.pm;
+    const initRt = initial.runtime_mode || preset.runtime;
+    const initPort = Number(initial.port || preset.port || 3000);
+    const hasGitAuth = Boolean(initial.git_username || initial.has_git_token);
+    const hasCustomSys = Boolean((initial.run_user || '').trim() || (Array.isArray(initial.preserve_paths) && initial.preserve_paths.join(',') !== '.env'));
+    let currentUploadId = initial.upload_id || '';
+    let cmdsEditedByUser = isEdit;
+    let currentStep = initial._openAdvanced ? 3 : 1;
+
+    const stepsMeta = [
+      {num: 1, label: vt('Tên & Nguồn code', 'Name & Source')},
+      {num: 2, label: vt('Cách chạy & Lệnh', 'Stack & Runtime')},
+      {num: 3, label: vt('Domain & Deploy', 'Domain & Deploy')},
+    ];
+
+    const html = `<div class="deploy-form">
+      <div class="deploy-stepper" role="tablist" aria-label="${vt('Các bước triển khai', 'Deployment steps')}">
+        ${stepsMeta.map((st, idx) => `${idx ? '<span class="deploy-step-arrow" aria-hidden="true">→</span>' : ''}<button type="button" class="deploy-step-btn" data-step-btn="${st.num}"><span class="deploy-step-num">${st.num}</span><span class="deploy-step-title">${escapeHTML(st.label)}</span></button>`).join('')}
+      </div>
+
+      <section class="deploy-step-panel" data-step="1">
+        ${!isEdit && initial.project_type ? `<div class="deploy-preset-pill" id="dp-preset-pill">⚡ ${vt('Mẫu đã chọn:', 'Selected preset:')} ${escapeHTML(preset.label[vpsEnglish ? 1 : 0])}</div>` : ''}
+        <div class="deploy-grid-2 deploy-name-dir">
+          <label class="field">${vt('Tên dự án', 'Project name')}<input name="name" maxlength="80" value="${escapeHTML(initial.name || '')}" placeholder="my-web-app"></label>
+          <label class="field">${vt('Thư mục trên VPS', 'Target directory on VPS')}
+            <span class="deploy-dir-input-row">
+              <input name="target_dir" maxlength="1024" value="${escapeHTML(initial.target_dir || '/var/www/my-web-app')}" placeholder="/var/www/my-web-app">
+              <button type="button" class="button small" id="dp-browse-dir">${vt('Duyệt…', 'Browse…')}</button>
+              <button type="button" class="button small" data-tone="info" id="dp-detect-btn">${vt('Tự nhận diện', 'Auto-detect')}</button>
+            </span>
+          </label>
+        </div>
+
+        <fieldset class="deploy-source-tabs">
+          <legend>${vt('Chọn nguồn mã nguồn', 'Choose source code')}</legend>
+          <div class="vps-sections" style="margin:0 0 8px">
+            <button type="button" data-src-tab="git" aria-pressed="${initSource === 'git'}">Git Repo</button>
+            <button type="button" data-src-tab="upload" aria-pressed="${initSource === 'upload'}">${vt('Upload ZIP / Thư mục', 'Upload Archive / Folder')}</button>
+            <button type="button" data-src-tab="existing" aria-pressed="${initSource === 'existing'}">${vt('Có sẵn trên VPS', 'Existing VPS Dir')}</button>
+          </div>
+          <input type="hidden" name="source_type" value="${escapeHTML(initSource)}">
+
+          <div id="dp-src-git" class="deploy-grid-2 deploy-git-top" ${initSource === 'git' ? '' : 'hidden'}>
+            <label class="field">Git URL (HTTPS hoặc SSH)
+              <input name="git_url" value="${escapeHTML(initial.git_url || '')}" placeholder="https://github.com/user/repo.git">
+            </label>
+            <label class="field">${vt('Branch / Tag', 'Branch / Tag')}<input name="git_branch" value="${escapeHTML(initial.git_branch || '')}" placeholder="main"></label>
+            <details class="deploy-sub-details wide" ${hasGitAuth ? 'open' : ''}>
+              <summary>${vt('Repo private & tùy chọn Git nâng cao (nếu cần)', 'Private repo credentials & Git options (optional)')}</summary>
+              <div class="deploy-grid-2">
+                <label class="field">${vt('Git Username', 'Git Username')}<input name="git_username" value="${escapeHTML(initial.git_username || '')}" placeholder="oauth2"></label>
+                <label class="field">${vt('Git Token / Password', 'Git Token / Password')}
+                  <input name="git_token" type="password" autocomplete="new-password" placeholder="${initial.has_git_token ? vt('•••••• (đã lưu, nhập để đổi)', '•••••• (saved, enter to replace)') : 'ghp_... / glpat-...'}">
+                </label>
+                <div class="deploy-checks wide">
+                  <label><input type="checkbox" name="shallow" ${initial.shallow !== false ? 'checked' : ''}> ${vt('Shallow clone (--depth 1)', 'Shallow clone (--depth 1)')}</label>
+                  <label><input type="checkbox" name="clean_git" ${initial.clean_git !== false ? 'checked' : ''}> ${vt('Reset sạch khi pull (git reset --hard)', 'Clean reset on pull')}</label>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <div id="dp-src-upload" class="deploy-upload-box" ${initSource === 'upload' ? '' : 'hidden'}>
+            <div class="actions">
+              <input type="file" id="dp-up-file" accept=".zip,.tar.gz,.tgz,.tar">
+              <input type="file" id="dp-up-dir" webkitdirectory directory multiple hidden>
+              <button type="button" class="button small" id="dp-up-dir-btn">📁 ${vt('Chọn cả thư mục từ máy', 'Upload local folder')}</button>
+            </div>
+            <div class="deploy-checks" style="margin-top:6px">
+              <label><input type="checkbox" id="dp-up-skip" checked> ${vt('Bỏ qua node_modules / .git khi nén thư mục', 'Skip node_modules / .git when packing folder')}</label>
+              <label><input type="checkbox" name="strip_root" ${initial.strip_root !== false ? 'checked' : ''}> ${vt('Bóc thư mục gốc bọc ngoài (strip root)', 'Strip wrapper folder')}</label>
+              <label><input type="checkbox" name="clean_target" ${initial.clean_target ? 'checked' : ''}> ${vt('Dọn thư mục cũ trước khi giải nén', 'Clean target before extract')}</label>
+            </div>
+            <small id="dp-up-status">${currentUploadId ? '✓ ' + escapeHTML(currentUploadId) : vt('Hỗ trợ tải file lớn tự động chia chunk 20 MB.', 'Large files are automatically chunked at 20 MB.')}</small>
+          </div>
+
+          <div id="dp-src-existing" ${initSource === 'existing' ? '' : 'hidden'}>
+            <p style="margin:0;font-size:12.5px;color:#3d5c4c">${vt('Dùng trực tiếp mã nguồn đã có trong thư mục ở trên. Bạn có thể bấm "Tự nhận diện" để điền sẵn lệnh ở bước sau.', 'Use source code already on this VPS. Click "Auto-detect" above to prefill stack and commands for Step 2.')}</p>
+          </div>
+          <div id="dp-inspect-banner" class="deploy-inspect-banner" hidden></div>
+        </fieldset>
+      </section>
+
+      <section class="deploy-step-panel" data-step="2" hidden>
+        <div class="deploy-grid-3">
+          <label class="field">${vt('Loại Web / Ngôn ngữ', 'Web Type / Language')}
+            <select name="project_type">
+              ${Object.entries(DEPLOY_PRESETS).map(([k, v]) => `<option value="${k}" ${k === presetKey ? 'selected' : ''}>${escapeHTML(v.label[vpsEnglish ? 1 : 0])}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">${vt('Trình quản lý gói', 'Package Manager')}
+            <select name="package_manager">
+              ${[
+                ['npm', 'npm'], ['bun', 'Bun'], ['yarn', 'Yarn'], ['pnpm', 'pnpm'],
+                ['cargo', 'Rust Cargo'], ['pip', 'Python pip (.venv)'], ['composer', 'PHP Composer'],
+                ['go', 'Go modules'], ['maven', 'Java Maven'], ['gradle', 'Java Gradle'],
+                ['dotnet', '.NET SDK'], ['bundler', 'Ruby Bundler'], ['deno', 'Deno'],
+                ['none', vt('Không cần', 'None')],
+              ].map(([k, lbl]) => `<option value="${k}" ${k === initPm ? 'selected' : ''}>${escapeHTML(lbl)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">${vt('Chế độ chạy nền', 'Runtime Mode')}
+            <select name="runtime_mode">
+              ${[
+                ['pm2', 'PM2'],
+                ['systemd', 'Systemd Service'],
+                ['docker_compose', 'Docker Compose'],
+                ['dockerfile', 'Dockerfile (Container)'],
+                ['none', vt('Tĩnh / SPA / PHP (Nginx)', 'Static / SPA / PHP (Nginx)')],
+              ].map(([k, lbl]) => `<option value="${k}" ${k === initRt ? 'selected' : ''}>${escapeHTML(lbl)}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+
+        <div class="deploy-grid-2">
+          <label class="field" id="dp-install-wrap">${vt('Lệnh cài dependencies', 'Install command')}<input name="install_cmd" value="${escapeHTML(initial.install_cmd ?? preset.install)}" placeholder="npm install / cargo fetch"></label>
+          <label class="field" id="dp-build-wrap">${vt('Lệnh Build (tùy chọn)', 'Build command (optional)')}<input name="build_cmd" value="${escapeHTML(initial.build_cmd ?? preset.build)}" placeholder="npm run build / cargo build --release"></label>
+          <label class="field wide" id="dp-start-wrap">${vt('Lệnh khởi chạy (Start / Dev)', 'Start / Dev command')}<input name="start_cmd" value="${escapeHTML(initial.start_cmd ?? preset.start)}" placeholder="npm run start / ./target/release/app"></label>
+          <label class="field" id="dp-out-wrap">${vt('Thư mục Output / Root tĩnh', 'Output / Document root')}<input name="output_dir" value="${escapeHTML(initial.output_dir ?? preset.output)}" placeholder="dist / build / public / ."></label>
+          <label class="field" id="dp-df-wrap" hidden>${vt('Tệp Dockerfile', 'Dockerfile path')}<input name="dockerfile_path" value="${escapeHTML(initial.dockerfile_path || 'Dockerfile')}" placeholder="Dockerfile"></label>
+          <label class="field" id="dp-cmp-wrap" hidden>${vt('Tệp Compose', 'Compose file')}<input name="compose_file" value="${escapeHTML(initial.compose_file || 'compose.yaml')}" placeholder="compose.yaml"></label>
+          <label class="field" id="dp-port-wrap">${vt('Port ứng dụng', 'App port')}<input name="port" type="number" min="1" max="65535" value="${initPort}"></label>
+          <label class="field" id="dp-cport-wrap" hidden>${vt('Port trong Container', 'Container port')}<input name="container_port" type="number" min="1" max="65535" value="${Number(initial.container_port || initPort)}"></label>
+        </div>
+
+        <div class="deploy-checks">
+          <label><input type="checkbox" name="auto_install_tools" ${initial.auto_install_tools !== false ? 'checked' : ''}> ${vt('Tự cài công cụ còn thiếu nếu chưa có trên VPS', 'Auto-install missing tools on VPS')}</label>
+          <label id="dp-pubport-wrap" hidden><input type="checkbox" name="public_port" ${initial.public_port ? 'checked' : ''}> ${vt('Mở lắng nghe công khai 0.0.0.0 (Docker)', 'Bind 0.0.0.0 publicly (Docker)')}</label>
+          <label id="dp-dpull-wrap" hidden><input type="checkbox" name="docker_pull" ${initial.docker_pull ? 'checked' : ''}> ${vt('Pull image mới trước khi up (Compose)', 'Pull images before compose up')}</label>
+        </div>
+
+        <details class="deploy-sub-details" ${hasCustomSys ? 'open' : ''}>
+          <summary>${vt('Tùy chọn hệ thống (Linux user, giữ lại file khi cập nhật)', 'System options (Linux user, preserved paths)')}</summary>
+          <div class="deploy-grid-2">
+            <label class="field">${vt('Linux User chạy app (mặc định SSH user)', 'Linux run user (default SSH user)')}<input name="run_user" value="${escapeHTML(initial.run_user || '')}" placeholder="ubuntu / root"></label>
+            <label class="field">${vt('Giữ lại đường dẫn khi cập nhật', 'Preserve paths on redeploy')}<input name="preserve_paths" value="${escapeHTML((initial.preserve_paths || ['.env']).join(', '))}" placeholder=".env, uploads, storage"></label>
+          </div>
+        </details>
+      </section>
+
+      <section class="deploy-step-panel" data-step="3" hidden>
+        <div class="deploy-wiz-summary" id="dp-summary-card"></div>
+        <div class="deploy-grid-2">
+          <label class="field">${vt('Tên miền Nginx (để trống nếu chưa gắn)', 'Nginx domain (optional)')}<input name="nginx_domain" value="${escapeHTML(initial.nginx_domain || '')}" placeholder="app.example.com"></label>
+          <label class="field">${vt('Domain phụ (tùy chọn)', 'Additional domains (optional)')}<input name="nginx_names" value="${escapeHTML((initial.nginx_names || []).join(', '))}" placeholder="www.example.com"></label>
+          <label class="field wide">${vt('Biến môi trường .env (tùy chọn — lưu mã hóa, ghi quyền 0600)', 'Environment .env (optional — encrypted, saved 0600)')}
+            <textarea name="env_content" rows="4" spellcheck="false" placeholder="PORT=3000&#10;DATABASE_URL=...">${escapeHTML(initial.env_content || '')}</textarea>
+          </label>
+        </div>
+        <div class="deploy-checks">
+          <label id="dp-ufw-wrap"><input type="checkbox" name="open_firewall" ${initial.open_firewall ? 'checked' : ''}> ${vt('Mở port ứng dụng trên UFW', 'Open app port on UFW')}</label>
+          <label><input type="checkbox" name="deploy_now" checked> ${vt('Chạy Deploy ngay sau khi lưu', 'Run Deploy immediately after saving')}</label>
+        </div>
+      </section>
+    </div>`;
+
+    let currentStepRef = currentStep;
+    const submitModalForm = async form => {
+      if (currentStepRef < 3) {
+        if (validateAndAdvance(currentStepRef, currentStepRef + 1)) return false;
+        throw new Error(vt('Hãy kiểm tra lại thông tin ở bước hiện tại.', 'Please check fields in the current step.'));
+      }
+      const err1 = validateStepFields(1);
+      if (err1) {
+        showStep(1);
+        throw new Error(err1);
+      }
+      const err2 = validateStepFields(2);
+      if (err2) {
+        showStep(2);
+        throw new Error(err2);
+      }
+      const rawToken = form.get('git_token');
+      const payload = {
+        app_id: initial.app_id || '',
+        name: (form.get('name') || '').toString().trim(),
+        target_dir: (form.get('target_dir') || '').toString().trim(),
+        source_type: form.get('source_type'),
+        git_url: (form.get('git_url') || '').toString().trim(),
+        git_branch: (form.get('git_branch') || '').toString().trim(),
+        git_username: (form.get('git_username') || '').toString().trim(),
+        git_token: rawToken ? rawToken.toString() : (isEdit ? null : ''),
+        shallow: form.get('shallow') === 'on',
+        clean_git: form.get('clean_git') === 'on',
+        upload_id: currentUploadId,
+        strip_root: form.get('strip_root') === 'on',
+        clean_target: form.get('clean_target') === 'on',
+        project_type: form.get('project_type'),
+        package_manager: form.get('package_manager'),
+        runtime_mode: form.get('runtime_mode'),
+        install_cmd: (form.get('install_cmd') || '').toString().trim(),
+        build_cmd: (form.get('build_cmd') || '').toString().trim(),
+        start_cmd: (form.get('start_cmd') || '').toString().trim(),
+        output_dir: (form.get('output_dir') || '.').toString().trim() || '.',
+        dockerfile_path: (form.get('dockerfile_path') || 'Dockerfile').toString().trim() || 'Dockerfile',
+        compose_file: (form.get('compose_file') || 'compose.yaml').toString().trim() || 'compose.yaml',
+        docker_pull: form.get('docker_pull') === 'on',
+        port: Number(form.get('port') || 3000),
+        container_port: Number(form.get('container_port') || form.get('port') || 3000),
+        public_port: form.get('public_port') === 'on',
+        run_user: (form.get('run_user') || '').toString().trim(),
+        env_content: (form.get('env_content') || '').toString(),
+        preserve_paths: (form.get('preserve_paths') || '.env').toString().split(/[\s,]+/).filter(Boolean),
+        auto_install_tools: form.get('auto_install_tools') === 'on',
+        nginx_domain: (form.get('nginx_domain') || '').toString().trim().toLowerCase(),
+        nginx_names: (form.get('nginx_names') || '').toString().split(/[\s,]+/).filter(Boolean),
+        open_firewall: form.get('open_firewall') === 'on',
+        deploy_now: form.get('deploy_now') === 'on',
+      };
+      const res = await api(path + '/apps', payload);
+      if ($('dialog')?.open) $('dialog').close();
+      if (res.id) return trackJobBanner(res.id);
+      vpsGetCache.clear();
+      await render();
+    };
+
+    modal(isEdit ? vt('Sửa & Deploy dự án', 'Edit & Deploy Project') : vt('Deploy Project mới', 'New Project Deployment'), html, submitModalForm);
+
+    const formEl = $('#popup');
+    const els = formEl.elements;
+    const footerEl = formEl.querySelector('.modal-footer');
+    const submitBtn = footerEl?.querySelector('[type=submit]');
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'button dp-wiz-btn';
+    prevBtn.id = 'dp-wiz-prev';
+    prevBtn.textContent = '← ' + vt('Quay lại', 'Back');
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'button primary dp-wiz-btn';
+    nextBtn.id = 'dp-wiz-next';
+    nextBtn.textContent = vt('Tiếp tục', 'Next') + ' →';
+
+    if (footerEl && submitBtn) {
+      footerEl.insertBefore(prevBtn, submitBtn);
+      footerEl.insertBefore(nextBtn, submitBtn);
+    }
+
+    function showStepAlert(msg) {
+      $('#fields [role=alert]')?.remove();
+      if (!msg) return;
+      const p = document.createElement('p');
+      p.setAttribute('role', 'alert');
+      p.textContent = msg;
+      $('#fields').append(p);
+    }
+
+    function validateStepFields(stepNum) {
+      if (stepNum === 1) {
+        if (!els.name.value.trim()) {
+          els.name.focus();
+          return vt('Hãy nhập Tên dự án trước khi tiếp tục.', 'Please enter a project name.');
+        }
+        const dirVal = els.target_dir.value.trim();
+        if (!dirVal || !dirVal.startsWith('/')) {
+          els.target_dir.focus();
+          return vt('Thư mục trên VPS phải là đường dẫn tuyệt đối bắt đầu bằng "/".', 'Target directory must start with "/".');
+        }
+        const src = els.source_type.value;
+        if (src === 'git' && !els.git_url.value.trim()) {
+          els.git_url.focus();
+          return vt('Hãy nhập Git Repository URL.', 'Please enter a Git Repository URL.');
+        }
+        if (src === 'upload' && !currentUploadId && !isEdit) {
+          return vt('Hãy chọn file nén hoặc thư mục để tải lên trước khi tiếp tục.', 'Please upload a source archive or folder before continuing.');
+        }
+      }
+      if (stepNum === 2) {
+        const rt = els.runtime_mode.value;
+        if (rt !== 'none') {
+          const p = Number(els.port.value);
+          if (!Number.isInteger(p) || p < 1 || p > 65535) {
+            els.port.focus();
+            return vt('Port ứng dụng phải nằm trong khoảng 1–65535.', 'App port must be between 1 and 65535.');
+          }
+        }
+      }
+      return '';
+    }
+
+    function updateSummaryCard() {
+      const box = $('#dp-summary-card');
+      if (!box) return;
+      const srcLabels = {git: 'Git Repo', upload: vt('Upload từ máy', 'Local Upload'), existing: vt('Thư mục có sẵn', 'Existing Dir')};
+      const rtLabels = {pm2: 'PM2', systemd: 'Systemd', dockerfile: 'Dockerfile', docker_compose: 'Docker Compose', none: vt('Nginx tĩnh / SPA / PHP', 'Static / SPA / PHP')};
+      const pt = DEPLOY_PRESETS[els.project_type.value]?.label[vpsEnglish ? 1 : 0] || els.project_type.value;
+      const pm = els.package_manager.value;
+      const rt = els.runtime_mode.value;
+      const where = rt === 'none' ? (els.output_dir.value.trim() || '.') : ':' + (els.port.value || 3000);
+      box.innerHTML = `
+        <strong>${escapeHTML(els.name.value.trim() || 'my-web-app')} → <code>${escapeHTML(els.target_dir.value.trim() || '/var/www/my-web-app')}</code></strong>
+        <div class="deploy-wiz-summary-meta">
+          <span>📦 ${escapeHTML(srcLabels[els.source_type.value] || els.source_type.value)}</span>
+          <span>⚙️ ${escapeHTML(pt)}${pm !== 'none' ? ' · ' + escapeHTML(pm) : ''}</span>
+          <span>🚀 ${escapeHTML(rtLabels[rt] || rt)} (${escapeHTML(where)})</span>
+        </div>
+      `;
+    }
+
+    function syncSubmitLabel() {
+      if (!submitBtn) return;
+      const deployNow = els.deploy_now.checked;
+      submitBtn.textContent = deployNow
+        ? (isEdit ? vt('Lưu & Deploy ngay', 'Save & Deploy') : vt('Deploy ngay', 'Deploy Now'))
+        : vt('Lưu cấu hình', 'Save Config');
+    }
+
+    function showStep(stepNum) {
+      currentStepRef = Math.max(1, Math.min(3, stepNum));
+      showStepAlert('');
+      for (const panel of formEl.querySelectorAll('.deploy-step-panel')) {
+        panel.hidden = Number(panel.dataset.step) !== currentStepRef;
+      }
+      for (const btn of formEl.querySelectorAll('.deploy-step-btn')) {
+        const n = Number(btn.dataset.stepBtn);
+        btn.classList.toggle('is-active', n === currentStepRef);
+        btn.classList.toggle('is-done', n < currentStepRef);
+        btn.setAttribute('aria-current', n === currentStepRef ? 'step' : 'false');
+        const numEl = btn.querySelector('.deploy-step-num');
+        if (numEl) numEl.textContent = n < currentStepRef ? '✓' : String(n);
+      }
+      prevBtn.hidden = currentStepRef === 1;
+      nextBtn.hidden = currentStepRef === 3;
+      if (submitBtn) submitBtn.hidden = currentStepRef !== 3;
+      if (currentStepRef === 3) {
+        updateSummaryCard();
+        syncSubmitLabel();
+      }
+      const fieldsEl = $('#fields');
+      if (fieldsEl) fieldsEl.scrollTop = 0;
+    }
+
+    function validateAndAdvance(fromStep, toStep) {
+      for (let s = fromStep; s < toStep; s++) {
+        const err = validateStepFields(s);
+        if (err) {
+          showStep(s);
+          showStepAlert(err);
+          return false;
+        }
+      }
+      showStep(toStep);
+      return true;
+    }
+
+    prevBtn.onclick = () => showStep(currentStepRef - 1);
+    nextBtn.onclick = () => validateAndAdvance(currentStepRef, currentStepRef + 1);
+    for (const btn of formEl.querySelectorAll('.deploy-step-btn')) {
+      btn.onclick = () => {
+        const target = Number(btn.dataset.stepBtn);
+        if (target <= currentStepRef || isEdit) showStep(target);
+        else validateAndAdvance(currentStepRef, target);
+      };
+    }
+
+    const stepKeyHandler = e => {
+      if (!formEl.querySelector('.deploy-form') || !$('dialog')?.open) {
+        formEl.removeEventListener('keydown', stepKeyHandler);
+        return;
+      }
+      if (e.key === 'Enter' && currentStepRef < 3 && !['TEXTAREA', 'BUTTON'].includes(e.target?.tagName)) {
+        e.preventDefault();
+        validateAndAdvance(currentStepRef, currentStepRef + 1);
+      }
+    };
+    formEl.addEventListener('keydown', stepKeyHandler);
+
+    const srcInput = els.source_type;
+    const syncSourceTabs = next => {
+      srcInput.value = next;
+      for (const b of formEl.querySelectorAll('[data-src-tab]')) {
+        b.setAttribute('aria-pressed', String(b.dataset.srcTab === next));
+      }
+      $('#dp-src-git').hidden = next !== 'git';
+      $('#dp-src-upload').hidden = next !== 'upload';
+      $('#dp-src-existing').hidden = next !== 'existing';
+      showStepAlert('');
+    };
+    for (const b of formEl.querySelectorAll('[data-src-tab]')) {
+      b.onclick = () => syncSourceTabs(b.dataset.srcTab);
+    }
+
+    const syncRuntimeFields = () => {
+      const rt = els.runtime_mode.value;
+      const isDocker = rt === 'dockerfile' || rt === 'docker_compose';
+      $('#dp-install-wrap').hidden = isDocker || (els.package_manager.value === 'none' && !els.install_cmd.value.trim());
+      $('#dp-build-wrap').hidden = isDocker;
+      $('#dp-start-wrap').hidden = !['pm2', 'systemd'].includes(rt);
+      $('#dp-out-wrap').hidden = rt !== 'none';
+      $('#dp-df-wrap').hidden = rt !== 'dockerfile';
+      $('#dp-cmp-wrap').hidden = rt !== 'docker_compose';
+      $('#dp-port-wrap').hidden = rt === 'none';
+      $('#dp-cport-wrap').hidden = rt !== 'dockerfile';
+      $('#dp-pubport-wrap').hidden = rt !== 'dockerfile';
+      $('#dp-dpull-wrap').hidden = rt !== 'docker_compose';
+      if ($('#dp-ufw-wrap')) $('#dp-ufw-wrap').hidden = rt === 'none';
+    };
+
+    for (const fname of ['install_cmd', 'build_cmd', 'start_cmd']) {
+      els[fname].addEventListener('input', () => {cmdsEditedByUser = true;});
+    }
+
+    els.project_type.onchange = () => {
+      const p = DEPLOY_PRESETS[els.project_type.value] || DEPLOY_PRESETS.custom;
+      els.package_manager.value = p.pm;
+      els.runtime_mode.value = p.runtime;
+      els.install_cmd.value = p.install;
+      els.build_cmd.value = p.build;
+      els.start_cmd.value = p.start;
+      els.output_dir.value = p.output;
+      els.port.value = p.port;
+      els.container_port.value = p.port;
+      cmdsEditedByUser = false;
+      const pill = $('#dp-preset-pill');
+      if (pill) pill.textContent = '⚡ ' + vt('Mẫu đã chọn:', 'Selected preset:') + ' ' + p.label[vpsEnglish ? 1 : 0];
+      syncRuntimeFields();
+    };
+
+    els.package_manager.onchange = () => {
+      if (!cmdsEditedByUser) {
+        const cmds = deployCommandsForPm(els.project_type.value, els.package_manager.value);
+        if (cmds) {
+          els.install_cmd.value = cmds.install;
+          els.build_cmd.value = cmds.build;
+          els.start_cmd.value = cmds.start;
+        }
+      }
+      syncRuntimeFields();
+    };
+
+    els.runtime_mode.onchange = syncRuntimeFields;
+    els.deploy_now.onchange = syncSubmitLabel;
+    syncRuntimeFields();
+    showStep(currentStepRef);
+
+    // Auto-suggest target_dir when typing project name in new deployment
+    if (!isEdit) {
+      let dirTouched = false;
+      els.target_dir.addEventListener('input', () => {dirTouched = true;});
+      els.name.addEventListener('input', () => {
+        if (dirTouched) return;
+        const slug = els.name.value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 'my-web-app';
+        els.target_dir.value = '/var/www/' + slug;
+      });
+    }
+
+    $('#dp-browse-dir').onclick = () => {
+      openVpsDirBrowser(path, els.target_dir.value.trim() || '/var/www', picked => {
+        els.target_dir.value = picked;
+        els.target_dir.dispatchEvent(new Event('input', {bubbles: true}));
+      });
+    };
+
+    $('#dp-detect-btn').onclick = async () => {
+      const btn = $('#dp-detect-btn');
+      const banner = $('#dp-inspect-banner');
+      btn.disabled = true;
+      banner.hidden = false;
+      banner.textContent = vt('Đang quét thư mục và công cụ trên VPS…', 'Inspecting VPS directory and tools…');
+      try {
+        const res = await api(path + '/deploy/inspect?' + new URLSearchParams({
+          path: els.target_dir.value.trim(),
+          run_user: els.run_user.value.trim(),
+        }));
+        if (!banner.isConnected) return;
+        const installedTools = Object.entries(res.tools || {}).filter(([, v]) => Boolean(v)).map(([k, v]) => `${k}${v.length < 18 ? ' ' + v : ''}`);
+        const s = res.suggestion;
+        if (s) {
+          els.project_type.value = s.project_type;
+          els.package_manager.value = s.package_manager;
+          els.runtime_mode.value = s.runtime_mode;
+          els.install_cmd.value = s.install_cmd || '';
+          els.build_cmd.value = s.build_cmd || '';
+          els.start_cmd.value = s.start_cmd || '';
+          els.output_dir.value = s.output_dir || '.';
+          if (s.port) {
+            els.port.value = s.port;
+            els.container_port.value = s.port;
+          }
+          if (s.dockerfile_path) els.dockerfile_path.value = s.dockerfile_path;
+          if (s.compose_file) els.compose_file.value = s.compose_file;
+          syncRuntimeFields();
+          const pill = $('#dp-preset-pill');
+          const matchedLabel = DEPLOY_PRESETS[s.project_type]?.label[vpsEnglish ? 1 : 0];
+          if (pill && matchedLabel) pill.textContent = '✓ ' + vt('Nhận diện:', 'Detected:') + ' ' + matchedLabel;
+          if (s.env_example_keys?.length && !els.env_content.value.trim()) {
+            els.env_content.value = s.env_example_keys.map(k => `${k}=`).join('\n');
+          }
+          banner.innerHTML = `✓ ${vt('Nhận diện:', 'Detected:')} <strong>${escapeHTML(s.framework)}</strong> · ${escapeHTML(s.package_manager)} → ${escapeHTML(s.runtime_mode)}`
+            + (s.has_dockerfile ? ` · Dockerfile` : '')
+            + (s.has_compose ? ` · Compose` : '')
+            + (installedTools.length ? `<br><small>${vt('Công cụ sẵn có:', 'Installed tools:')} ${escapeHTML(installedTools.join(', '))}</small>` : '');
+        } else {
+          banner.innerHTML = (res.exists ? vt('Thư mục hiện chưa có tệp cấu hình để nhận diện.', 'Directory has no recognized manifest yet.') : vt('Thư mục chưa tồn tại (sẽ tự tạo khi deploy).', 'Directory does not exist yet (will be created on deploy).'))
+            + (installedTools.length ? `<br><small>${vt('Công cụ sẵn có:', 'Installed tools:')} ${escapeHTML(installedTools.join(', '))}</small>` : '');
+        }
+      } catch (err) {
+        if (banner.isConnected) banner.textContent = '✗ ' + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
+    const fInput = $('#dp-up-file'), dInput = $('#dp-up-dir'), dBtn = $('#dp-up-dir-btn'), upStatus = $('#dp-up-status');
+    const handleUpload = async (blob, filename) => {
+      upStatus.textContent = vt('Đang tải lên…', 'Uploading…');
+      const info = await uploadDeployArchive(blob, filename, pct => {
+        if (upStatus.isConnected) upStatus.textContent = vt('Đang tải lên… ', 'Uploading… ') + pct + '%';
+      });
+      currentUploadId = info.id;
+      if (upStatus.isConnected) {
+        upStatus.textContent = `✓ ${info.id} · ${info.file_count} files` + (info.has_single_root ? ` (root: ${info.single_root})` : '');
+      }
+    };
+    fInput.onchange = () => {
+      if (fInput.files[0]) handleUpload(fInput.files[0], fInput.files[0].name).catch(e => {upStatus.textContent = '✗ ' + e.message;});
+    };
+    dBtn.onclick = () => dInput.click();
+    dInput.onchange = async () => {
+      if (!dInput.files.length) return;
+      try {
+        upStatus.textContent = vt('Đang đóng gói thư mục…', 'Packing folder…');
+        const packed = await buildTarBlobFromFiles(dInput.files, $('#dp-up-skip').checked);
+        await handleUpload(packed.blob, 'folder-upload.tar');
+      } catch (err) {
+        if (upStatus.isConnected) upStatus.textContent = '✗ ' + err.message;
+      }
+    };
+  }
+}

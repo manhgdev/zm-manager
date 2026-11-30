@@ -17,6 +17,8 @@ SECRET_FIELDS = frozenset({
     "token",
     "recovery_code",
     "secret",
+    "git_token",
+    "env_content",
 })
 ENC_PREFIX = "enc:"
 

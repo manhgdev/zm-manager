@@ -7,3 +7,6 @@ __pycache__/
 *.pyc
 dist/
 .DS_Store
+*.bk1
+*.bk2
+*.bk3

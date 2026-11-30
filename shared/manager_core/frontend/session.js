@@ -59,7 +59,7 @@ window.zmStorageModal=async function({csrfToken,openModal,closeModal,onSwitched,
   <div id="zm-mongo-only"${info.backend==='mongodb'?'':' hidden'}>
     <div class="form-grid" style="margin-top:12px">
       ${presetHtml}
-      <label class="field wide">${t('Chuỗi kết nối MongoDB (URI)','MongoDB Connection URI')}<input name="uri" autocomplete="off" placeholder="${esc(info.has_uri?(t('Để trống để giữ URI đã lưu: ','Leave blank to keep: ')+info.uri_masked):'mongodb://user:pass@host:27017/?authSource=admin')}"></label>
+      <label class="field wide">${t('Chuỗi kết nối MongoDB (URI)','MongoDB Connection URI')}<input name="uri" autocomplete="off" value="${esc(info.has_uri?(info.uri_masked||''):'')}" placeholder="mongodb://user:pass@host:27017/?authSource=admin"></label>
       <label class="field wide">${t('Tên Database riêng','Database name')}<input name="database" value="${esc(info.database||'zm_manager')}" placeholder="zm_manager"><small>${t('MongoDB tự tạo database này (ví dụ zm_manager) tách biệt hoàn toàn với dữ liệu app của bạn.','MongoDB creates this database separately from your app databases.')}</small></label>
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">
@@ -73,7 +73,9 @@ window.zmStorageModal=async function({csrfToken,openModal,closeModal,onSwitched,
     const fd=formEl instanceof FormData?formEl:new FormData(formEl);
     const rootEl=document.getElementById('modal');
     const pid=rootEl.querySelector('#zm-st-preset')?.value||'';
-    await req('/api/storage/switch',{backend:fd.get('backend'),scope:fd.get('scope')||'both',uri:(fd.get('uri')||'').trim(),database:(fd.get('database')||'zm_manager').trim(),profile_id:pid,auto_sync:true});
+    const rawUri=(fd.get('uri')||'').trim();
+    const effectiveUri=(info.has_uri&&rawUri===(info.uri_masked||'').trim())?'':rawUri;
+    await req('/api/storage/switch',{backend:fd.get('backend'),scope:fd.get('scope')||'both',uri:effectiveUri,database:(fd.get('database')||'zm_manager').trim(),profile_id:pid,auto_sync:true});
     closeModal();
     if(onSwitched)onSwitched();
   });
@@ -86,7 +88,11 @@ window.zmStorageModal=async function({csrfToken,openModal,closeModal,onSwitched,
     presetSel.onchange=()=>{uriInput.value=byId.get(presetSel.value)?.uri||'';};
     uriInput.oninput=()=>{if(uriInput.value.trim())presetSel.value='';};
   }
-  const getParams=()=>({uri:(uriInput.value||'').trim(),database:(root.querySelector('[name=database]').value||'zm_manager').trim(),profile_id:presetSel?.value||''});
+  const getParams=()=>{
+    const rawUri=(uriInput.value||'').trim();
+    const effectiveUri=(info.has_uri&&rawUri===(info.uri_masked||'').trim())?'':rawUri;
+    return {uri:effectiveUri,database:(root.querySelector('[name=database]').value||'zm_manager').trim(),profile_id:presetSel?.value||''};
+  };
   root.querySelector('#zm-st-test').onclick=async()=>{
     out.textContent=t('Đang kiểm tra kết nối…','Testing connection…');
     try{const r=await req('/api/storage/test',getParams());out.textContent='✓ '+t('Kết nối OK','Connected')+' · MongoDB '+r.version+' · '+r.latency_ms+' ms ('+(r.collections.length?r.collections.join(', '):t('DB mới chưa có collection','New DB'))+')';}

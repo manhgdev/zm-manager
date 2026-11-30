@@ -49,6 +49,10 @@
   "bun": "Bun",
   "pm2": "PM2",
   "yarn": "yarn",
+  "pnpm": "pnpm",
+  "php-cli": "PHP CLI",
+  "php-fpm": "PHP-FPM",
+  "composer": "Composer",
   "fast-cli": "fast-cli",
   "pm2-logrotate": "PM2 Logrotate · 100M / 3 / gzip",
   "python-env": "Python venv · pip, setuptools, wheel",
@@ -71,5 +75,13 @@
   "certbot-timer": "Certbot · tự gia hạn",
   "docker-engine": "Docker Engine",
   "docker-service": "Docker · daemon",
-  "docker-compose": "Docker Compose"
+  "docker-compose": "Docker Compose",
+  "rust": "Rust (rustup + cargo)",
+  "deno": "Deno",
+  "openjdk": "Java JDK (OpenJDK)",
+  "maven": "Apache Maven",
+  "gradle": "Gradle",
+  "dotnet-sdk": ".NET SDK (C# LTS)",
+  "ruby-full": "Ruby",
+  "bundler": "Ruby Bundler"
 }

@@ -7,6 +7,9 @@ async function previewVps(path,data){
   const source='/etc/nginx/sites-available/'+domain;
   const site={domain,primary:domain,source,file_id:'web',kind:'proxy',target:'127.0.0.1:3000',listeners:['443'],https:true,enabled:true,managed:false,expires:64,renewal_names:[domain]};
   if(!data){
+    if(/^vps\/apps\/[^/]+\/logs$/.test(route)){
+      return {text:'[2026-11-30 13:45:01] Server listening on http://127.0.0.1:3000\n[2026-11-30 13:45:04] GET /health 200 2ms\n[2026-11-30 13:45:12] Connected to MongoDB replica set'};
+    }
     switch(route){
       case 'vps/machines':return [{id:'demo',name:'Ubuntu VPS · Demo'}];
       case machine:{
@@ -61,6 +64,24 @@ async function previewVps(path,data){
       case machine+'/nginx/web/ssl-status':return {served:{names:[domain],expires:'64 days'},timer:'active',cron:false,renewal:{enabled:true,method:'systemd',unit:'certbot.timer',cron:false,detail:'certbot.timer'}};
       case machine+'/nginx/web/logs':
       case machine+'/pm2':return [];
+      case machine+'/deploy/inspect':{
+        return {
+          exists:true,is_dir:true,empty:false,is_git:true,git_remote:'https://github.com/demo/next-shop.git',git_branch:'main',git_commit:'9f2c1a4',has_env:true,
+          tools:{git:'2.43.0',node:'v22.14.0',npm:'10.9.2',bun:'1.2.4',yarn:'1.22.22',pnpm:'10.4.1',pm2:'5.4.3',docker:'28.0.1',compose:'2.33.1',python3:'3.12.3',php:'8.3.6',composer:'2.8.5',go:'go1.23.6',cargo:'1.85.0',rustc:'1.85.0',deno:'2.2.4',java:'21.0.6',dotnet:'8.0.406',ruby:'3.3.7',nginx:'1.24.0',unzip:'6.0'},
+          suggestion:{project_type:'node_ssr',package_manager:'pnpm',runtime_mode:'pm2',install_cmd:'pnpm install',build_cmd:'pnpm run build',start_cmd:'pnpm run start',output_dir:'.',port:3000,nginx_kind:'proxy',framework:'Next.js SSR',has_dockerfile:true,has_compose:false,env_example_keys:['NODE_ENV','PORT','MONGODB_URI']}
+        };
+      }
+      case machine+'/apps':return {
+        status_error:'',
+        apps:[
+          {id:'demo-api',machine_id:'demo',name:'api-express-v2',service_name:'zm-app-api-express-demo01',target_dir:'/var/www/api-express',source_type:'git',git_url:'https://github.com/zm-demo/api-express.git',git_branch:'main',last_commit:'9f2c1a4',project_type:'node_ssr',package_manager:'pnpm',runtime_mode:'pm2',install_cmd:'pnpm install',build_cmd:'pnpm run build',start_cmd:'pnpm run start',output_dir:'.',port:3000,nginx_domain:'api.example.test',env_count:4,has_git_token:false,live:{state:'running',detail:'PM2 · online (restarts: 0)',dir_exists:true,port_listening:true,git_commit:'9f2c1a4'}},
+          {id:'demo-rust',machine_id:'demo',name:'rust-axum-gateway',service_name:'zm-app-rust-axum-demo06',target_dir:'/opt/rust-axum-gateway',source_type:'git',git_url:'https://github.com/zm-demo/rust-axum.git',git_branch:'main',last_commit:'b3e7c90',project_type:'rust',package_manager:'cargo',runtime_mode:'systemd',install_cmd:'cargo fetch',build_cmd:'cargo build --release',start_cmd:'./target/release/axum_gateway',output_dir:'.',port:8080,nginx_domain:'rust.example.test',env_count:3,has_git_token:false,live:{state:'running',detail:'systemd · active (running) · PID 3190',dir_exists:true,port_listening:true,git_commit:'b3e7c90'}},
+          {id:'demo-dev',machine_id:'demo',name:'vite-preview-dev',service_name:'zm-app-vite-dev-demo02',target_dir:'/var/www/vite-dev',source_type:'git',git_url:'https://github.com/zm-demo/storefront.git',git_branch:'dev',last_commit:'4d18be2',project_type:'web_dev',package_manager:'bun',runtime_mode:'systemd',install_cmd:'bun install',build_cmd:'',start_cmd:'bun run dev --host 127.0.0.1 --port ${PORT:-5173}',output_dir:'.',port:5173,nginx_domain:'dev.example.test',env_count:2,has_git_token:false,live:{state:'running',detail:'systemd · active (running) · PID 2418',dir_exists:true,port_listening:true,git_commit:'4d18be2'}},
+          {id:'demo-spa',machine_id:'demo',name:'admin-dashboard',service_name:'zm-app-admin-demo03',target_dir:'/var/www/admin-spa',source_type:'git',git_url:'https://github.com/zm-demo/admin-spa.git',git_branch:'main',last_commit:'c71e09b',project_type:'spa',package_manager:'yarn',runtime_mode:'none',install_cmd:'yarn install',build_cmd:'yarn run build',start_cmd:'',output_dir:'dist',port:80,nginx_domain:'app.example.test',env_count:1,has_git_token:false,live:{state:'ready',detail:'/var/www/admin-spa/dist',dir_exists:true,port_listening:false,git_commit:'c71e09b'}},
+          {id:'demo-static',machine_id:'demo',name:'landing-page',service_name:'zm-app-landing-demo04',target_dir:'/var/www/landing',source_type:'upload',project_type:'static',package_manager:'none',runtime_mode:'none',install_cmd:'',build_cmd:'',start_cmd:'',output_dir:'.',port:80,nginx_domain:'web.example.test',env_count:0,has_git_token:false,live:{state:'ready',detail:'/var/www/landing',dir_exists:true,port_listening:false,git_commit:''}},
+          {id:'demo-compose',machine_id:'demo',name:'worker-compose',service_name:'zm-app-worker-demo05',target_dir:'/opt/worker-compose',source_type:'git',git_url:'https://github.com/zm-demo/worker-stack.git',git_branch:'main',last_commit:'88a01fd',project_type:'docker_compose',package_manager:'none',runtime_mode:'docker_compose',compose_file:'compose.yaml',port:8080,nginx_domain:'',env_count:3,has_git_token:true,live:{state:'stopped',detail:'Compose · exited (0)',dir_exists:true,port_listening:false,git_commit:'88a01fd'}}
+        ]
+      };
       case machine+'/jobs':return [{id:'sample',target:'web-demo',label:'Nginx',status:'succeeded',events:[{message:'nginx -t · OK'}]}];
       case machine+'/sftp/list':
       case 'vps/machines/__local__/sftp/list':{
@@ -69,6 +90,12 @@ async function previewVps(path,data){
         const showHidden=params.get('show_hidden')==='true';
         const now=Math.floor(Date.now()/1000)-3600;
         const trees={
+          '/var/www':[
+            {name:'api-express',path:'/var/www/api-express',type:'dir',size:4096,mode:0o755,octal:'0755',perms:'drwxr-xr-x',mtime:now-400},
+            {name:'vite-dev',path:'/var/www/vite-dev',type:'dir',size:4096,mode:0o755,octal:'0755',perms:'drwxr-xr-x',mtime:now-900},
+            {name:'admin-spa',path:'/var/www/admin-spa',type:'dir',size:4096,mode:0o755,octal:'0755',perms:'drwxr-xr-x',mtime:now-1800},
+            {name:'landing',path:'/var/www/landing',type:'dir',size:4096,mode:0o755,octal:'0755',perms:'drwxr-xr-x',mtime:now-3600}
+          ],
           '/root':[
             {name:'.ssh',path:'/root/.ssh',type:'dir',size:4096,mode:0o700,octal:'0700',perms:'drwx------',mtime:now-7200},
             {name:'.env',path:'/root/.env',type:'file',size:312,mode:0o600,octal:'0600',perms:'-rw-------',mtime:now-1200},

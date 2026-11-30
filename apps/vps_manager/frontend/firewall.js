@@ -51,7 +51,9 @@ async function firewallPage(view,path,rev,force=false){
   const mk=(text,tone,fn,sz='small')=>{const b=document.createElement('button');b.type='button';b.className='button'+(sz?' '+sz:'');if(tone)b.dataset.tone=tone;b.textContent=text;b.onclick=fn;return b;};
   const bulkOpen=mk('','create',()=>fwBulkDialog(s,path,'open',picked()),'');bulkOpen.hidden=true;
   const bulkClose=mk('','remove',()=>fwBulkDialog(s,path,'close',picked()),'');bulkClose.hidden=true;
-  heading.append(bulkOpen,bulkClose,mk('+ '+vt('Mở port','Open port'),'create',()=>fwOpenDialog(s,path),''),mk(vt('Làm mới','Refresh'),'info',()=>{fwCache.delete(host);vpsGetCache.clear();render();},''));
+  const fwRef=mk('','info',()=>{fwCache.delete(host);vpsGetCache.clear();render();},'');
+  fwRef.innerHTML=VPS_REFRESH_SVG+' '+escapeHTML(vt('Làm mới','Refresh'));
+  heading.append(bulkOpen,bulkClose,mk('+ '+vt('Mở port','Open port'),'create',()=>fwOpenDialog(s,path),''),fwRef);
   if(oracle.detected)heading.append(mk(vt('Cấu hình Oracle Cloud','Oracle Cloud setup'),'configure',()=>ociDialog(s,path),''));
   if(s.ufw.installed&&!s.ufw.active)heading.append(mk(vt('Bật UFW (giữ SSH)','Enable UFW (keep SSH)'),'warning',()=>modal('UFW','<p>'+escapeHTML(vt('Cho phép cổng SSH '+s.ssh_ports.join(', ')+'/tcp rồi bật UFW.','Allow SSH port '+s.ssh_ports.join(', ')+'/tcp, then enable UFW.'))+'</p>',()=>fwSubmit({op:'enable',layers:['ufw']},path)),''));
   const ufwText=!s.ufw.installed?vt('UFW chưa cài','UFW not installed'):s.ufw.active?vt('UFW đang bật','UFW active'):vt('UFW đang tắt','UFW inactive');

@@ -1109,7 +1109,7 @@ def recipe_process(script, as_user, user, timeout, errexit=True):
     args = ["env", f"PATH={extra_path}:" + os.environ.get("PATH", ""), "bash", flags, script]
     if as_user:
         account = pwd.getpwnam(user)
-        prefix = f'export NVM_DIR="$HOME/.nvm"; if [ -s "$NVM_DIR/nvm.sh" ]; then . "$NVM_DIR/nvm.sh"; fi; export PATH="$HOME/.bun/bin:$HOME/.local/bin:{extra_path}:$PATH"; '
+        prefix = f'export NVM_DIR="$HOME/.nvm"; if [ -s "$NVM_DIR/nvm.sh" ]; then . "$NVM_DIR/nvm.sh"; fi; export PATH="$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.deno/bin:$HOME/.dotnet:$HOME/.local/bin:{extra_path}:$PATH"; '
         args = ["env", "HOME=" + account.pw_dir, "USER=" + user, "LOGNAME=" + user, "bash", flags, prefix + script]
         if os.geteuid()!=account.pw_uid:
             args=["runuser","-u",user,"--",*args]
@@ -1222,6 +1222,12 @@ UNINSTALL_RECIPES={
     "node-lts":("rm -rf \"$HOME/.nvm/versions/node\"",True),
     "pm2":("npm uninstall -g pm2",True),
     "yarn":("npm uninstall -g yarn",True),
+    "pnpm":("npm uninstall -g pnpm",True),
+    "composer":("rm -f /usr/local/bin/composer",False),
+    "rust":("(\"$HOME/.cargo/bin/rustup\" self uninstall -y || rm -rf \"$HOME/.rustup\" \"$HOME/.cargo\")",True),
+    "deno":("rm -rf \"$HOME/.deno\"",True),
+    "dotnet-sdk":("rm -rf \"$HOME/.dotnet\"",True),
+    "bundler":("gem uninstall -aIx bundler || true",False),
     "fast-cli":("npm uninstall -g fast-cli",True),
     "pm2-logrotate":("pm2 uninstall pm2-logrotate",True),
     "python-env":("rm -rf \"$HOME/.venvs/zm-vps\"",True),

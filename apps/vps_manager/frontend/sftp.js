@@ -2,10 +2,11 @@
 const sftpTabs=[];
 let activeSftpTabId='',sftpTabSeq=0,sftpPaneSeq=0,sftpXferSeq=0;
 const sftpTransfers=[];
-let sftpDrawerOpen=true,sftpPendingMachineId='';
+let sftpDrawerOpen=true,sftpPendingMachineId='',sftpPendingPath='';
 
-window.openSftpForMachine=function(machineId){
+window.openSftpForMachine=function(machineId,initialPath=''){
   sftpPendingMachineId=machineId||'';
+  sftpPendingPath=initialPath||'';
   location.hash='#sftp';
 };
 
@@ -47,43 +48,7 @@ function sftpIcon(entry){
   return '<span class="sftp-ico">📃</span>';
 }
 
-function sftpOsMeta(s){
-  const hay=[s.os,s.name,s.host,s.user].filter(Boolean).join(' ').toLowerCase();
-  if(/win|windows|administrator/.test(hay)){
-    return {
-      key:'windows',label:'Windows',color:'#0284c7',bg:'#e0f2fe',
-      svg:'<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M3 5.5 10.5 4.4v7.1H3V5.5zm8.5-1.2L21 3v8.5h-9.5V4.3zM3 12.5h7.5v7.1L3 18.5v-6zm8.5 0H21V21l-9.5-1.3v-7.2z"/></svg>'
-    };
-  }
-  if(/redhat|rhel|centos|rocky|alma|fedora|oracle|opc|ec2-user/.test(hay)){
-    return {
-      key:'redhat',label:/oracle|opc/.test(hay)?'Oracle/RHEL':'Red Hat',color:'#dc2626',bg:'#fee2e2',
-      svg:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 14c1.5-4.5 4-7 7-7s5.5 2.5 7 7"/><path d="M3 15c2.5 2 5.5 3 9 3s6.5-1 9-3"/><path d="M9 11.5c1.8-.6 4.2-.6 6 0"/></svg>'
-    };
-  }
-  if(/ubuntu/.test(hay)){
-    return {
-      key:'ubuntu',label:'Ubuntu',color:'#ea580c',bg:'#ffedd5',
-      svg:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="5"/><circle cx="12" cy="4" r="1.5" fill="currentColor"/><circle cx="5.2" cy="16" r="1.5" fill="currentColor"/><circle cx="18.8" cy="16" r="1.5" fill="currentColor"/></svg>'
-    };
-  }
-  if(/debian/.test(hay)){
-    return {
-      key:'debian',label:'Debian',color:'#be123c',bg:'#ffe4e6',
-      svg:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 12a2 2 0 1 0-2-2c0 2.2 1.8 4 4 4a5 5 0 0 0 5-5c0-3.5-3-6-7-6-4.5 0-8 3.5-8 8 0 5 3.8 9 9 9"/></svg>'
-    };
-  }
-  if(s.mode==='local'||/mac|darwin/.test(hay)){
-    return {
-      key:'local',label:'Local',color:'#475569',bg:'#f1f5f9',
-      svg:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>'
-    };
-  }
-  return {
-    key:'linux',label:'Linux',color:'#15803d',bg:'#dcfce7',
-    svg:'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 10 3 2.5L7 15"/><path d="M13 15h4"/></svg>'
-  };
-}
+const sftpOsMeta=hostOsMeta;
 
 function buildSftpAutoRects(count){
   if(count<=0)return [];
@@ -160,9 +125,11 @@ async function sftpPage(view,path,rev){
   }
   const currentHost=$('#hosts')?.value||servers.find(s=>s.id!=='__local__')?.id||servers[0]?.id||'';
   if(sftpPendingMachineId){
-    const targetId=sftpPendingMachineId;
+    const targetId=sftpPendingMachineId,targetPath=sftpPendingPath;
     sftpPendingMachineId='';
-    createSftpTab(servers,targetId);
+    sftpPendingPath='';
+    const tab=createSftpTab(servers,targetId);
+    if(targetPath&&tab.panes[0])tab.panes[0].cwd=targetPath;
   }else if(!sftpTabs.length){
     createSftpTab(servers,'');
   }
@@ -618,7 +585,8 @@ async function sftpPage(view,path,rev){
       tab.panes.forEach((p,i)=>{p.rect={...rects[i]};});
       renderTabs();renderStage();
     };
-    el.querySelector('.sftp-host-select').onchange=e=>{
+    const hostSel=el.querySelector('.sftp-host-select');
+    hostSel.onchange=e=>{
       pane.machineId=e.target.value;
       pane.cwd='';
       pane.filter='';
@@ -628,6 +596,7 @@ async function sftpPage(view,path,rev){
       if(pane.machineId)loadPane(pane,'');
       else{renderTabs();renderStage();}
     };
+    enhanceHostSelect(hostSel,{hosts:servers,placeholder:vt('Chọn máy chủ…','Select host…')});
     el.querySelector('.sftp-home').onclick=()=>loadPane(pane,'~');
     el.querySelector('.sftp-up').onclick=()=>loadPane(pane,sftpParentPath(pane.cwd));
     el.querySelector('.sftp-refresh').onclick=()=>loadPane(pane,pane.cwd);

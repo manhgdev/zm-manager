@@ -1,0 +1,1267 @@
+import io
+import json
+import tarfile
+import time
+import zipfile
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from apps.vps_manager.backend import deploy_service, deploy_transfer, deploy_worker
+from apps.vps_manager.backend.app import CATALOG, create_app
+from shared.manager_core.store import _decrypt_secrets, _encrypt_secrets
+from cryptography.fernet import Fernet
+
+
+def _make_tar_gz(path: Path, files: dict[str, bytes], symlinks: list[tuple[str, str]] | None = None):
+    with tarfile.open(path, "w:gz") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        for name, target in symlinks or []:
+            info = tarfile.TarInfo(name)
+            info.type = tarfile.SYMTYPE
+            info.linkname = target
+            tar.addfile(info)
+
+
+def _make_zip(path: Path, files: dict[str, bytes]):
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+
+
+def test_secret_fields_encrypt_git_token_and_env_content():
+    cipher = Fernet(Fernet.generate_key())
+    doc = {"name": "app", "git_token": "ghp_secret123", "env_content": "DB_PASS=p@ss\nPORT=3000"}
+    encrypted = _encrypt_secrets(doc, cipher)
+    assert encrypted["git_token"].startswith("enc:")
+    assert encrypted["env_content"].startswith("enc:")
+    assert "ghp_secret123" not in encrypted["git_token"]
+    assert "p@ss" not in encrypted["env_content"]
+    decoded = _decrypt_secrets(encrypted, cipher)
+    assert decoded == doc
+
+
+def test_deploy_transfer_inspects_zip_tar_and_rejects_traversal(tmp_path):
+    tgz = tmp_path / "repo.tar.gz"
+    _make_tar_gz(tgz, {"my-repo-main/package.json": b'{"name":"demo"}', "my-repo-main/index.js": b"console.log(1)"})
+    info = deploy_transfer.inspect_archive(tgz)
+    assert info["format"] == "tar.gz"
+    assert info["file_count"] == 2
+    assert info["has_single_root"] is True
+    assert info["single_root"] == "my-repo-main"
+
+    zpath = tmp_path / "site.zip"
+    _make_zip(zpath, {"index.html": b"<h1>Hi</h1>", "assets/app.js": b""})
+    zinfo = deploy_transfer.inspect_archive(zpath)
+    assert zinfo["format"] == "zip"
+    assert zinfo["has_single_root"] is False
+
+    evil_tar = tmp_path / "evil.tar.gz"
+    _make_tar_gz(evil_tar, {"../etc/passwd": b"root"})
+    with pytest.raises(ValueError, match="path traversal"):
+        deploy_transfer.inspect_archive(evil_tar)
+
+    evil_link = tmp_path / "evil-link.tar.gz"
+    _make_tar_gz(evil_link, {}, symlinks=[("app/key", "/etc/shadow")])
+    with pytest.raises(ValueError, match="không an toàn"):
+        deploy_transfer.inspect_archive(evil_link)
+
+    evil_zip = tmp_path / "evil.zip"
+    _make_zip(evil_zip, {"../../secret.txt": b"x"})
+    with pytest.raises(ValueError, match="path traversal"):
+        deploy_transfer.inspect_archive(evil_zip)
+
+
+def test_target_dir_validation_blocks_protected_paths():
+    for bad in ("/", "/etc", "/etc/nginx", "/var", "/home", "/root", "/usr/local", "relative/path", "/var/www/../../etc/ssh"):
+        with pytest.raises(ValueError):
+            deploy_worker.validate_target_dir(bad)
+
+    for ok in ("/var/www/my-app", "/opt/apps/api", "/home/ubuntu/site", "/root/demo-web"):
+        assert str(deploy_worker.validate_target_dir(ok)) == ok
+
+
+def test_project_auto_detection_covers_multiple_ecosystems(tmp_path):
+    # 1. Next.js + pnpm
+    nxt = tmp_path / "next-app"
+    nxt.mkdir()
+    (nxt / "package.json").write_text(json.dumps({
+        "dependencies": {"next": "15.0.0", "react": "19.0.0"},
+        "scripts": {"dev": "next dev", "build": "next build", "start": "next start"},
+    }))
+    (nxt / "pnpm-lock.yaml").write_text("lockfileVersion: 9.0")
+    s1 = deploy_worker.detect_from_files(nxt)
+    assert s1["project_type"] == "node_ssr"
+    assert s1["package_manager"] == "pnpm"
+    assert s1["install_cmd"] == "pnpm install"
+    assert s1["build_cmd"] == "pnpm run build"
+    assert s1["start_cmd"] == "pnpm run start"
+
+    # 2. Vite + React SPA + Bun
+    spa = tmp_path / "spa-app"
+    spa.mkdir()
+    (spa / "package.json").write_text(json.dumps({
+        "dependencies": {"react": "19.0.0"},
+        "devDependencies": {"vite": "6.0.0"},
+        "scripts": {"dev": "vite", "build": "vite build"},
+    }))
+    (spa / "bun.lockb").write_bytes(b"bun")
+    s2 = deploy_worker.detect_from_files(spa)
+    assert s2["project_type"] == "spa"
+    assert s2["package_manager"] == "bun"
+    assert s2["output_dir"] == "dist"
+    assert s2["runtime_mode"] == "none"
+
+    # 3. Web Dev only
+    dev = tmp_path / "dev-app"
+    dev.mkdir()
+    (dev / "package.json").write_text(json.dumps({
+        "devDependencies": {"vite": "6.0.0"},
+        "scripts": {"dev": "vite"},
+    }))
+    s3 = deploy_worker.detect_from_files(dev)
+    assert s3["project_type"] == "web_dev"
+    assert s3["runtime_mode"] == "systemd"
+    assert s3["port"] == 5173
+
+    # 4. Python FastAPI
+    py = tmp_path / "py-app"
+    py.mkdir()
+    (py / "requirements.txt").write_text("fastapi==0.115.0\nuvicorn==0.34.0\n")
+    s4 = deploy_worker.detect_from_files(py)
+    assert s4["project_type"] == "python"
+    assert s4["package_manager"] == "pip"
+    assert s4["port"] == 8000
+
+    # 5. PHP Laravel
+    php_dir = tmp_path / "laravel"
+    (php_dir / "public").mkdir(parents=True)
+    (php_dir / "composer.json").write_text('{"require":{}}')
+    (php_dir / "public" / "index.php").write_text("<?php echo 1;")
+    s5 = deploy_worker.detect_from_files(php_dir)
+    assert s5["project_type"] == "php"
+    assert s5["package_manager"] == "composer"
+    assert s5["output_dir"] == "public"
+
+    # 6. Go & Compose & Static
+    go_dir = tmp_path / "go-app"
+    go_dir.mkdir()
+    (go_dir / "go.mod").write_text("module example.com/app\ngo 1.23")
+    assert deploy_worker.detect_from_files(go_dir)["project_type"] == "go"
+
+    cmp_dir = tmp_path / "cmp"
+    cmp_dir.mkdir()
+    (cmp_dir / "compose.yaml").write_text("services: {}")
+    assert deploy_worker.detect_from_files(cmp_dir)["project_type"] == "docker_compose"
+
+    st_dir = tmp_path / "static"
+    st_dir.mkdir()
+    (st_dir / "index.html").write_text("<h1>Static</h1>")
+    assert deploy_worker.detect_from_files(st_dir)["project_type"] == "static"
+
+
+def test_sync_source_upload_preserves_env_and_strips_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(deploy_worker, "chown_recursive", lambda *a, **k: None)
+    target = tmp_path / "site"
+    target.mkdir()
+    (target / ".env").write_text("EXISTING=keep_me\n")
+    (target / "old.txt").write_text("stale")
+    (target / "uploads").mkdir()
+    (target / "uploads" / "img.png").write_bytes(b"png")
+
+    archive = tmp_path / "upload.tar.gz"
+    _make_tar_gz(archive, {
+        "repo-main/index.html": b"<h1>Updated</h1>",
+        "repo-main/app.js": b"console.log('ok')",
+    })
+
+    res = deploy_worker.sync_source(
+        {
+            "source_type": "upload",
+            "remote_archive": str(archive),
+            "strip_root": True,
+            "clean_target": True,
+            "preserve_paths": [".env", "uploads"],
+            "manage_env": False,
+        },
+        target,
+        "root",
+        [],
+    )
+    assert res["commit"] == ""
+    assert (target / "index.html").read_bytes() == b"<h1>Updated</h1>"
+    assert not (target / "old.txt").exists()
+    assert (target / ".env").read_text() == "EXISTING=keep_me\n"
+    assert (target / "uploads" / "img.png").read_bytes() == b"png"
+    assert not archive.exists()
+
+
+def test_pm2_runner_and_systemd_unit_generation(tmp_path, monkeypatch):
+    import getpass
+    user = getpass.getuser()
+    runner = deploy_worker.write_pm2_runner(tmp_path, "bun run start", 4100, user)
+    content = runner.read_text()
+    assert "bun run start" in content
+    assert "'4100'" in content
+    assert (runner.stat().st_mode & 0o777) == 0o700
+
+    unit = deploy_worker.build_systemd_unit("zm-app-demo-123456", "Demo App", tmp_path, "pnpm run start", 3000, user)
+    assert f"User={user}" in unit
+    assert f"WorkingDirectory={tmp_path}" in unit
+    assert f"EnvironmentFile=-{tmp_path / '.env'}" in unit
+    assert "Environment=PORT=3000" in unit
+    assert "exec pnpm run start" in unit
+
+
+def test_required_catalog_packages_and_nginx_spec():
+    pkgs = deploy_service.required_catalog_packages(
+        {"source_type": "git", "project_type": "node_ssr", "package_manager": "pnpm", "runtime_mode": "pm2", "nginx_domain": "app.example.test"},
+        CATALOG.keys(),
+    )
+    assert pkgs == ["git", "pnpm", "pm2", "pm2-startup", "nginx", "nginx-service"]
+
+    spec_proxy = deploy_service.build_nginx_site_spec(
+        {"nginx_domain": "api.example.test", "nginx_names": ["www.api.example.test"], "project_type": "web_dev", "runtime_mode": "systemd", "port": 5173},
+        {"target_dir": "/var/www/dev"},
+    )
+    assert spec_proxy["kind"] == "proxy"
+    assert spec_proxy["backend"] == "127.0.0.1:5173"
+
+    spec_spa = deploy_service.build_nginx_site_spec(
+        {"nginx_domain": "spa.example.test", "project_type": "spa", "runtime_mode": "none", "output_dir": "dist"},
+        {"target_dir": "/var/www/spa"},
+    )
+    assert spec_spa["kind"] == "spa"
+    assert spec_spa["directory"] == "/var/www/spa/dist"
+
+
+def test_deploy_api_upload_create_orchestration_and_secrets(tmp_path, monkeypatch):
+    from apps.vps_manager.backend import app as module
+
+    calls = []
+
+    def fake_worker(machine, action, params, emit):
+        calls.append((action, params))
+        if action == "install":
+            return {"packages": params["packages"]}
+        if action == "deploy-run":
+            emit("Deploying demo app")
+            return {"target_dir": params["target_dir"], "run_user": "root", "commit": "abc1234", "commit_message": "init"}
+        if action == "inventory":
+            return {"sites": [], "php_sockets": ["/run/php/php8.3-fpm.sock"]}
+        if action == "site":
+            return {"websites": ["web.example.test"]}
+        if action == "deploy-status":
+            return {"statuses": {a["id"]: {"state": "running", "detail": "PM2 · online", "port_listening": True} for a in params["apps"]}}
+        if action == "deploy-control":
+            return {"ok": True}
+        if action == "deploy-logs":
+            return {"text": "listening on 3000"}
+        if action == "deploy-remove":
+            return {"removed": params["service_name"]}
+        raise AssertionError(action)
+
+    monkeypatch.setattr(module, "worker", fake_worker)
+    monkeypatch.setattr(module.stack_transfer, "transfer_bundle", lambda *a, **k: None)
+
+    archive_src = tmp_path / "src.zip"
+    _make_zip(archive_src, {"app/package.json": b'{"name":"web"}', "app/index.js": b"console.log(1)"})
+    raw_bytes = archive_src.read_bytes()
+
+    with TestClient(create_app(tmp_path / "data"), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        assert client.get("/api/vps/machines/demo/apps").status_code == 401
+        auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()
+        headers = {"X-CSRF-Token": auth["csrf"]}
+
+        ident = client.post("/api/vps/machines", json={"name": "Local", "mode": "local"}, headers=headers).json()["id"]
+
+        # Chunked upload in 2 parts
+        mid = len(raw_bytes) // 2
+        c1 = client.post(
+            "/api/vps/deploy/uploads?filename=web.zip&upload_id=u1&offset=0&final=false",
+            headers={**headers, "Content-Type": "application/octet-stream"},
+            content=raw_bytes[:mid],
+        )
+        assert c1.status_code == 200
+        c2 = client.post(
+            f"/api/vps/deploy/uploads?filename=web.zip&upload_id=u1&offset={mid}&final=true",
+            headers={**headers, "Content-Type": "application/octet-stream"},
+            content=raw_bytes[mid:],
+        )
+        assert c2.status_code == 200
+        upload_id = c2.json()["id"]
+        assert upload_id.endswith(".zip")
+
+        res = client.post(
+            f"/api/vps/machines/{ident}/apps",
+            headers=headers,
+            json={
+                "name": "My Web",
+                "target_dir": "/var/www/my-web",
+                "source_type": "upload",
+                "upload_id": upload_id,
+                "project_type": "node_ssr",
+                "package_manager": "bun",
+                "runtime_mode": "pm2",
+                "install_cmd": "bun install",
+                "start_cmd": "bun run start",
+                "port": 3100,
+                "env_content": "SECRET_KEY=top_secret_value\nPORT=3100",
+                "nginx_domain": "web.example.test",
+                "auto_install_tools": True,
+            },
+        )
+        assert res.status_code == 202
+        job_id = res.json()["id"]
+        app_id = res.json()["app"]["id"]
+        assert "top_secret_value" not in res.text
+
+        for _ in range(100):
+            job = client.get(f"/api/vps/jobs/{job_id}").json()
+            if job["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.02)
+        assert job["status"] == "succeeded"
+
+        actions_called = [a for a, _ in calls]
+        assert "install" in actions_called
+        assert "deploy-run" in actions_called
+        assert "site" in actions_called
+
+        listing = client.get(f"/api/vps/machines/{ident}/apps").json()
+        assert len(listing["apps"]) == 1
+        item = listing["apps"][0]
+        assert item["env_count"] == 2
+        assert "top_secret_value" not in json.dumps(listing)
+        assert item["live"]["state"] == "running"
+
+        env_res = client.get(f"/api/vps/apps/{app_id}/env").json()
+        assert "top_secret_value" in env_res["env_content"]
+
+        logs_res = client.get(f"/api/vps/apps/{app_id}/logs").json()
+        assert "listening on 3000" in logs_res["text"]
+
+        redep = client.post(f"/api/vps/apps/{app_id}/deploy", headers=headers, json={})
+        assert redep.status_code == 202
+        for _ in range(100):
+            rdj = client.get(f"/api/vps/jobs/{redep.json()['id']}").json()
+            if rdj["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.02)
+        assert rdj["status"] == "succeeded"
+
+        ctrl = client.post(f"/api/vps/apps/{app_id}/control", headers=headers, json={"operation": "restart"})
+        assert ctrl.status_code == 202
+        for _ in range(100):
+            cj = client.get(f"/api/vps/jobs/{ctrl.json()['id']}").json()
+            if cj["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.02)
+        assert cj["status"] == "succeeded"
+
+        rem = client.request("DELETE", f"/api/vps/apps/{app_id}", headers=headers, json={"delete_files": False})
+        assert rem.status_code == 202
+        for _ in range(100):
+            rj = client.get(f"/api/vps/jobs/{rem.json()['id']}").json()
+            if rj["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.02)
+        assert rj["status"] == "succeeded"
+        assert client.get(f"/api/vps/machines/{ident}/apps").json()["apps"] == []
+
+
+def test_sync_source_git_uses_ephemeral_askpass_and_redacts_token(tmp_path, monkeypatch):
+    import getpass
+    import subprocess as sp
+
+    user = getpass.getuser()
+    target = tmp_path / "git-app"
+    seen = []
+
+    def fake_user_env(u, script, cwd=None, timeout=600, check=True, stream=False, extra_env=None, secrets=None):
+        seen.append((script, dict(extra_env or {}), list(secrets or [])))
+        if "git clone" in script:
+            askpass = Path((extra_env or {})["GIT_ASKPASS"])
+            assert askpass.is_file()
+            assert (askpass.stat().st_mode & 0o777) == 0o700
+            assert "ghp_verysecret" in askpass.read_text()
+            assert "ghp_verysecret" not in script
+            return sp.CompletedProcess(script, 0, "", "")
+        if "git rev-parse" in script:
+            return sp.CompletedProcess(script, 0, "deadbeef\n", "")
+        if "git log" in script:
+            return sp.CompletedProcess(script, 0, "initial commit\n", "")
+        return sp.CompletedProcess(script, 0, "", "")
+
+    monkeypatch.setattr(deploy_worker, "chown_recursive", lambda *a, **k: None)
+    monkeypatch.setattr(deploy_worker, "_ensure_ssh_known_host", lambda *a, **k: None)
+    monkeypatch.setattr(deploy_worker, "user_env_cmd", fake_user_env)
+
+    res = deploy_worker.sync_source(
+        {
+            "source_type": "git",
+            "git_url": "https://github.com/org/private-repo.git",
+            "git_branch": "main",
+            "git_username": "x-access-token",
+            "git_token": "ghp_verysecret",
+            "shallow": True,
+            "manage_env": True,
+            "env_content": "JWT=my_jwt_val",
+        },
+        target,
+        user,
+        ["ghp_verysecret", "my_jwt_val"],
+    )
+    assert res == {"commit": "deadbeef", "commit_message": "initial commit"}
+    assert (target / ".env").read_text() == "JWT=my_jwt_val\n"
+    assert ((target / ".env").stat().st_mode & 0o777) == 0o600
+    assert any("git clone --depth 1 --branch main -- https://github.com/org/private-repo.git" in s for s, _, _ in seen)
+    # Ephemeral askpass directory must be deleted after sync_source returns
+    askpass_path = Path(seen[0][1]["GIT_ASKPASS"])
+    assert not askpass_path.exists()
+    assert deploy_worker.redact_text("auth failed for ghp_verysecret", ["ghp_verysecret"]) == "auth failed for •••"
+
+
+def test_multilang_auto_detection_and_catalog_api(tmp_path, monkeypatch):
+    # Rust (Axum)
+    rust_dir = tmp_path / "rust-axum"
+    rust_dir.mkdir()
+    (rust_dir / "Cargo.toml").write_text('[package]\nname = "edge-gw"\n[dependencies]\naxum = "0.8"\n')
+    sr = deploy_worker.detect_from_files(rust_dir)
+    assert sr["project_type"] == "rust"
+    assert sr["package_manager"] == "cargo"
+    assert sr["runtime_mode"] == "systemd"
+    assert sr["build_cmd"] == "cargo build --release"
+    assert sr["start_cmd"] == "./target/release/edge-gw"
+    assert sr["framework"] == "Rust (Axum)"
+
+    # Rust Trunk (WASM SPA)
+    trunk_dir = tmp_path / "rust-trunk"
+    trunk_dir.mkdir()
+    (trunk_dir / "Cargo.toml").write_text('[package]\nname = "ui-wasm"\n')
+    (trunk_dir / "Trunk.toml").write_text("[build]\n")
+    st = deploy_worker.detect_from_files(trunk_dir)
+    assert st["project_type"] == "spa"
+    assert st["package_manager"] == "cargo"
+    assert st["build_cmd"] == "trunk build --release"
+    assert st["output_dir"] == "dist"
+    assert st["nginx_kind"] == "spa"
+
+    # Deno
+    deno_dir = tmp_path / "deno-app"
+    deno_dir.mkdir()
+    (deno_dir / "deno.json").write_text(json.dumps({"tasks": {"start": "deno run -A server.ts"}}))
+    sd = deploy_worker.detect_from_files(deno_dir)
+    assert sd["project_type"] == "deno"
+    assert sd["package_manager"] == "deno"
+    assert sd["start_cmd"] == "deno task start"
+
+    # Java (Maven & Gradle)
+    mvn_dir = tmp_path / "java-mvn"
+    mvn_dir.mkdir()
+    (mvn_dir / "pom.xml").write_text("<project><dependencies><dependency>spring-boot</dependency></dependencies></project>")
+    sm = deploy_worker.detect_from_files(mvn_dir)
+    assert sm["project_type"] == "java"
+    assert sm["package_manager"] == "maven"
+    assert sm["build_cmd"] == "mvn -B package -DskipTests"
+    assert sm["framework"] == "Spring Boot (Maven)"
+
+    grd_dir = tmp_path / "java-grd"
+    grd_dir.mkdir()
+    (grd_dir / "build.gradle").write_text("plugins { id 'org.springframework.boot' }\n")
+    sg = deploy_worker.detect_from_files(grd_dir)
+    assert sg["project_type"] == "java"
+    assert sg["package_manager"] == "gradle"
+    assert sg["build_cmd"] == "gradle build -x test"
+    assert sg["framework"] == "Spring Boot (Gradle)"
+
+    # C# / .NET
+    net_dir = tmp_path / "dotnet-api"
+    net_dir.mkdir()
+    (net_dir / "MyWeb.csproj").write_text("<Project><PropertyGroup><AssemblyName>GatewayApi</AssemblyName></PropertyGroup></Project>")
+    sn = deploy_worker.detect_from_files(net_dir)
+    assert sn["project_type"] == "dotnet"
+    assert sn["package_manager"] == "dotnet"
+    assert sn["build_cmd"] == "dotnet publish -c Release -o .zm-publish"
+    assert sn["start_cmd"] == "dotnet .zm-publish/GatewayApi.dll --urls http://127.0.0.1:${PORT:-5000}"
+
+    # Ruby on Rails & Jekyll
+    rails_dir = tmp_path / "rails-app"
+    rails_dir.mkdir()
+    (rails_dir / "Gemfile").write_text('source "https://rubygems.org"\ngem "rails"\n')
+    srb = deploy_worker.detect_from_files(rails_dir)
+    assert srb["project_type"] == "ruby"
+    assert srb["package_manager"] == "bundler"
+    assert srb["start_cmd"] == "bundle exec rails server -b 127.0.0.1 -p ${PORT:-3000}"
+
+    jek_dir = tmp_path / "jekyll-site"
+    jek_dir.mkdir()
+    (jek_dir / "Gemfile").write_text('gem "jekyll"\n')
+    sjk = deploy_worker.detect_from_files(jek_dir)
+    assert sjk["project_type"] == "static"
+    assert sjk["package_manager"] == "bundler"
+    assert sjk["build_cmd"] == "bundle exec jekyll build"
+    assert sjk["output_dir"] == "_site"
+
+    # MkDocs & Hugo
+    mk_dir = tmp_path / "mkdocs-site"
+    mk_dir.mkdir()
+    (mk_dir / "mkdocs.yml").write_text("site_name: Docs\n")
+    smk = deploy_worker.detect_from_files(mk_dir)
+    assert smk["project_type"] == "static"
+    assert smk["package_manager"] == "pip"
+    assert smk["build_cmd"] == ".venv/bin/mkdocs build"
+    assert smk["output_dir"] == "site"
+
+    hg_dir = tmp_path / "hugo-site"
+    hg_dir.mkdir()
+    (hg_dir / "hugo.toml").write_text('title = "Blog"\n')
+    shg = deploy_worker.detect_from_files(hg_dir)
+    assert shg["project_type"] == "static"
+    assert shg["package_manager"] == "none"
+    assert shg["build_cmd"] == "hugo --minify"
+    assert shg["output_dir"] == "public"
+
+    # Software Center mapping for new package managers
+    for pm, expected in (
+        ("cargo", "rust"),
+        ("deno", "deno"),
+        ("maven", "maven"),
+        ("gradle", "gradle"),
+        ("dotnet", "dotnet-sdk"),
+        ("bundler", "bundler"),
+    ):
+        pkgs = deploy_service.required_catalog_packages({"source_type": "existing", "package_manager": pm, "runtime_mode": "systemd"}, CATALOG)
+        assert expected in pkgs
+
+    # End-to-end API deploy payload for Rust + Cargo + Systemd
+    import apps.vps_manager.backend.app as module
+
+    installed_packages = []
+
+    def fake_worker(machine, action, params, emit):
+        if action == "install":
+            installed_packages.extend(params["packages"])
+            return {"packages": params["packages"]}
+        if action == "deploy-run":
+            return {"target_dir": params["target_dir"], "run_user": "root", "commit": "", "commit_message": ""}
+        if action == "inventory":
+            return {"sites": [], "php_sockets": []}
+        if action == "deploy-status":
+            return {"statuses": {}}
+        return {"ok": True}
+
+    monkeypatch.setattr(module, "worker", fake_worker)
+
+    with TestClient(create_app(tmp_path / "data"), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()
+        headers = {"X-CSRF-Token": auth["csrf"]}
+        ident = client.post("/api/vps/machines", json={"name": "RustVPS", "mode": "local"}, headers=headers).json()["id"]
+
+        res = client.post(
+            f"/api/vps/machines/{ident}/apps",
+            headers=headers,
+            json={
+                "name": "rust-api",
+                "target_dir": "/opt/rust-api",
+                "source_type": "existing",
+                "project_type": "rust",
+                "package_manager": "cargo",
+                "runtime_mode": "systemd",
+                "install_cmd": "cargo fetch",
+                "build_cmd": "cargo build --release",
+                "start_cmd": "./target/release/rust-api",
+                "port": 8080,
+                "auto_install_tools": True,
+            },
+        )
+        assert res.status_code == 202
+        job_id = res.json()["id"]
+        for _ in range(100):
+            job = client.get(f"/api/vps/jobs/{job_id}").json()
+            if job["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.02)
+        assert job["status"] == "succeeded"
+        assert "rust" in installed_packages
+
+
+def _reserve_free_port() -> int:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _run_zm_runner_and_fetch(runner_path: Path, port: int, expected_substr: str) -> str:
+    import os
+    import signal
+    import subprocess as sp
+    import sys
+    import urllib.request
+
+    proc = sp.Popen(
+        [sys.executable, str(runner_path)],
+        cwd="/",
+        stdout=sp.PIPE,
+        stderr=sp.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        last_err = None
+        for _ in range(80):
+            if proc.poll() is not None:
+                out = proc.stdout.read() if proc.stdout else ""
+                raise AssertionError(f"Runner {runner_path} exited prematurely ({proc.returncode}): {out}")
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=0.5) as resp:
+                    body = resp.read().decode("utf-8", errors="replace")
+                    if resp.status == 200 and expected_substr in body:
+                        return body
+            except Exception as exc:
+                last_err = exc
+                time.sleep(0.1)
+        raise AssertionError(f"HTTP server on 127.0.0.1:{port} did not respond cleanly: {last_err}")
+    finally:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except OSError:
+            pass
+        proc.wait(timeout=5)
+
+
+def test_real_end_to_end_deploy_all_available_runtimes(tmp_path, monkeypatch):
+    import getpass
+    import shutil
+    from apps.vps_manager.backend import worker as vps_worker
+
+    user = getpass.getuser()
+    monkeypatch.setattr(deploy_worker, "chown_recursive", lambda *a, **k: None)
+
+    def _mock_pm2_write(target_dir: Path, start_cmd: str, port: int, run_user: str):
+        runner = deploy_worker.write_pm2_runner(target_dir, start_cmd, port, run_user)
+        return {"runtime": "pm2", "runner": str(runner)}
+
+    # 1. Static HTML via .zip upload + strip_root + Nginx config check
+    static_zip = tmp_path / "static.zip"
+    _make_zip(static_zip, {"landing-v1/index.html": b"<h1>Static Live</h1>", "landing-v1/app.css": b"body{}"})
+    static_dir = tmp_path / "app-static"
+    res_static = deploy_worker.deploy_run({
+        "run_user": user,
+        "target_dir": str(static_dir),
+        "source_type": "upload",
+        "remote_archive": str(static_zip),
+        "strip_root": True,
+        "project_type": "static",
+        "package_manager": "none",
+        "runtime_mode": "none",
+        "output_dir": ".",
+        "service_name": "zm-app-static-test",
+    })
+    assert Path(res_static["serve_dir"], "index.html").read_text() == "<h1>Static Live</h1>"
+    st_status = deploy_worker.deploy_status({
+        "login_user": user,
+        "apps": [{"id": "s1", "runtime_mode": "none", "target_dir": str(static_dir), "output_dir": ".", "service_name": "zm-app-static-test"}],
+    })["statuses"]["s1"]
+    assert st_status["state"] == "ready"
+    nginx_static = vps_worker.website_config("static.example.test", 80, deploy_service.build_nginx_site_spec(
+        {"nginx_domain": "static.example.test", "project_type": "static", "runtime_mode": "none", "output_dir": "."},
+        res_static,
+    ))
+    assert "try_files $uri $uri/ =404;" in nginx_static
+
+    # 2. Frontend SPA via .tar.gz + real Node build -> dist/ + Nginx SPA config
+    if shutil.which("node"):
+        spa_tgz = tmp_path / "spa.tar.gz"
+        _make_tar_gz(spa_tgz, {
+            "spa-main/package.json": json.dumps({"scripts": {"build": "node build.js"}}).encode(),
+            "spa-main/build.js": b'const fs=require("fs");fs.mkdirSync("dist",{recursive:true});fs.writeFileSync("dist/index.html","<div id=app>SPA</div>");',
+        })
+        spa_dir = tmp_path / "app-spa"
+        res_spa = deploy_worker.deploy_run({
+            "run_user": user,
+            "target_dir": str(spa_dir),
+            "source_type": "upload",
+            "remote_archive": str(spa_tgz),
+            "strip_root": True,
+            "project_type": "spa",
+            "package_manager": "npm",
+            "runtime_mode": "none",
+            "build_cmd": "npm run build",
+            "output_dir": "dist",
+            "service_name": "zm-app-spa-test",
+        })
+        assert Path(res_spa["serve_dir"], "index.html").read_text() == "<div id=app>SPA</div>"
+        nginx_spa = vps_worker.website_config("spa.example.test", 80, deploy_service.build_nginx_site_spec(
+            {"nginx_domain": "spa.example.test", "project_type": "spa", "runtime_mode": "none", "output_dir": "dist"},
+            res_spa,
+        ))
+        assert "try_files $uri $uri/ /index.html;" in nginx_spa
+
+    # 3. Node.js API (existing dir, chained build_cmd using $PORT across &&, real HTTP check via .zm-run.py)
+    if shutil.which("node"):
+        node_dir = tmp_path / "app-node"
+        node_dir.mkdir()
+        (node_dir / "package.json").write_text(json.dumps({"name": "node-e2e", "scripts": {"start": "node server.js"}}))
+        (node_dir / "server.js").write_text(
+            'const http=require("http");const p=Number(process.env.PORT);'
+            'http.createServer((req,res)=>{res.writeHead(200);res.end("NODE_OK:"+process.env.API_SECRET+":"+p);}).listen(p,"127.0.0.1");'
+        )
+        node_port = _reserve_free_port()
+        monkeypatch.setattr(deploy_worker, "start_runtime", lambda p, td, u, sec: _mock_pm2_write(td, p["start_cmd"], p["port"], u))
+        deploy_worker.deploy_run({
+            "run_user": user,
+            "target_dir": str(node_dir),
+            "source_type": "existing",
+            "project_type": "node_ssr",
+            "package_manager": "npm",
+            "runtime_mode": "pm2",
+            "build_cmd": "echo step1 && echo \"$PORT\" > .built-port",
+            "start_cmd": "node server.js",
+            "port": node_port,
+            "env_content": "API_SECRET=node_env_pass_99",
+            "service_name": "zm-app-node-test",
+        })
+        assert (node_dir / ".built-port").read_text().strip() == str(node_port)
+        body = _run_zm_runner_and_fetch(node_dir / ".zm-run.py", node_port, f"NODE_OK:node_env_pass_99:{node_port}")
+        assert f"NODE_OK:node_env_pass_99:{node_port}" in body
+
+    # 4. Bun / Web Dev Server via plain .tar upload (simulating folder tar) + real HTTP check
+    if shutil.which("bun") or Path.home().joinpath(".bun/bin/bun").is_file():
+        bun_tar = tmp_path / "bun-dev.tar"
+        with tarfile.open(bun_tar, "w") as tar:
+            files = {
+                "dev-folder/package.json": json.dumps({"scripts": {"dev": "bun server.ts"}}).encode(),
+                "dev-folder/server.ts": (
+                    b'const p = Number(Bun.env.PORT);\n'
+                    b'Bun.serve({hostname:"127.0.0.1",port:p,fetch(){return new Response("BUN_OK:"+Bun.env.DEV_KEY+":"+p);}});\n'
+                ),
+            }
+            for name, data in files.items():
+                ti = tarfile.TarInfo(name)
+                ti.size = len(data)
+                tar.addfile(ti, io.BytesIO(data))
+        bun_dir = tmp_path / "app-bun"
+        bun_port = _reserve_free_port()
+        monkeypatch.setattr(deploy_worker, "start_runtime", lambda p, td, u, sec: _mock_pm2_write(td, p["start_cmd"], p["port"], u))
+        deploy_worker.deploy_run({
+            "run_user": user,
+            "target_dir": str(bun_dir),
+            "source_type": "upload",
+            "remote_archive": str(bun_tar),
+            "strip_root": True,
+            "project_type": "web_dev",
+            "package_manager": "bun",
+            "runtime_mode": "pm2",
+            "start_cmd": "bun server.ts",
+            "port": bun_port,
+            "env_content": "DEV_KEY=bun_hot_77",
+            "service_name": "zm-app-bun-test",
+        })
+        body = _run_zm_runner_and_fetch(bun_dir / ".zm-run.py", bun_port, f"BUN_OK:bun_hot_77:{bun_port}")
+        assert f"BUN_OK:bun_hot_77:{bun_port}" in body
+
+    # 5. Python (.venv auto-create + real HTTP server via .venv/bin/python)
+    py_dir = tmp_path / "app-python"
+    py_dir.mkdir()
+    (py_dir / "main.py").write_text(
+        "import http.server, os\n"
+        "class H(http.server.BaseHTTPRequestHandler):\n"
+        "    def do_GET(self):\n"
+        "        self.send_response(200); self.end_headers()\n"
+        "        self.wfile.write(f\"PY_OK:{os.environ['PY_SECRET']}:{os.environ['PORT']}\".encode())\n"
+        "    def log_message(self, *a): pass\n"
+        "http.server.HTTPServer(('127.0.0.1', int(os.environ['PORT'])), H).serve_forever()\n"
+    )
+    py_port = _reserve_free_port()
+    monkeypatch.setattr(deploy_worker, "start_runtime", lambda p, td, u, sec: _mock_pm2_write(td, p["start_cmd"], p["port"], u))
+    deploy_worker.deploy_run({
+        "run_user": user,
+        "target_dir": str(py_dir),
+        "source_type": "existing",
+        "project_type": "python",
+        "package_manager": "pip",
+        "runtime_mode": "pm2",
+        "install_cmd": ".venv/bin/python -c \"import sys; assert sys.prefix != sys.base_prefix\"",
+        "start_cmd": ".venv/bin/python main.py",
+        "port": py_port,
+        "env_content": "PY_SECRET=py_venv_42",
+        "service_name": "zm-app-py-test",
+    })
+    assert (py_dir / ".venv" / "bin" / "python").is_file()
+    body = _run_zm_runner_and_fetch(py_dir / ".zm-run.py", py_port, f"PY_OK:py_venv_42:{py_port}")
+    assert f"PY_OK:py_venv_42:{py_port}" in body
+
+    # 6. MkDocs static project auto-creates .venv even though project_type == "static"
+    mk_dir = tmp_path / "app-mkdocs"
+    mk_dir.mkdir()
+    (mk_dir / "mkdocs.yml").write_text("site_name: Demo\n")
+    monkeypatch.undo()
+    monkeypatch.setattr(deploy_worker, "chown_recursive", lambda *a, **k: None)
+    res_mk = deploy_worker.deploy_run({
+        "run_user": user,
+        "target_dir": str(mk_dir),
+        "source_type": "existing",
+        "project_type": "static",
+        "package_manager": "pip",
+        "runtime_mode": "none",
+        "install_cmd": ".venv/bin/python -c \"import pathlib; pathlib.Path('.venv-ready').write_text('ok')\"",
+        "build_cmd": ".venv/bin/python -c \"import pathlib; pathlib.Path('site').mkdir(exist_ok=True); pathlib.Path('site/index.html').write_text('<h1>Docs</h1>')\"",
+        "output_dir": "site",
+        "service_name": "zm-app-mkdocs-test",
+    })
+    assert (mk_dir / ".venv-ready").read_text() == "ok"
+    assert Path(res_mk["serve_dir"], "index.html").read_text() == "<h1>Docs</h1>"
+
+    # 7. Go real compilation + native binary HTTP execution
+    if shutil.which("go"):
+        go_dir = tmp_path / "app-go"
+        go_dir.mkdir()
+        (go_dir / "go.mod").write_text("module example.com/zmgo\n\ngo 1.21\n")
+        (go_dir / "main.go").write_text(
+            'package main\n'
+            'import ("fmt"; "net/http"; "os")\n'
+            'func main() {\n'
+            '  p := os.Getenv("PORT"); sec := os.Getenv("GO_SEC")\n'
+            '  http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, "GO_OK:%s:%s", sec, p) })\n'
+            '  _ = http.ListenAndServe("127.0.0.1:"+p, nil)\n'
+            '}\n'
+        )
+        go_port = _reserve_free_port()
+        monkeypatch.setattr(deploy_worker, "start_runtime", lambda p, td, u, sec: _mock_pm2_write(td, p["start_cmd"], p["port"], u))
+        deploy_worker.deploy_run({
+            "run_user": user,
+            "target_dir": str(go_dir),
+            "source_type": "existing",
+            "project_type": "go",
+            "package_manager": "go",
+            "runtime_mode": "pm2",
+            "build_cmd": "go build -o .zm-app-bin .",
+            "start_cmd": "./.zm-app-bin",
+            "port": go_port,
+            "env_content": "GO_SEC=golang_bin_88",
+            "service_name": "zm-app-go-test",
+        })
+        assert (go_dir / ".zm-app-bin").is_file()
+        body = _run_zm_runner_and_fetch(go_dir / ".zm-run.py", go_port, f"GO_OK:golang_bin_88:{go_port}")
+        assert f"GO_OK:golang_bin_88:{go_port}" in body
+
+    # 8. Ruby real HTTP server via .zm-run.py
+    if shutil.which("ruby"):
+        rb_dir = tmp_path / "app-ruby"
+        rb_dir.mkdir()
+        (rb_dir / "Gemfile").write_text('source "https://rubygems.org"\n')
+        (rb_dir / "app.rb").write_text(
+            "require 'socket'\n"
+            "port = ENV['PORT'].to_i\n"
+            "srv = TCPServer.new('127.0.0.1', port)\n"
+            "loop do\n"
+            "  c = srv.accept\n"
+            "  body = \"RUBY_OK:#{ENV['RB_SEC']}:#{port}\"\n"
+            "  c.write(\"HTTP/1.1 200 OK\\r\\nContent-Length: #{body.bytesize}\\r\\n\\r\\n#{body}\")\n"
+            "  c.close\n"
+            "end\n"
+        )
+        rb_port = _reserve_free_port()
+        monkeypatch.setattr(deploy_worker, "start_runtime", lambda p, td, u, sec: _mock_pm2_write(td, p["start_cmd"], p["port"], u))
+        deploy_worker.deploy_run({
+            "run_user": user,
+            "target_dir": str(rb_dir),
+            "source_type": "existing",
+            "project_type": "ruby",
+            "package_manager": "bundler",
+            "runtime_mode": "pm2",
+            "start_cmd": "ruby app.rb",
+            "port": rb_port,
+            "env_content": "RB_SEC=ruby_live_55",
+            "service_name": "zm-app-ruby-test",
+        })
+        body = _run_zm_runner_and_fetch(rb_dir / ".zm-run.py", rb_port, f"RUBY_OK:ruby_live_55:{rb_port}")
+        assert f"RUBY_OK:ruby_live_55:{rb_port}" in body
+
+
+def test_real_git_http_clone_pull_and_preserve_paths(tmp_path, monkeypatch):
+    import functools
+    import getpass
+    import http.server
+    import subprocess as sp
+    import threading
+
+    user = getpass.getuser()
+    monkeypatch.setattr(deploy_worker, "chown_recursive", lambda *a, **k: None)
+
+    # Create bare repo + working repo, commit v1
+    srv_root = tmp_path / "git-http"
+    srv_root.mkdir()
+    bare = srv_root / "demo.git"
+    work = tmp_path / "work"
+    sp.run(["git", "init", "--bare", "-b", "main", str(bare)], check=True)
+    sp.run(["git", "clone", str(bare), str(work)], check=True)
+    sp.run(["git", "-C", str(work), "config", "user.email", "test@example.com"], check=True)
+    sp.run(["git", "-C", str(work), "config", "user.name", "Test"], check=True)
+    (work / "index.html").write_text("<h1>Git V1</h1>")
+    sp.run(["git", "-C", str(work), "add", "."], check=True)
+    sp.run(["git", "-C", str(work), "commit", "-m", "v1 commit"], check=True)
+    sp.run(["git", "-C", str(work), "push", "origin", "main"], check=True)
+    sp.run(["git", "--git-dir", str(bare), "update-server-info"], check=True)
+
+    class QuietHandler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    handler = functools.partial(QuietHandler, directory=str(srv_root))
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        target = tmp_path / "deployed-git-static"
+        res1 = deploy_worker.deploy_run({
+            "run_user": user,
+            "target_dir": str(target),
+            "source_type": "git",
+            "git_url": f"http://127.0.0.1:{port}/demo.git",
+            "git_branch": "main",
+            "shallow": False,
+            "clean_git": True,
+            "project_type": "static",
+            "package_manager": "none",
+            "runtime_mode": "none",
+            "output_dir": ".",
+            "env_content": "APP_MODE=git_v1",
+            "preserve_paths": [".env", "uploads"],
+            "service_name": "zm-app-git-http",
+        })
+        assert (target / "index.html").read_text() == "<h1>Git V1</h1>"
+        assert (target / ".env").read_text() == "APP_MODE=git_v1\n"
+        assert res1["commit"] and res1["commit_message"] == "v1 commit"
+
+        # Add user-uploaded persistent file and push v2 upstream
+        (target / "uploads").mkdir()
+        (target / "uploads" / "avatar.txt").write_text("keep-me")
+        (work / "index.html").write_text("<h1>Git V2</h1>")
+        sp.run(["git", "-C", str(work), "commit", "-am", "v2 commit"], check=True)
+        sp.run(["git", "-C", str(work), "push", "origin", "main"], check=True)
+        sp.run(["git", "--git-dir", str(bare), "update-server-info"], check=True)
+
+        res2 = deploy_worker.deploy_run({
+            "run_user": user,
+            "target_dir": str(target),
+            "source_type": "git",
+            "git_url": f"http://127.0.0.1:{port}/demo.git",
+            "git_branch": "main",
+            "shallow": False,
+            "clean_git": True,
+            "project_type": "static",
+            "package_manager": "none",
+            "runtime_mode": "none",
+            "output_dir": ".",
+            "manage_env": False,
+            "preserve_paths": [".env", "uploads"],
+            "service_name": "zm-app-git-http",
+        })
+        assert (target / "index.html").read_text() == "<h1>Git V2</h1>"
+        assert (target / "uploads" / "avatar.txt").read_text() == "keep-me"
+        assert (target / ".env").read_text() == "APP_MODE=git_v1\n"
+        assert res2["commit_message"] == "v2 commit"
+
+        # Switch branch on redeploy (tests FETCH_HEAD handling)
+        sp.run(["git", "-C", str(work), "checkout", "-b", "release"], check=True)
+        (work / "index.html").write_text("<h1>Git Release</h1>")
+        sp.run(["git", "-C", str(work), "commit", "-am", "release commit"], check=True)
+        sp.run(["git", "-C", str(work), "push", "origin", "release"], check=True)
+        sp.run(["git", "--git-dir", str(bare), "update-server-info"], check=True)
+
+        res3 = deploy_worker.deploy_run({
+            "run_user": user,
+            "target_dir": str(target),
+            "source_type": "git",
+            "git_url": f"http://127.0.0.1:{port}/demo.git",
+            "git_branch": "release",
+            "shallow": False,
+            "clean_git": True,
+            "project_type": "static",
+            "package_manager": "none",
+            "runtime_mode": "none",
+            "output_dir": ".",
+            "manage_env": False,
+            "preserve_paths": [".env", "uploads"],
+            "service_name": "zm-app-git-http",
+        })
+        assert (target / "index.html").read_text() == "<h1>Git Release</h1>"
+        assert (target / "uploads" / "avatar.txt").read_text() == "keep-me"
+        assert res3["commit_message"] == "release commit"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_all_15_project_types_api_nginx_and_ufw(tmp_path, monkeypatch):
+    import getpass
+    import apps.vps_manager.backend.app as module
+    from apps.vps_manager.backend import worker as vps_worker
+
+    # Verify [[bin]] priority for Rust Cargo.toml
+    cargo_bin_dir = tmp_path / "cargo-custom-bin"
+    cargo_bin_dir.mkdir()
+    (cargo_bin_dir / "Cargo.toml").write_text('[package]\nname = "my-lib"\n[[bin]]\nname = "api-bin"\n[dependencies]\nactix-web = "4"\n')
+    assert deploy_worker.detect_from_files(cargo_bin_dir)["start_cmd"] == "./target/release/api-bin"
+
+    # Verify Systemd unit generation for compiled & runtime ecosystems
+    user = getpass.getuser()
+    for sname, cmd, port in (
+        ("zm-app-rust-1", "./target/release/api-bin", 8080),
+        ("zm-app-java-1", "java -jar app.jar", 8080),
+        ("zm-app-dotnet-1", "dotnet .zm-publish/Api.dll --urls http://127.0.0.1:${PORT:-5000}", 5000),
+        ("zm-app-ruby-1", "bundle exec puma -b tcp://127.0.0.1:${PORT:-3000}", 3000),
+        ("zm-app-deno-1", "deno task start", 8000),
+    ):
+        unit = deploy_worker.build_systemd_unit(sname, "Multi", tmp_path, cmd, port, user)
+        assert f"WorkingDirectory={tmp_path}" in unit
+        assert f"Environment=PORT={port}" in unit
+        assert f"exec {cmd}" in unit
+
+    fw_changes = []
+    sites_created = []
+
+    def fake_worker(machine, action, params, emit):
+        if action == "install":
+            return {"packages": params["packages"]}
+        if action == "deploy-run":
+            return {"target_dir": params["target_dir"], "run_user": "root", "commit": "", "commit_message": ""}
+        if action == "inventory":
+            return {"sites": [], "php_sockets": ["/run/php/php8.3-fpm.sock"]}
+        if action == "site":
+            sites_created.extend(params.get("websites") or [])
+            return {"websites": [w["domain"] for w in params.get("websites") or []]}
+        if action == "deploy-status":
+            return {"statuses": {}}
+        return {"ok": True}
+
+    def fake_fw_run_change(machine, store, ident, req, fw_cb, emit):
+        fw_changes.append(req)
+        return {"ok": True}
+
+    monkeypatch.setattr(module, "worker", fake_worker)
+    monkeypatch.setattr(module.firewall_service, "run_change", fake_fw_run_change)
+
+    cases = [
+        ("static", "none", "none", ".", 80, False),
+        ("spa", "npm", "none", "dist", 80, False),
+        ("node_ssr", "pnpm", "pm2", ".", 3000, True),
+        ("web_dev", "bun", "systemd", ".", 5173, False),
+        ("docker_compose", "none", "docker_compose", ".", 8080, False),
+        ("dockerfile", "none", "dockerfile", ".", 3000, False),
+        ("python", "pip", "systemd", ".", 8000, False),
+        ("php", "composer", "none", "public", 80, False),
+        ("go", "go", "systemd", ".", 8080, False),
+        ("rust", "cargo", "systemd", ".", 8080, True),
+        ("java", "maven", "systemd", ".", 8080, False),
+        ("dotnet", "dotnet", "systemd", ".", 5000, False),
+        ("ruby", "bundler", "systemd", ".", 3000, False),
+        ("deno", "deno", "systemd", ".", 8000, False),
+        ("custom", "none", "systemd", ".", 9000, False),
+    ]
+
+    with TestClient(create_app(tmp_path / "data"), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()
+        headers = {"X-CSRF-Token": auth["csrf"]}
+        ident = client.post("/api/vps/machines", json={"name": "AllTypesVPS", "mode": "local"}, headers=headers).json()["id"]
+
+        for idx, (pt, pm, rt, out_dir, port, open_fw) in enumerate(cases):
+            domain_slug = pt.replace("_", "-")
+            res = client.post(
+                f"/api/vps/machines/{ident}/apps",
+                headers=headers,
+                json={
+                    "name": f"app-{pt}",
+                    "target_dir": f"/var/www/app-{pt}",
+                    "source_type": "existing",
+                    "project_type": pt,
+                    "package_manager": pm,
+                    "runtime_mode": rt,
+                    "start_cmd": "echo start" if rt in {"pm2", "systemd"} else "",
+                    "output_dir": out_dir,
+                    "port": port,
+                    "container_port": port,
+                    "public_port": False,
+                    "open_firewall": open_fw,
+                    "nginx_domain": f"{domain_slug}.example.test",
+                    "auto_install_tools": True,
+                },
+            )
+            assert res.status_code == 202, f"Failed for {pt}: {res.text}"
+            jid = res.json()["id"]
+            for _ in range(100):
+                job = client.get(f"/api/vps/jobs/{jid}").json()
+                if job["status"] in {"succeeded", "failed"}:
+                    break
+                time.sleep(0.02)
+            assert job["status"] == "succeeded", f"Job failed for {pt}: {job}"
+
+        assert len(sites_created) == len(cases)
+        # Validate every generated Nginx site spec parses through worker.website_config without raising
+        for site in sites_created:
+            conf = vps_worker.website_config(site["domain"], site["port"], site)
+            assert f"server_name {site['domain']};" in conf
+        php_site = next(s for s in sites_created if s["domain"] == "php.example.test")
+        assert php_site["kind"] == "PHP"
+        assert php_site["backend"] == "unix:/run/php/php8.3-fpm.sock"
+        # Verify open_firewall fired for PM2 & Systemd even when public_port=False
+        opened_ports = sorted(c["port"] for c in fw_changes)
+        assert opened_ports == ["3000", "8080"]
+
+
+def test_real_yarn_build_and_http_serve(tmp_path, monkeypatch):
+    import getpass
+    import shutil
+
+    if not shutil.which("node") or not (shutil.which("yarn") or Path.home().joinpath(".bun/bin/yarn").is_file()):
+        pytest.skip("yarn or node not installed")
+
+    user = getpass.getuser()
+    monkeypatch.setattr(deploy_worker, "chown_recursive", lambda *a, **k: None)
+    monkeypatch.setattr(
+        deploy_worker,
+        "start_runtime",
+        lambda p, td, u, sec: {"runtime": "pm2", "runner": str(deploy_worker.write_pm2_runner(td, p["start_cmd"], p["port"], u))},
+    )
+
+    yarn_dir = tmp_path / "app-yarn"
+    yarn_dir.mkdir()
+    (yarn_dir / "package.json").write_text(json.dumps({
+        "name": "yarn-e2e",
+        "scripts": {
+            "build": "node -e 'require(\"fs\").writeFileSync(\".yarn-built\", process.env.PORT)'",
+            "start": "node server.js",
+        },
+    }))
+    (yarn_dir / "yarn.lock").write_text("# yarn lockfile v1\n")
+    (yarn_dir / "server.js").write_text(
+        'const http=require("http");const p=Number(process.env.PORT);'
+        'http.createServer((req,res)=>{res.writeHead(200);res.end("YARN_OK:"+process.env.YARN_KEY+":"+p);}).listen(p,"127.0.0.1");'
+    )
+    det = deploy_worker.detect_from_files(yarn_dir)
+    assert det["package_manager"] == "yarn"
+    assert det["build_cmd"] == "yarn run build"
+
+    y_port = _reserve_free_port()
+    deploy_worker.deploy_run({
+        "run_user": user,
+        "target_dir": str(yarn_dir),
+        "source_type": "existing",
+        "project_type": "node_ssr",
+        "package_manager": "yarn",
+        "runtime_mode": "pm2",
+        "build_cmd": "yarn run build",
+        "start_cmd": "yarn run start",
+        "port": y_port,
+        "env_content": "YARN_KEY=yarn_live_31",
+        "service_name": "zm-app-yarn-test",
+    })
+    assert (yarn_dir / ".yarn-built").read_text().strip() == str(y_port)
+    body = _run_zm_runner_and_fetch(yarn_dir / ".zm-run.py", y_port, f"YARN_OK:yarn_live_31:{y_port}")
+    assert f"YARN_OK:yarn_live_31:{y_port}" in body
+
+
+def test_real_local_subprocess_worker_ipc_end_to_end(tmp_path, monkeypatch):
+    import shutil
+    from shared.manager_core import transport
+
+    if not shutil.which("node"):
+        pytest.skip("node not installed")
+
+    # Let transport launch deploy_worker.py directly as current user on local machine without sudo -n
+    monkeypatch.setattr(transport.os, "geteuid", lambda: 0)
+
+    zip_src = tmp_path / "spa-bundle.zip"
+    _make_zip(zip_src, {
+        "frontend-app/package.json": json.dumps({"dependencies": {"vite": "6.0.0"}, "scripts": {"build": "node build.js"}}).encode(),
+        "frontend-app/build.js": b'const fs=require("fs");fs.mkdirSync("dist",{recursive:true});fs.writeFileSync("dist/index.html","<h1>IPC Real Deploy</h1>");',
+    })
+    target_dir = tmp_path / "ipc-target"
+
+    with TestClient(create_app(tmp_path / "data"), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()
+        headers = {"X-CSRF-Token": auth["csrf"]}
+        ident = client.post("/api/vps/machines", json={"name": "LocalRealWorker", "mode": "local"}, headers=headers).json()["id"]
+
+        up = client.post(
+            "/api/vps/deploy/uploads?filename=spa-bundle.zip&final=true",
+            headers={**headers, "Content-Type": "application/octet-stream"},
+            content=zip_src.read_bytes(),
+        )
+        assert up.status_code == 200
+        upload_id = up.json()["id"]
+
+        create_res = client.post(
+            f"/api/vps/machines/{ident}/apps",
+            headers=headers,
+            json={
+                "name": "ipc-spa",
+                "target_dir": str(target_dir),
+                "source_type": "upload",
+                "upload_id": upload_id,
+                "strip_root": True,
+                "project_type": "spa",
+                "package_manager": "npm",
+                "runtime_mode": "none",
+                "install_cmd": "",
+                "build_cmd": "npm run build",
+                "output_dir": "dist",
+                "env_content": "VITE_API=https://api.example.test",
+                "nginx_domain": "",
+                "auto_install_tools": False,
+            },
+        )
+        assert create_res.status_code == 202
+        job_id = create_res.json()["id"]
+        app_id = create_res.json()["app"]["id"]
+
+        for _ in range(150):
+            job = client.get(f"/api/vps/jobs/{job_id}").json()
+            if job["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.05)
+        assert job["status"] == "succeeded", job
+        assert (target_dir / "dist" / "index.html").read_text() == "<h1>IPC Real Deploy</h1>"
+        assert (target_dir / ".env").read_text() == "VITE_API=https://api.example.test\n"
+
+        # Real deploy-inspect through transport.run_worker subprocess
+        insp = client.get(f"/api/vps/machines/{ident}/deploy/inspect", params={"path": str(target_dir)})
+        assert insp.status_code == 200
+        insp_data = insp.json()
+        assert insp_data["is_dir"] is True
+        assert insp_data["has_env"] is True
+        assert insp_data["suggestion"]["framework"] == "Vite SPA"
+        assert insp_data["tools"]["node"]
+
+        # Real deploy-status through transport.run_worker subprocess
+        listing = client.get(f"/api/vps/machines/{ident}/apps")
+        assert listing.status_code == 200
+        apps_list = listing.json()["apps"]
+        assert len(apps_list) == 1
+        assert apps_list[0]["live"]["state"] == "ready"
+        assert str(target_dir / "dist") in apps_list[0]["live"]["detail"]
+
+        # Real deploy-remove with delete_files=True through transport.run_worker subprocess
+        rem = client.request("DELETE", f"/api/vps/apps/{app_id}", headers=headers, json={"delete_files": True})
+        assert rem.status_code == 202
+        rem_jid = rem.json()["id"]
+        for _ in range(150):
+            rjob = client.get(f"/api/vps/jobs/{rem_jid}").json()
+            if rjob["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.05)
+        assert rjob["status"] == "succeeded"
+        assert not target_dir.exists()
+
+
+
