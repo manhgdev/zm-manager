@@ -436,7 +436,9 @@ function deployBadgeMeta(state) {
 }
 
 async function deployPage(view, path, rev) {
-  view.innerHTML = `<div class="loading"><span class="spinner"></span> ${escapeHTML(vt('Đang tải danh sách ứng dụng…', 'Loading deployed apps…'))}</div>`;
+  if (!vpsGetCache.has(path + '/apps')) {
+    view.innerHTML = `<div class="loading"><span class="spinner"></span> ${escapeHTML(vt('Đang tải danh sách ứng dụng…', 'Loading deployed apps…'))}</div>`;
+  }
   const hostId = $('#hosts').value;
   let data = {apps: [], status_error: ''};
   try {

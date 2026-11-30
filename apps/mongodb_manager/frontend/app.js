@@ -37,6 +37,8 @@ let demo = localStorage.getItem('mongo-manager-demo') === 'true';
 let selected = localStorage.getItem('mongo-manager-profile') || '';
 let currentRoute = 'overview', currentStatus = null, statusError = '', renderId = 0, pollTimer = null;
 let topologyBusy=false, topologyChecked=0;
+const statusCache = new Map();
+const queryCache = new Map();
 let actionContext = null, recordContext = null, previewPlan = null, jobId = null, backupItems = [], backupListedHost = null;
 const demoProfiles = [{id:'demo-production',name:'Production',seeds:['203.0.113.10:27017','203.0.113.11:27017','203.0.113.12:27017'],replica_set:'rs0',username:'admin',auth_db:'admin',tls:false,has_password:true}];
 const demoMachines = [10,11,12].map((n,i)=>({id:`demo-${n}`,name:`mongo-${String(i+1).padStart(2,'0')}`,mode:'ssh',host:`203.0.113.${n}`,port:22,user:'root',service:'mongod',identity:'',profile_id:'demo-production',mongo_endpoint:`203.0.113.${n}:27017`}));
@@ -108,6 +110,8 @@ async function api(path, options={}) {
     }
     throw error;
   }
+  const verb=(options.method||'GET').toUpperCase();
+  if(verb!=='GET'&&!path.startsWith('/auth/')&&path!=='/plans'&&path!=='/machines/connection-test'){statusCache.clear();queryCache.clear();window.zmUiCache?.del('mongo:');}
   return data;
 }
 function toast(message,error=false){const el=document.createElement('div');el.className='toast'+(error?' error':'');el.textContent=message;$('#toasts').append(el);setTimeout(()=>el.remove(),5500);}
@@ -136,7 +140,7 @@ function updateChrome(){
   $('#demo-banner').hidden=!demo;
   $('#footer-time').textContent=demo?uiText("Chế độ minh họa"):'127.0.0.1 · Local workspace';
 }
-async function refreshState(){if(!demo)state=await api('/state');updateChrome();}
+async function refreshState(){if(!demo){state=await api('/state');window.zmUiCache?.set('mongo:state',state);}updateChrome();}
 function nextMachineName(profileId, reserved=[]){
   const used=new Set([...machines().filter(m=>m.profile_id===profileId).map(m=>m.name),...reserved]);
   for(let n=1;;n++){
@@ -620,11 +624,19 @@ async function render(){
   if(routeLabel)document.title=routeLabel+' — MongoDB Manager';
   updateChrome();document.body.classList.remove('nav-open');syncSidebarToggle();
   const needsStatus=['overview','machines','replica'].includes(currentRoute);
+  let revalidateStatus=false;
   if(demo){currentStatus=profile()?structuredClone(demoStatus):null;statusError='';}
   else if(needsStatus&&profile()){
-    $('#content').innerHTML=heading(nav.find(n=>n[0]===currentRoute)[1],uiText("Đang đọc dữ liệu từ MongoDB…"))+("<div class=\"loading\"><span class=\"spinner\"></span>"+uiText("Đang kết nối cụm")+"</div>");
-    try{const data=await api(`/profiles/${profile().id}/status`);if(id!==renderId)return;currentStatus=data;statusError='';topologyChecked=Date.now();const saved=state.profiles.find(p=>p.id===profile()?.id);if(saved&&data.seeds)saved.seeds=data.seeds;}
-    catch(e){if(id!==renderId)return;currentStatus=null;statusError=e.message;}
+    const pid=profile().id, cached=statusCache.get(pid)||window.zmUiCache?.getEntry('mongo:status:'+pid);
+    if(cached){
+      statusCache.set(pid,{data:cached.data,error:cached.error||'',ts:cached.ts});
+      currentStatus=cached.data;statusError=cached.error||'';
+      revalidateStatus=Date.now()-cached.ts>15000;
+    }else{
+      $('#content').innerHTML=heading(nav.find(n=>n[0]===currentRoute)[1],uiText("Đang đọc dữ liệu từ MongoDB…"))+("<div class=\"loading\"><span class=\"spinner\"></span>"+uiText("Đang kết nối cụm")+"</div>");
+      try{const data=await api(`/profiles/${pid}/status`);if(id!==renderId)return;currentStatus=data;statusError='';topologyChecked=Date.now();statusCache.set(pid,{data,error:'',ts:topologyChecked});window.zmUiCache?.set('mongo:status:'+pid,data);const saved=state.profiles.find(p=>p.id===pid);if(saved&&data.seeds)saved.seeds=data.seeds;}
+      catch(e){if(id!==renderId)return;currentStatus=null;statusError=e.message;statusCache.set(pid,{data:null,error:e.message,ts:Date.now()});}
+    }
   }else if(!profile()){currentStatus=null;statusError='';}
   if(id!==renderId)return;
   const pages={overview,clusters:clustersPage, machines:machinePage, replica:replicaPage,backup:backupPage,settings:settingsPage,diagnostics:diagnosticsPage,upgrade:upgradePage,jobs:jobsPage};
@@ -653,19 +665,38 @@ async function render(){
         row.scrollIntoView({block:'center'});
       }
     }
+    if(revalidateStatus)refreshTopology(true);
   }
   else {
     const users=currentRoute==='users';
     const pageHeader=users
       ? heading(uiText("User & phân quyền"),uiText("Quản lý quyền truy cập vào các database."),button(uiText("Tạo user"),'user-new','plus','primary'))
       : heading(uiText("Dữ liệu"),uiText("Duyệt database, chọn collection để xem và chỉnh sửa document."),button(uiText("Làm mới"),'refresh','refresh','primary'));
-    $('#content').innerHTML=pageHeader+`<div id="query-result"><div class="loading"><span class="spinner"></span>${uiText("Đang tải…")}</div></div>`;
-    if(!profile()){$('#query-result').innerHTML=empty(uiText("Chưa có kết nối"),uiText("Thêm hồ sơ MongoDB để đọc dữ liệu."));return;}
+    if(!profile()){$('#content').innerHTML=pageHeader+`<div id="query-result">${empty(uiText("Chưa có kết nối"),uiText("Thêm hồ sơ MongoDB để đọc dữ liệu."))}</div>`;return;}
     const position=users?null:currentExplorerPosition();
-    if(position){await openDataExplorer(position.database,position);return;}
+    if(position){
+      $('#content').innerHTML=pageHeader+`<div id="query-result"><div class="loading"><span class="spinner"></span>${uiText("Đang tải…")}</div></div>`;
+      await openDataExplorer(position.database,position);return;
+    }
+    const qKey=`${profile().id}:${users?'users':'databases'}`;
+    const qCached=demo?null:(queryCache.get(qKey)||window.zmUiCache?.getEntry('mongo:query:'+qKey));
+    const renderQueryRows=data=>users?panel(uiText("Tài khoản"),table(['USERNAME','DATABASE',uiText("VAI TRÒ"),uiText('Mật khẩu'),''],data.map(u=>`<tr><td><strong>${esc(u.user)}</strong></td><td>${esc(u.db)}</td><td>${u.roles.map(r=>badge(r.role,'dark')).join(' ')}</td><td>${u.has_password?savedPasswordControl(userPasswordPath(u.db,u.user)):button(dataLabel('Lưu mật khẩu','Save password'),'remember-user','','small',`data-db="${esc(u.db)}" data-user="${esc(u.user)}"` )}</td><td>${button(dataLabel('Đổi mật khẩu','Change password'),'user-password','','small',`data-user="${esc(u.user)}" data-db="${esc(u.db)}"`)} ${button(uiText("Xóa"),'user-drop','','small',`data-user="${esc(u.user)}" data-db="${esc(u.db)}"`)}</td></tr>`))):panel('Databases',table(['DATABASE',uiText("DUNG LƯỢNG"),uiText("LOẠI"),''],data.map(d=>`<tr><td><div class="host-cell"><span class="server-icon">${icon('db')}</span><strong>${esc(d.name)}</strong></div></td><td>${bytes(d.sizeOnDisk)}</td><td>${badge(['admin','local','config'].includes(d.name)?uiText("Hệ thống"):uiText("Ứng dụng"))}</td><td>${button('Collections','collections','','small',`data-db="${esc(d.name)}"`)} ${!['admin','local','config'].includes(d.name)?button(uiText("Xóa"),'database-drop','','small',`data-db="${esc(d.name)}"`):''}</td></tr>`)));
+    if(qCached){
+      queryCache.set(qKey,{data:qCached.data,ts:qCached.ts});
+      $('#content').innerHTML=pageHeader+`<div id="query-result">${renderQueryRows(qCached.data)}</div>`;
+      if(Date.now()-qCached.ts>15000){
+        api(`/profiles/${profile().id}/query/${users?'users':'databases'}`).then(fresh=>{
+          queryCache.set(qKey,{data:fresh,ts:Date.now()});window.zmUiCache?.set('mongo:query:'+qKey,fresh);
+          if(id===renderId&&$('#query-result'))$('#query-result').innerHTML=renderQueryRows(fresh);
+        }).catch(()=>{});
+      }
+      return;
+    }
+    $('#content').innerHTML=pageHeader+`<div id="query-result"><div class="loading"><span class="spinner"></span>${uiText("Đang tải…")}</div></div>`;
     try{const data=demo?(users?[{user:'admin',db:'admin',roles:[{role:'root',db:'admin'}]},{user:'app_service',db:'app',roles:[{role:'readWrite',db:'app'}]},{user:'backup_agent',db:'admin',roles:[{role:'backup',db:'admin'}]}]:[{name:'admin',sizeOnDisk:2*1024**2},{name:'application',sizeOnDisk:2.4*1024**3},{name:'analytics',sizeOnDisk:640*1024**2},{name:'local',sizeOnDisk:256*1024**2}]):await api(`/profiles/${profile().id}/query/${users?'users':'databases'}`);
       if(id!==renderId)return;
-      $('#query-result').innerHTML=users?panel(uiText("Tài khoản"),table(['USERNAME','DATABASE',uiText("VAI TRÒ"),uiText('Mật khẩu'),''],data.map(u=>`<tr><td><strong>${esc(u.user)}</strong></td><td>${esc(u.db)}</td><td>${u.roles.map(r=>badge(r.role,'dark')).join(' ')}</td><td>${u.has_password?savedPasswordControl(userPasswordPath(u.db,u.user)):button(dataLabel('Lưu mật khẩu','Save password'),'remember-user','','small',`data-db="${esc(u.db)}" data-user="${esc(u.user)}"` )}</td><td>${button(dataLabel('Đổi mật khẩu','Change password'),'user-password','','small',`data-user="${esc(u.user)}" data-db="${esc(u.db)}"`)} ${button(uiText("Xóa"),'user-drop','','small',`data-user="${esc(u.user)}" data-db="${esc(u.db)}"`)}</td></tr>`))):panel('Databases',table(['DATABASE',uiText("DUNG LƯỢNG"),uiText("LOẠI"),''],data.map(d=>`<tr><td><div class="host-cell"><span class="server-icon">${icon('db')}</span><strong>${esc(d.name)}</strong></div></td><td>${bytes(d.sizeOnDisk)}</td><td>${badge(['admin','local','config'].includes(d.name)?uiText("Hệ thống"):uiText("Ứng dụng"))}</td><td>${button('Collections','collections','','small',`data-db="${esc(d.name)}"`)} ${!['admin','local','config'].includes(d.name)?button(uiText("Xóa"),'database-drop','','small',`data-db="${esc(d.name)}"`):''}</td></tr>`)));
+      if(!demo){queryCache.set(qKey,{data,ts:Date.now()});window.zmUiCache?.set('mongo:query:'+qKey,data);}
+      $('#query-result').innerHTML=renderQueryRows(data);
     }catch(e){if(id===renderId)$('#query-result').innerHTML=errorBox(e.message);}
   }
 }
@@ -1509,14 +1540,14 @@ document.addEventListener('click',async event=>{
     if(act==='ssh-key'){await verifySSHKey(target.dataset.id);return;}
     if(['preflight','logs'].includes(act)&&target.dataset.id){target.disabled=true;await runMachineRead(target.dataset.id,act);return;}
     if(act==='ssh-bulk'){openBulkSSH();return;}
-    if(act==='logout'){await api('/auth/logout',{method:'POST',body:'{}'});showLogin();return;}
+    if(act==='logout'){window.zmUiCache?.clearAll();await api('/auth/logout',{method:'POST',body:'{}'});showLogin();return;}
     if(act==='sidebar'){
       if(narrowSidebar.matches)document.body.classList.toggle('nav-open');
       else localStorage.setItem('mongo-sidebar-hidden',document.body.classList.toggle('sidebar-hidden')?'1':'0');
       syncSidebarToggle();return;
     }
     if(act==='demo'){demo=!demo;localStorage.setItem('mongo-manager-demo',demo);currentStatus=null;statusError='';backupItems=[];backupListedHost=null;await refreshState();await render();return;}
-    if(act==='refresh'){await refreshState();await render();return;}
+    if(act==='refresh'){statusCache.clear();queryCache.clear();window.zmUiCache?.del('mongo:');await refreshState();await render();return;}
     if(act==='modal-close'){pendingJoin=false;pendingJoinOptions={};$('#modal').close();jobId=null;return;}
     if(act==='cluster-ssh-save'){const attached=clusterSSHData();if(!attached.length)throw new Error(uiText("Thêm ít nhất một VPS SSH trước khi lưu."));if(demo){toast(uiText("Chế độ minh họa không lưu hồ sơ."));return;}if(recordContext.id)attached.forEach(a=>a.machine.profile_id=recordContext.id);await api('/machines/batch',{method:'POST',body:JSON.stringify(attached)});$('#modal').close();await refreshState();await render();toast(uiText("Đã lưu SSH. Bấm Kiểm tra ở VPS để đọc môi trường trước khi xử lý."));return;}
     if(act==='cluster-ssh-add'){addClusterSSH();return;}
@@ -1811,11 +1842,11 @@ async function pollWorkspace(){
   }catch(error){toast(error.message,true);}
   await refreshTopology();
 }
-async function refreshTopology(){
-  if(topologyBusy||$('.member-name-input')||demo||document.hidden||$('#modal').open||!['overview','machines','replica'].includes(currentRoute)||!profile()||Date.now()-topologyChecked<10000||document.body.classList.contains('auth-pending'))return;
+async function refreshTopology(force=false){
+  if(topologyBusy||$('.member-name-input')||demo||document.hidden||$('#modal').open||!['overview','machines','replica'].includes(currentRoute)||!profile()||(!force&&Date.now()-topologyChecked<10000)||document.body.classList.contains('auth-pending'))return;
   topologyBusy=true;topologyChecked=Date.now();const requestId=renderId,pid=profile().id,route=currentRoute;
-  try{const data=await api(`/profiles/${pid}/status`);if(requestId!==renderId||demo||profile()?.id!==pid||document.body.classList.contains('auth-pending'))return;currentStatus=data;statusError='';const saved=state.profiles.find(p=>p.id===pid);if(saved&&data.seeds)saved.seeds=data.seeds;}
-  catch(error){if(requestId!==renderId||demo||profile()?.id!==pid||document.body.classList.contains('auth-pending'))return;currentStatus=null;statusError=error.message;}
+  try{const data=await api(`/profiles/${pid}/status`);if(requestId!==renderId||demo||profile()?.id!==pid||document.body.classList.contains('auth-pending'))return;currentStatus=data;statusError='';statusCache.set(pid,{data,error:'',ts:Date.now()});window.zmUiCache?.set('mongo:status:'+pid,data);const saved=state.profiles.find(p=>p.id===pid);if(saved&&data.seeds)saved.seeds=data.seeds;}
+  catch(error){if(requestId!==renderId||demo||profile()?.id!==pid||document.body.classList.contains('auth-pending'))return;currentStatus=null;statusError=error.message;statusCache.set(pid,{data:null,error:error.message,ts:Date.now()});}
   finally{topologyBusy=false;}
   if(requestId===renderId&&!$('.member-name-input')&&!$('#modal').open&&!document.body.classList.contains('auth-pending')){
     $('#content').innerHTML=({overview,machines:machinePage,replica:replicaPage,upgrade:upgradePage})[route]();
@@ -1846,7 +1877,14 @@ async function enterWorkspace(auth){
     wsBtn.onclick=()=>window.zmWorkspaceHelper.setTarget('');
     topActions.prepend(wsBtn);
   }
-  await refreshState();await render();clearInterval(pollTimer);pollTimer=setInterval(poll,2500);
+  const cachedState=!demo?window.zmUiCache?.get('mongo:state'):null;
+  if(cachedState){
+    state=cachedState;updateChrome();render();
+    refreshState().then(()=>render()).catch(()=>{});
+  }else{
+    await refreshState();await render();
+  }
+  clearInterval(pollTimer);pollTimer=setInterval(poll,2500);
 }
 async function boot(){
   try{

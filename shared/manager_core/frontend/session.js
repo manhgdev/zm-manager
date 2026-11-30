@@ -1,7 +1,37 @@
 let _zmRedirectingToLogin=false;
+window.zmUiCache=(()=>{
+  const PREFIX='zm-cache:';
+  const scope=()=>localStorage.getItem('zm-workspace-user')||'self';
+  const fullKey=k=>PREFIX+scope()+':'+k;
+  return {
+    getEntry(k,maxAgeMs=86400000){
+      try{
+        const raw=localStorage.getItem(fullKey(k));
+        if(!raw)return null;
+        const parsed=JSON.parse(raw);
+        if(!parsed||typeof parsed.ts!=='number'||Date.now()-parsed.ts>maxAgeMs){localStorage.removeItem(fullKey(k));return null;}
+        return parsed;
+      }catch{return null;}
+    },
+    get(k,maxAgeMs=86400000){return this.getEntry(k,maxAgeMs)?.data??null;},
+    set(k,data){try{localStorage.setItem(fullKey(k),JSON.stringify({ts:Date.now(),data}));}catch{}},
+    del(prefix){
+      try{
+        const p=fullKey(prefix||'');
+        for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k&&k.startsWith(p))localStorage.removeItem(k);}
+      }catch{}
+    },
+    clearAll(){
+      try{
+        for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k&&k.startsWith(PREFIX))localStorage.removeItem(k);}
+      }catch{}
+    }
+  };
+})();
 function managerLogin(editAccount=false){
   if(_zmRedirectingToLogin)return;
   _zmRedirectingToLogin=true;
+  if(!editAccount)window.zmUiCache?.clearAll();
   const params=new URLSearchParams({next:location.pathname+location.search+location.hash});
   if(editAccount)params.set('account','1');
   location.replace('/login?'+params);

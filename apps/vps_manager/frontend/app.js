@@ -28,15 +28,24 @@ async function api(path,data,method){
   const base=path.split('?')[0],refresh=path.includes('refresh=true');
   const cacheable=verb==='GET'&&path.startsWith('vps/')&&!refresh&&!path.startsWith('vps/jobs/')&&!path.startsWith('vps/sftp/')&&!path.includes('/sftp/')&&!path.endsWith('/metrics')&&path!=='vps/machines'&&path!=='vps/servers';
   if(cacheable&&vpsGetCache.has(path))return vpsGetCache.get(path);
+  const lsEntry=cacheable?window.zmUiCache?.getEntry('vps:'+path):null;
   const wsHeaders=window.zmWorkspaceHelper?window.zmWorkspaceHelper.headers():{};
-  const res=await fetch('/api/'+path,{method:verb,headers:{'Content-Type':'application/json','X-MongoDB-Manager':'1','X-CSRF-Token':csrf,...wsHeaders},body:data?JSON.stringify(data):undefined});
-  if(res.status===401){managerLogin();throw new Error("HTTP 401");}
-  const result=await res.json();
-  if(!res.ok)throw Object.assign(new Error(typeof result.detail==='string'?result.detail:'Yêu cầu thất bại ('+res.status+')'),{job:res.headers.get('X-Active-Job')});
-  if(refresh)vpsGetCache.set(base,result);
-  else if(cacheable)vpsGetCache.set(path,result);
-  else if(verb!=='GET')vpsGetCache.clear();
-  return result;
+  const doFetch=async()=>{
+    const res=await fetch('/api/'+path,{method:verb,headers:{'Content-Type':'application/json','X-MongoDB-Manager':'1','X-CSRF-Token':csrf,...wsHeaders},body:data?JSON.stringify(data):undefined});
+    if(res.status===401){managerLogin();throw new Error("HTTP 401");}
+    const result=await res.json();
+    if(!res.ok)throw Object.assign(new Error(typeof result.detail==='string'?result.detail:'Yêu cầu thất bại ('+res.status+')'),{job:res.headers.get('X-Active-Job')});
+    if(refresh){vpsGetCache.set(base,result);window.zmUiCache?.set('vps:'+base,result);}
+    else if(cacheable){vpsGetCache.set(path,result);window.zmUiCache?.set('vps:'+path,result);}
+    else if(verb!=='GET'){vpsGetCache.clear();window.zmUiCache?.del('vps:');}
+    return result;
+  };
+  if(lsEntry){
+    vpsGetCache.set(path,lsEntry.data);
+    if(Date.now()-lsEntry.ts>15000)doFetch().catch(()=>{});
+    return lsEntry.data;
+  }
+  return await doFetch();
 }
 const MODAL_KEY='vps-open-modal',MODAL_FORM_KEY='vps-modal-form';
 let _restoringModal=false,_lastTriggerId='',_lastTriggerAt=0;
@@ -342,7 +351,7 @@ async function render(){
       await batchHistory(view,rev);return;
     }
     if(section==='domains'){
-      view.textContent='Đang đọc thông tin VPS…';
+      if(!vpsGetCache.has(path+'/nginx'))view.textContent='Đang đọc thông tin VPS…';
       const inventory=await api(path+'/nginx'), sites=inventory.sites;
       const hashParams=new URLSearchParams(location.hash.split('?')[1]||'');
       const openId=hashParams.get('site');
@@ -786,13 +795,29 @@ async function render(){
 }
 $('#view').onclick=e=>{if(e.target.closest('[data-job]')){selectedJob=e.target.closest('[data-job]').dataset.job;sessionStorage.setItem('vps-selected-job',selectedJob);location.hash='jobs';render();}};
 async function loadHosts(id){
- const hosts=(await api('vps/machines')).slice().sort((a,b)=>String(a.name||a.host||'').localeCompare(String(b.name||b.host||''),undefined,{numeric:true,sensitivity:'base'}));
- window.vpsHostsById=new Map(hosts.map(m=>[m.id,m]));
- $('#hosts').replaceChildren(...hosts.map(m=>new Option(m.name,m.id)));
- const savedId=id||localStorage.getItem('vps-selected-machine');
- if(hosts.some(m=>m.id===savedId))$('#hosts').value=savedId;
- if($('#hosts').value)localStorage.setItem('vps-selected-machine',$('#hosts').value);
- syncHostPickerUI();
+ const applyHosts=list=>{
+  const hosts=list.slice().sort((a,b)=>String(a.name||a.host||'').localeCompare(String(b.name||b.host||''),undefined,{numeric:true,sensitivity:'base'}));
+  window.vpsHostsById=new Map(hosts.map(m=>[m.id,m]));
+  $('#hosts').replaceChildren(...hosts.map(m=>new Option(m.name,m.id)));
+  const savedId=id||localStorage.getItem('vps-selected-machine');
+  if(hosts.some(m=>m.id===savedId))$('#hosts').value=savedId;
+  if($('#hosts').value)localStorage.setItem('vps-selected-machine',$('#hosts').value);
+  syncHostPickerUI();
+  return hosts;
+ };
+ const cached=!previewMode?window.zmUiCache?.get('vps:machines'):null;
+ if(cached){
+  applyHosts(cached);
+  render();
+  api('vps/machines').then(fresh=>{
+   window.zmUiCache?.set('vps:machines',fresh);
+   if(JSON.stringify(fresh)!==JSON.stringify(cached)){applyHosts(fresh);render();}
+  }).catch(()=>{});
+  return;
+ }
+ const fresh=await api('vps/machines');
+ if(!previewMode)window.zmUiCache?.set('vps:machines',fresh);
+ applyHosts(fresh);
  await render();
 }
 function syncHostPickerUI(){
@@ -898,7 +923,7 @@ $('#close-menu').onclick=()=>{
 desktopMenu.addEventListener('change',()=>{toggleMenu(false);syncSidebar();});
 syncSidebar();
 window.onhashchange=()=>{toggleMenu(false);render();};
-$('#logout').onclick=async()=>{await api('auth/logout',{});location.reload();};
+$('#logout').onclick=async()=>{window.zmUiCache?.clearAll();await api('auth/logout',{});location.reload();};
 async function start(){
  const auth=await api('auth/status');
  if(!auth.authenticated){managerLogin();return;}
