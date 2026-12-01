@@ -677,7 +677,7 @@ dialog#modal:has(.sftp-editor-area) .modal-body{max-height:80vh;display:flex;fle
 .deploy-empty{padding:24px 8px;text-align:center;color:var(--muted)}
 #popup .deploy-form{display:grid;gap:12px;width:100%;min-width:0}
 #popup .deploy-form fieldset{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-items:stretch;width:100%;min-width:0}
-#popup .deploy-form .field{min-width:0;margin:0}
+#popup .deploy-form .field,#fields .deploy-grid-2 .field,#fields .deploy-grid-3 .field{min-width:0;margin:0}
 #popup .deploy-form .deploy-name-dir{grid-template-columns:minmax(0,.72fr) minmax(0,1.28fr)}
 #popup .deploy-form .deploy-git-top{grid-template-columns:minmax(0,1.45fr) minmax(0,.55fr)}
 .deploy-grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;align-items:start;min-width:0}
