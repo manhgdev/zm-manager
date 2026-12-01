@@ -554,7 +554,7 @@ async function sftpPage(view,path,rev){
       <div class="sftp-pane-body"></div>
       <div class="sftp-pane-foot">
         <span>${connected?(pane.entries.length+' '+vt('mục','items')):vt('Chưa kết nối','Not connected')}</span>
-        <span>${selectedArr.length?selectedArr.length+' '+vt('đã chọn','selected'):escapeHTML(pane.cwd||'')}</span>
+        <span class="sftp-foot-sel">${selectedArr.length?selectedArr.length+' '+vt('đã chọn','selected'):escapeHTML(pane.cwd||'')}</span>
       </div>
       <div class="sftp-resize-n"></div>
       <div class="sftp-resize-w"></div>
@@ -630,39 +630,44 @@ async function sftpPage(view,path,rev){
         await loadPane(pane,pane.cwd);
       });
     };
+    const getSelected=()=>[...pane.selected];
+    const getFirstSelected=()=>{const s=getSelected();return s.length===1?pane.entries.find(e=>e.path===s[0]):null;};
     el.querySelector('.sftp-download').onclick=()=>{
-      if(!selectedArr.length)return;
+      const sel=getSelected();
+      if(!sel.length)return;
       if(previewMode){
         modal(vt('Chế độ xem thử','Preview mode'),'<p>'+vt('Đang xem dữ liệu minh họa. Chuyển sang dữ liệu thật để tải file xuống.','Preview mode uses sample data. Switch to live data to download.')+'</p>',async()=>{});
         return;
       }
-      const q=selectedArr.map(p=>'paths='+encodeURIComponent(p)).join('&');
+      const q=sel.map(p=>'paths='+encodeURIComponent(p)).join('&');
       const wsTarget=window.zmWorkspaceHelper?window.zmWorkspaceHelper.getTarget():'';
       window.open('/api/vps/machines/'+encodeURIComponent(pane.machineId)+'/sftp/download?'+q+(wsTarget?'&workspace_user='+encodeURIComponent(wsTarget):''),'_blank');
     };
-    el.querySelector('.sftp-copy-other').onclick=()=>pickTargetPaneAndTransfer(pane,connectedOthers,selectedArr,'copy');
-    el.querySelector('.sftp-move-other').onclick=()=>pickTargetPaneAndTransfer(pane,connectedOthers,selectedArr,'move');
-    el.querySelector('.sftp-edit').onclick=()=>{if(firstSelected)openEditorModal(pane,firstSelected);};
+    el.querySelector('.sftp-copy-other').onclick=()=>{const sel=getSelected();if(sel.length)pickTargetPaneAndTransfer(pane,connectedOthers,sel,'copy');};
+    el.querySelector('.sftp-move-other').onclick=()=>{const sel=getSelected();if(sel.length)pickTargetPaneAndTransfer(pane,connectedOthers,sel,'move');};
+    el.querySelector('.sftp-edit').onclick=()=>{const first=getFirstSelected();if(first)openEditorModal(pane,first);};
     el.querySelector('.sftp-rename').onclick=()=>{
-      if(!firstSelected)return;
-      modal(vt('Đổi tên','Rename'),'<label class="field">'+vt('Tên mới','New name')+'<input name="name" value="'+escapeHTML(firstSelected.name)+'" required autofocus></label>',async form=>{
+      const first=getFirstSelected();
+      if(!first)return;
+      modal(vt('Đổi tên','Rename'),'<label class="field">'+vt('Tên mới','New name')+'<input name="name" value="'+escapeHTML(first.name)+'" required autofocus></label>',async form=>{
         const name=String(form.get('name')||'').trim();
         if(!name||name.includes('/'))throw new Error(vt('Tên không hợp lệ.','Invalid name.'));
         await api('vps/machines/'+encodeURIComponent(pane.machineId)+'/sftp/rename',{
-          old_path:firstSelected.path,
-          new_path:sftpJoinPath(sftpParentPath(firstSelected.path),name)
+          old_path:first.path,
+          new_path:sftpJoinPath(sftpParentPath(first.path),name)
         });
         await loadPane(pane,pane.cwd);
       });
     };
-    el.querySelector('.sftp-chmod').onclick=()=>{if(firstSelected)openChmodModal(pane,firstSelected);};
+    el.querySelector('.sftp-chmod').onclick=()=>{const first=getFirstSelected();if(first)openChmodModal(pane,first);};
     el.querySelector('.sftp-delete').onclick=()=>{
-      if(!selectedArr.length)return;
+      const sel=getSelected();
+      if(!sel.length)return;
       modal(vt('Xóa file / thư mục','Delete items'),
-        '<p>'+vt('Bạn chắc chắn muốn xóa ','Delete ')+'<strong>'+selectedArr.length+'</strong>'+vt(' mục đã chọn? Thao tác này không thể hoàn tác.',' selected item(s)? This cannot be undone.')+'</p>'
-        +'<pre class="mono" style="max-height:140px;overflow:auto">'+escapeHTML(selectedArr.join('\n'))+'</pre>',
+        '<p>'+vt('Bạn chắc chắn muốn xóa ','Delete ')+'<strong>'+sel.length+'</strong>'+vt(' mục đã chọn? Thao tác này không thể hoàn tác.',' selected item(s)? This cannot be undone.')+'</p>'
+        +'<pre class="mono" style="max-height:140px;overflow:auto">'+escapeHTML(sel.join('\n'))+'</pre>',
         async()=>{
-          await api('vps/machines/'+encodeURIComponent(pane.machineId)+'/sftp/delete',{paths:selectedArr});
+          await api('vps/machines/'+encodeURIComponent(pane.machineId)+'/sftp/delete',{paths:sel});
           await loadPane(pane,pane.cwd);
         });
     };
@@ -761,10 +766,31 @@ async function sftpPage(view,path,rev){
       `;
       const chkAll=table.querySelector('.sftp-chk-all');
       chkAll.checked=list.length>0&&list.every(e=>pane.selected.has(e.path));
+      const tbody=table.querySelector('tbody');
+      const syncSelectionUi=()=>{
+        const sel=getSelected();
+        const first=getFirstSelected();
+        chkAll.checked=list.length>0&&list.every(e=>pane.selected.has(e.path));
+        for(const row of tbody.querySelectorAll('tr[data-path]')){
+          const on=pane.selected.has(row.dataset.path);
+          row.classList.toggle('is-selected',on);
+          const cb=row.querySelector('.sftp-chk');
+          if(cb)cb.checked=on;
+        }
+        el.querySelector('.sftp-download').disabled=!sel.length;
+        el.querySelector('.sftp-copy-other').disabled=!(sel.length&&connectedOthers.length);
+        el.querySelector('.sftp-move-other').disabled=!(sel.length&&connectedOthers.length);
+        el.querySelector('.sftp-edit').disabled=!(first&&first.type!=='dir');
+        el.querySelector('.sftp-rename').disabled=!first;
+        el.querySelector('.sftp-chmod').disabled=!first;
+        el.querySelector('.sftp-delete').disabled=!sel.length;
+        const footSel=el.querySelector('.sftp-foot-sel');
+        if(footSel)footSel.textContent=sel.length?(sel.length+' '+vt('đã chọn','selected')):(pane.cwd||'');
+      };
       chkAll.onchange=()=>{
         if(chkAll.checked)list.forEach(e=>pane.selected.add(e.path));
         else pane.selected.clear();
-        renderStage();
+        syncSelectionUi();
       };
       for(const th of table.querySelectorAll('th.is-sortable')){
         th.onclick=()=>{
@@ -774,7 +800,6 @@ async function sftpPage(view,path,rev){
           renderBody();
         };
       }
-      const tbody=table.querySelector('tbody');
       if(hasParent){
         const upTr=document.createElement('tr');
         upTr.className='sftp-parent-row';
@@ -790,6 +815,7 @@ async function sftpPage(view,path,rev){
       }
       for(const entry of list){
         const tr=document.createElement('tr');
+        tr.dataset.path=entry.path;
         tr.draggable=true;
         if(pane.selected.has(entry.path))tr.classList.add('is-selected');
         tr.innerHTML=`
@@ -802,7 +828,7 @@ async function sftpPage(view,path,rev){
         tr.querySelector('.sftp-chk').onchange=e=>{
           if(e.target.checked)pane.selected.add(entry.path);
           else pane.selected.delete(entry.path);
-          renderStage();
+          syncSelectionUi();
         };
         tr.onclick=e=>{
           if(e.target.closest('input'))return;
@@ -813,7 +839,7 @@ async function sftpPage(view,path,rev){
             pane.selected.clear();
             pane.selected.add(entry.path);
           }
-          renderStage();
+          syncSelectionUi();
         };
         tr.ondblclick=()=>{
           if(entry.type==='dir')loadPane(pane,entry.path);

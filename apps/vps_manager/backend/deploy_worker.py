@@ -1444,7 +1444,12 @@ def start_runtime(p: dict, target_dir: Path, run_user: str, secrets: list[str]) 
 
     if runtime == "pm2":
         if not start_cmd:
-            raise ValueError("Nhập lệnh khởi chạy (ví dụ: npm run start hoặc bun run start) cho PM2.")
+            pm2_map = _scan_pm2_all([run_user])
+            if service_name in pm2_map:
+                emit(f"Khởi động lại tiến trình PM2 sẵn có ({service_name})…")
+                user_env_cmd(run_user, f"pm2 restart {shlex.quote(service_name)} && pm2 save", cwd=target_dir, timeout=120, stream=True, secrets=secrets)
+                return {"runtime": "pm2", "service_name": service_name}
+            raise ValueError("Nhập lệnh khởi chạy (ví dụ: npm run start, bun run start hoặc pm2 start pm2.api.json) cho PM2.")
         tokens = _parse_direct_pm2_tokens(start_cmd)
         if tokens:
             emit(f"Khởi chạy trực tiếp bằng PM2 ({start_cmd})…")
@@ -2126,7 +2131,7 @@ def _pm2_users_to_scan(login_user: str, existing_apps: list[dict]) -> list[str]:
 def _iter_nginx_blocks(text: str, keyword: str) -> list[tuple[str, str]]:
     """Extract (header, body) for `keyword [header] { body }` blocks, ignoring comments and quoted strings."""
     out: list[tuple[str, str]] = []
-    pat = re.compile(rf"(?:^|\s){re.escape(keyword)}\b([^{{;]*)\{{", flags=re.M)
+    pat = re.compile(rf"(?<![A-Za-z0-9_.-]){re.escape(keyword)}\b([^\n{{;]*)\{{")
     pos = 0
     n = len(text)
     while pos < n:
@@ -2461,6 +2466,18 @@ def deploy_discover(p: dict) -> dict:
             claimed_ports.add(int(desc_port))
         if target_dir != "/opt":
             claimed_dirs.add(target_dir)
+        pm2_cfg_name = ""
+        t_path = Path(target_dir)
+        if t_path.is_dir():
+            for cand in sorted(t_path.iterdir()):
+                low_n = cand.name.lower()
+                if cand.is_file() and (
+                    low_n in {"ecosystem.config.js", "ecosystem.config.cjs", "ecosystem.config.mjs", "ecosystem.config.json", "pm2.json"}
+                    or (low_n.startswith("pm2.") and low_n.endswith(".json"))
+                ):
+                    pm2_cfg_name = cand.name
+                    break
+        start_cmd_sug = f"pm2 start {pm2_cfg_name}" if pm2_cfg_name else (sug.get("start_cmd") or "")
         item = {
             "discovery_id": f"pm2:{pm_name}",
             "discovery_source": "pm2",
@@ -2473,7 +2490,7 @@ def deploy_discover(p: dict) -> dict:
             "runtime_mode": "pm2",
             "install_cmd": sug.get("install_cmd") or "",
             "build_cmd": sug.get("build_cmd") or "",
-            "start_cmd": "",
+            "start_cmd": start_cmd_sug,
             "output_dir": sug.get("output_dir") or ".",
             "port": int(port),
             "run_user": pm.get("user") or login_user,

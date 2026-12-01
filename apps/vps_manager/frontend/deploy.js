@@ -966,11 +966,14 @@ async function deployPage(view, path, rev) {
   function openRedeployModal(app) {
     const isGit = app.source_type === 'git';
     const isUpload = app.source_type === 'upload';
+    const hasGitRemote = Boolean((app.git_url || '').trim());
+    const hasRuntime = (app.runtime_mode || 'none') !== 'none';
     let uploadedId = '';
     modal(
       vt('Deploy / Cập nhật', 'Deploy / Update') + ' · ' + app.name,
       `<p>📁 <code>${escapeHTML(app.target_dir)}</code></p>
-       ${isGit ? `<label class="field">${vt('Branch Git', 'Git branch')}<input name="git_branch" value="${escapeHTML(app.git_branch || '')}" placeholder="main"></label>
+       ${hasGitRemote && !isGit ? `<label><input type="checkbox" name="pull_git" checked> ${vt('Cập nhật mã nguồn từ Git trước khi chạy (git pull):', 'Pull latest code from Git first (git pull):')} <code>${escapeHTML(app.git_url)}</code></label>` : ''}
+       ${(isGit || hasGitRemote) ? `<label class="field">${vt('Branch Git', 'Git branch')}<input name="git_branch" value="${escapeHTML(app.git_branch || '')}" placeholder="main"></label>
        <label><input type="checkbox" name="clean_git" ${app.clean_git ? 'checked' : ''}> ${vt('Reset sạch theo commit mới nhất (git reset --hard)', 'Hard reset to latest commit (git reset --hard)')}</label>` : ''}
        ${isUpload ? `<div class="deploy-upload-box">
          <p style="margin:0 0 8px">${vt('Chọn tệp nén mới (.zip, .tar.gz, .tgz, .tar) hoặc thư mục để cập nhật, hoặc để trống để chạy lại từ code đang có trên VPS.', 'Pick a new archive (.zip, .tar.gz, .tgz, .tar) or folder to update, or leave empty to rebuild from the existing directory.')}</p>
@@ -982,12 +985,22 @@ async function deployPage(view, path, rev) {
          <label><input type="checkbox" id="dp-reup-skip" checked> ${vt('Bỏ qua node_modules / .git khi nén thư mục', 'Skip node_modules / .git when packing folder')}</label>
          <small id="dp-reup-status"></small>
        </div>` : ''}
-       ${!isGit && !isUpload ? `<p>${vt('Chạy lại các bước cài dependencies, build và khởi động lại từ thư mục hiện tại trên VPS.', 'Re-run install, build and restart from the existing directory on VPS.')}</p>` : ''}`,
+       ${!isGit && !isUpload && !hasGitRemote ? `<p>${vt('Chạy lại các bước cài dependencies, build và khởi động lại từ thư mục hiện tại trên VPS.', 'Re-run install, build and restart from the existing directory on VPS.')}</p>` : ''}
+       <div class="deploy-grid-2" style="margin-top:8px">
+         <label class="field">${vt('Lệnh cài (Install)', 'Install Command')}<input name="install_cmd" value="${escapeHTML(app.install_cmd || '')}" placeholder="bun i / npm install"></label>
+         <label class="field">${vt('Lệnh build (nếu có)', 'Build Command (optional)')}<input name="build_cmd" value="${escapeHTML(app.build_cmd || '')}" placeholder="npm run build"></label>
+         ${hasRuntime ? `<label class="field wide">${vt('Lệnh khởi chạy (Start)', 'Start Command')}<input name="start_cmd" value="${escapeHTML(app.start_cmd || '')}" placeholder="pm2 start pm2.api.json / npm start / bun run start"></label>` : ''}
+       </div>`,
       async form => {
-        const payload = {};
-        if (isGit) {
+        const payload = {
+          install_cmd: (form.get('install_cmd') || '').toString().trim(),
+          build_cmd: (form.get('build_cmd') || '').toString().trim(),
+        };
+        if (hasRuntime) payload.start_cmd = (form.get('start_cmd') || '').toString().trim();
+        if (isGit || hasGitRemote) {
           payload.git_branch = (form.get('git_branch') || '').toString().trim();
           payload.clean_git = form.get('clean_git') === 'on';
+          if (!isGit) payload.pull_git = form.get('pull_git') === 'on';
         }
         if (uploadedId) payload.upload_id = uploadedId;
         const res = await api(`vps/apps/${encodeURIComponent(app.id)}/deploy`, payload);
@@ -1738,6 +1751,10 @@ async function deployPage(view, path, rev) {
 
         const installedTools = Object.entries(res.tools || {}).filter(([, v]) => Boolean(v)).map(([k, v]) => `${k}${v.length < 18 ? ' ' + v : ''}`);
         const s = res.suggestion;
+        if (s && isEdit && quietIfMissing) {
+          if (!els.install_cmd.value.trim() && s.install_cmd) els.install_cmd.value = s.install_cmd;
+          if (!els.start_cmd.value.trim() && s.start_cmd) els.start_cmd.value = s.start_cmd;
+        }
         if (s && !(isEdit && quietIfMissing)) {
           applyDetectedSuggestion(s);
           banner.hidden = false;

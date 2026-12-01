@@ -901,6 +901,10 @@ def register(app):
         git_branch: str = Field(default="", max_length=128)
         clean_target: bool | None = None
         clean_git: bool | None = None
+        pull_git: bool | None = None
+        install_cmd: str | None = Field(default=None, max_length=1000)
+        build_cmd: str | None = Field(default=None, max_length=1000)
+        start_cmd: str | None = Field(default=None, max_length=1000)
 
     class DeployControlBody(BaseModel):
         operation: Literal["start", "stop", "restart"]
@@ -1080,6 +1084,20 @@ def register(app):
             rec["clean_git"] = body.clean_git
         if body and body.clean_target is not None:
             rec["clean_target"] = body.clean_target
+        if body and body.pull_git and rec.get("git_url"):
+            try:
+                deploy_worker.validate_git_url(rec["git_url"])
+                rec["source_type"] = "git"
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+        if body and body.install_cmd is not None:
+            rec["install_cmd"] = body.install_cmd.strip()
+        if body and body.build_cmd is not None:
+            rec["build_cmd"] = body.build_cmd.strip()
+        if body and body.start_cmd is not None:
+            rec["start_cmd"] = body.start_cmd.strip()
+        if body and any(x is not None for x in (body.pull_git, body.install_cmd, body.build_cmd, body.start_cmd)):
+            app.state.store.save("vps-apps", rec, app_id)
         if body and body.upload_id.strip():
             try:
                 p = deploy_transfer.safe_upload_path(workspace_deploy_uploads_dir(), body.upload_id.strip())
