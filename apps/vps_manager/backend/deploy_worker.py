@@ -2185,17 +2185,18 @@ def _scan_nginx_vhosts() -> tuple[dict[int, list[str]], list[dict]]:
     if not nginx_root.is_dir():
         return port_domains, static_sites
     files: list[Path] = []
-    nginx_bin = shutil.which("nginx") or ("/usr/sbin/nginx" if Path("/usr/sbin/nginx").is_file() else "")
-    if nginx_bin:
-        dump = run_root([nginx_bin, "-T"], timeout=15, check=False)
-        for cfg_name in re.findall(r"(?m)^# configuration file (.+):$", dump.stdout or ""):
-            files.append(Path(cfg_name.strip()))
     if (nginx_root / "nginx.conf").is_file():
         files.append(nginx_root / "nginx.conf")
     for sub, pat in (("sites-enabled", "*"), ("conf.d", "*.conf"), ("sites-available", "*")):
         d = nginx_root / sub
         if d.is_dir():
             files.extend(sorted(p for p in d.glob(pat) if p.is_file()))
+    if not files:
+        nginx_bin = shutil.which("nginx") or ("/usr/sbin/nginx" if Path("/usr/sbin/nginx").is_file() else "")
+        if nginx_bin:
+            dump = run_root([nginx_bin, "-T"], timeout=15, check=False)
+            for cfg_name in re.findall(r"(?m)^# configuration file (.+):$", dump.stdout or ""):
+                files.append(Path(cfg_name.strip()))
     seen_real: set[Path] = set()
     upstreams: dict[str, list[int]] = {}
     raw_texts: list[tuple[Path, str]] = []

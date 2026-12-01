@@ -188,7 +188,7 @@ def run_change(machine, store, ident, params, call, emit):
 
 
 def auto_open_ports(machine, store, ident, ports, call, emit):
-    """Best-effort open TCP ports on both host (UFW/iptables) and Oracle Cloud (if linked)."""
+    """Best-effort open TCP ports on host (UFW/iptables) and Oracle Cloud, skipping ports already open."""
     clean_ports = []
     for raw in ports or []:
         s = str(raw or "").strip()
@@ -202,25 +202,91 @@ def auto_open_ports(machine, store, ident, ports, call, emit):
     except (OSError, ValueError, RuntimeError) as exc:
         emit(f"Bỏ qua tự mở firewall (không đọc được fw-info): {exc}")
         return []
-    layers = ["ufw"]
+
+    ufw_info = info.get("ufw") or {}
+    ufw_installed = bool(info.get("ufw_installed"))
+    ufw_active = bool(ufw_info.get("active"))
+    ufw_rule_list = [r for r in (ufw_info.get("rules") or []) if r.get("proto") in {"tcp", "udp"}] if ufw_installed else []
+    host_blocks = info.get("host_blocks")
+    host_open_set = set(info.get("host_open_ports") or [])
+
     oracle_detected = bool((info.get("oracle") or {}).get("detected"))
     link, account = link_for(store, ident)
-    if oracle_detected and link and account:
-        layers.append("oci")
+    oci_linked = bool(oracle_detected and link and account)
+    region = vnic = oci_rules = None
+    if oci_linked:
+        try:
+            region = link.get("region") or info["oracle"]["region"]
+            vnic = cached_inspect(account, region, info["oracle"]["instance_id"], False)["vnics"][0]
+            oci_rules = oci.all_rules(vnic)
+        except oci.OciError as exc:
+            emit(f"Cảnh báo đọc Oracle Cloud: {exc}")
+            oci_linked = False
     elif oracle_detected:
-        emit("Lưu ý: VPS Oracle Cloud chưa liên kết tài khoản OCI — chỉ mở firewall trên máy chủ, hãy liên kết OCI ở mục Firewall để tự mở Security List/NSG.")
+        emit("Lưu ý: VPS Oracle Cloud chưa liên kết tài khoản OCI — chỉ kiểm tra firewall trên máy chủ.")
+
     all_results = []
+    already_open = []
+    host_missing = []
+    oci_changed = False
     for p_spec in clean_ports:
         try:
-            res = run_change(
-                machine,
-                store,
-                ident,
-                {"op": "open", "port": p_spec, "protocols": ["tcp"], "source": "0.0.0.0/0", "layers": layers, "fallback_host": True},
-                call,
-                emit,
-            )
-            all_results.extend(res.get("results") or [])
-        except (OSError, ValueError, RuntimeError) as exc:
-            emit(f"Cảnh báo mở port {p_spec}/tcp: {exc}")
+            lo, hi = parse_range(p_spec)
+        except ValueError as exc:
+            emit(f"Cảnh báo port {p_spec}: {exc}")
+            continue
+
+        if ufw_installed and ufw_active:
+            host_open = coverage(ufw_rule_list, "tcp", lo, hi) == "open"
+        elif host_blocks is False:
+            host_open = True
+        elif host_blocks is True:
+            host_open = all(port_i in host_open_set for port_i in range(lo, hi + 1)) if (hi - lo <= 64) else False
+        else:
+            host_open = False
+
+        oci_open = (not oci_linked) or (oci_rules is not None and coverage(oci_rules, "tcp", lo, hi) == "open")
+
+        if host_open and oci_open:
+            already_open.append(p_spec)
+            continue
+
+        if not host_open:
+            host_missing.append(p_spec)
+
+        if oci_linked and not oci_open:
+            try:
+                emit(f"Oracle Cloud · open tcp/{p_spec}")
+                item = oci.add_rule(account, region, vnic, "auto", "tcp", lo, hi, "0.0.0.0/0")
+                all_results.append(item)
+                emit(item["detail"])
+                oci_changed = True
+            except oci.OciError as exc:
+                emit(f"Cảnh báo mở port {p_spec}/tcp trên Oracle Cloud: {exc}")
+
+    if host_missing:
+        if ufw_installed:
+            for p_spec in host_missing:
+                try:
+                    res = call("fw-ufw", {"op": "open", "port": p_spec, "protocols": ["tcp"], "source": "any", "ssh_ports": info["ssh_ports"]})
+                    for item in res.get("results") or []:
+                        all_results.append(item)
+                        if item.get("status") == "created":
+                            emit(item["detail"])
+                except (OSError, ValueError, RuntimeError) as exc:
+                    emit(f"Cảnh báo mở port {p_spec}/tcp trên UFW: {exc}")
+        else:
+            try:
+                res = call("fw-host", {"op": "open", "ports": host_missing, "port": host_missing[0], "protocols": ["tcp"], "source": "any", "ssh_ports": info["ssh_ports"]})
+                for item in res.get("results") or []:
+                    all_results.append(item)
+                    if item.get("status") == "created":
+                        emit(item["detail"])
+            except (OSError, ValueError, RuntimeError) as exc:
+                emit(f"Cảnh báo mở port {', '.join(host_missing)}/tcp trên máy chủ: {exc}")
+
+    if oci_changed:
+        _cache.pop((account["id"], region, info["oracle"]["instance_id"]), None)
+    if already_open and not oci_changed and not host_missing:
+        emit(f"Port {', '.join(already_open)}/tcp đã mở sẵn trên Firewall.")
     return all_results

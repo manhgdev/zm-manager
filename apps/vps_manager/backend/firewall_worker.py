@@ -234,21 +234,50 @@ def _sync_iptables_port(op, proto, lo, hi, source, ufw_active):
     return changed
 
 
+def _host_iptables_info():
+    """Return (has_blocking_firewall, set_of_accepted_tcp_ports) without mutating anything."""
+    if shutil.which("firewall-cmd") and run(["systemctl", "is-active", "--quiet", "firewalld"]).returncode == 0:
+        return True, set()
+    if not shutil.which("iptables"):
+        return False, set()
+    res = run(["iptables", "-S", "INPUT"])
+    if res.returncode != 0:
+        return False, set()
+    lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+    has_block = any(" -j REJECT" in ln or " -j DROP" in ln for ln in lines)
+    if not has_block:
+        return False, set()
+    open_ports = set()
+    for ln in lines:
+        if " -j REJECT" in ln or " -j DROP" in ln:
+            break
+        if " -p tcp " in ln and " -j ACCEPT" in ln and " -s " not in ln:
+            m = re.search(r"--dport\s+(\d+)(?::(\d+))?", ln)
+            if m:
+                lo = int(m.group(1))
+                hi = int(m.group(2) or lo)
+                if hi - lo <= 64:
+                    open_ports.update(range(lo, hi + 1))
+    return True, open_ports
+
+
 def host_change(p):
     """Open or close ports directly via iptables/firewalld when UFW is not installed."""
-    lo, hi = parse_range(p["port"])
+    ports = [str(x).strip() for x in (p.get("ports") or ([p["port"]] if p.get("port") else [])) if str(x).strip()]
     source = norm_source(p.get("source"))
     protected = ssh_ports(p.get("ssh_ports"))
     op = p["op"]
     results = []
-    for proto in p["protocols"]:
-        if proto not in {"tcp", "udp"}:
-            raise ValueError("Giao thức không hợp lệ.")
-        if op == "close" and proto == "tcp" and any(lo <= port <= hi for port in protected):
-            raise ValueError("Từ chối: dải port chứa cổng SSH " + ", ".join(map(str, protected)) + ".")
-        label = f"{proto}/{lo if lo == hi else str(lo) + '-' + str(hi)} từ {source}"
-        changed = _sync_iptables_port(op, proto, lo, hi, source, ufw_active=False)
-        results.append({"layer": "iptables", "proto": proto, "status": "created" if (op == "open" and changed) else ("removed" if changed else "exists"), "detail": ("Đã đồng bộ iptables/firewalld " if changed else "Đã kiểm tra iptables/firewalld ") + label})
+    for port_spec in ports:
+        lo, hi = parse_range(port_spec)
+        for proto in p["protocols"]:
+            if proto not in {"tcp", "udp"}:
+                raise ValueError("Giao thức không hợp lệ.")
+            if op == "close" and proto == "tcp" and any(lo <= port <= hi for port in protected):
+                raise ValueError("Từ chối: dải port chứa cổng SSH " + ", ".join(map(str, protected)) + ".")
+            label = f"{proto}/{lo if lo == hi else str(lo) + '-' + str(hi)} từ {source}"
+            changed = _sync_iptables_port(op, proto, lo, hi, source, ufw_active=False)
+            results.append({"layer": "iptables", "proto": proto, "status": "created" if (op == "open" and changed) else ("removed" if changed else "exists"), "detail": ("Đã đồng bộ iptables/firewalld " if changed else "Đã kiểm tra iptables/firewalld ") + label})
     return {"results": results}
 
 
@@ -312,7 +341,16 @@ def change(p):
 
 def execute(action, p):
     if action == "fw-info":
-        return {"ssh_ports": ssh_ports(p.get("ssh_ports")), "oracle": oracle(), "ufw_installed": bool(shutil.which("ufw"))}
+        ufw_state = ufw_rules() if shutil.which("ufw") else {"installed": False, "active": False, "rules": []}
+        host_blocks, host_open_ports = (False, set()) if (ufw_state["installed"] and ufw_state["active"]) else _host_iptables_info()
+        return {
+            "ssh_ports": ssh_ports(p.get("ssh_ports")),
+            "oracle": oracle(),
+            "ufw_installed": bool(shutil.which("ufw")),
+            "ufw": ufw_state,
+            "host_blocks": host_blocks,
+            "host_open_ports": sorted(host_open_ports),
+        }
     if action == "fw-status":
         state = ufw_rules() if shutil.which("ufw") else {"installed": False, "active": False, "rules": [], "error": ""}
         return {"ufw": state, "listening": listening(), "ssh_ports": ssh_ports(p.get("ssh_ports")), "oracle": oracle()}

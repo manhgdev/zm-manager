@@ -176,8 +176,10 @@ def test_auto_open_ports_includes_oci_when_linked(tmp_path, monkeypatch):
         if action == "fw-info":
             return {"ssh_ports": [22], "ufw_installed": False, "oracle": {"detected": True, "region": "ap-singapore-1", "instance_id": "ocid1.instance.1"}}
         if action == "fw-host":
-            called.append(("host", params["protocols"][0], params["port"]))
-            return {"results": [{"layer": "iptables", "proto": "tcp", "status": "created", "detail": f"iptables {params['port']}"}]}
+            ports_list = params.get("ports") or [params["port"]]
+            for p_item in ports_list:
+                called.append(("host", params["protocols"][0], p_item))
+            return {"results": [{"layer": "iptables", "proto": "tcp", "status": "created", "detail": f"iptables {p_item}"} for p_item in ports_list]}
         raise AssertionError(action)
 
     events = []
@@ -187,3 +189,47 @@ def test_auto_open_ports_includes_oci_when_linked(tmp_path, monkeypatch):
     assert ("host", "tcp", "443") in called
     assert ("oci", "tcp", 80, 80) in called
     assert ("oci", "tcp", 443, 443) in called
+
+
+def test_auto_open_ports_skips_already_open_ports(tmp_path, monkeypatch):
+    from apps.vps_manager.backend import firewall_service, oci_firewall
+    from shared.manager_core.store import Store
+
+    store = Store(tmp_path / "store")
+    acc = store.save("oci-accounts", {"name": "oracle-acc", "auth": "api_key", "region": "ap-singapore-1"}, "acc1")
+    store.save("oci-links", {"machine_id": "m1", "account_id": acc["id"], "region": "ap-singapore-1"}, "m1")
+
+    called = []
+    monkeypatch.setattr(
+        firewall_service,
+        "cached_inspect",
+        lambda account, region, instance_id, fresh=False: {
+            "vnics": [{
+                "id": "vnic1",
+                "security_lists": [{"id": "sl1", "name": "default", "rules": [{"proto": "tcp", "min": 80, "max": 80, "source": "0.0.0.0/0", "action": "allow"}]}],
+                "nsgs": [],
+            }]
+        },
+    )
+    monkeypatch.setattr(
+        oci_firewall,
+        "add_rule",
+        lambda *args, **kwargs: called.append(("oci", args)) or {"layer": "oci", "status": "created", "detail": "ok"},
+    )
+
+    def fake_call(action, params):
+        if action == "fw-info":
+            return {
+                "ssh_ports": [22],
+                "ufw_installed": True,
+                "ufw": {"installed": True, "active": True, "rules": [{"proto": "tcp", "min": 80, "max": 80, "source": "0.0.0.0/0", "action": "allow"}]},
+                "oracle": {"detected": True, "region": "ap-singapore-1", "instance_id": "ocid1.instance.1"},
+            }
+        called.append((action, params))
+        return {"results": []}
+
+    events = []
+    res = firewall_service.auto_open_ports({"id": "m1", "mode": "ssh", "port": 22}, store, "m1", ["80"], fake_call, events.append)
+    assert res == []
+    assert called == []
+    assert any("đã mở sẵn" in e for e in events)
