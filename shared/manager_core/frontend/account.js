@@ -1,5 +1,11 @@
 const $ = selector => document.querySelector(selector);
-const en = localStorage.getItem('mongo-manager-language') === 'en';
+const _zmDetectLang = () => {
+  const saved = localStorage.getItem('mongo-manager-language');
+  if (saved === 'vi' || saved === 'en') return saved;
+  const langs = Array.isArray(navigator.languages) && navigator.languages.length ? navigator.languages : [navigator.language || ''];
+  return langs.some(code => /^vi\b/i.test(String(code || '').trim())) ? 'vi' : 'en';
+};
+const en = _zmDetectLang() === 'en';
 document.documentElement.lang = en ? 'en' : 'vi';
 const dataLabel = (vi, english) => en ? english : vi;
 const english = {'Đăng nhập':'Sign in','Đăng ký':'Register','Mật khẩu':'Password','QUẢN TRỊ HỆ THỐNG':'SYSTEM ADMINISTRATION','Quản lý các cụm MongoDB và VPS của bạn.':'Manage your MongoDB clusters and servers.','Phiên tự hết hạn sau 30 phút không hoạt động.':'Your session expires after 30 minutes of inactivity.','Đóng':'Close','Hủy':'Cancel'};
@@ -119,7 +125,8 @@ function showLogin(message='',setup=false,register=false){
   const switchLinks=setup?'':(register
     ?button(t('Đã có tài khoản? Đăng nhập','Already have an account? Sign in'),'back-login','','text-button')
     :`<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">${allowRegistration?button(t('Đăng ký tài khoản mới','Create an account'),'show-register','','text-button'):'<span></span>'}${button(t('Quên mật khẩu?','Forgot password?'),'forgot-password','','text-button')}</div>`);
-  root.innerHTML=`<form id="login-form" data-setup="${setup}" data-register="${register}" class="login-card">${languagePicker()}<div class="brand"><span class="brandmark">m</span><span>MongoDB Manager</span></div><div class="eyebrow">${uiText("QUẢN TRỊ HỆ THỐNG")}</div><h1>${title}</h1><p>${sub}</p><label class="field"><span>Username</span><input name="username" autocomplete="username" required maxlength="80"></label><label class="field"><span>${uiText("Mật khẩu")}</span>${passwordControl('<input name="password" type="password" autocomplete="'+(isNew?'new-password':'current-password')+'" required maxlength="1000" '+(isNew?'minlength="6"':'')+'>')}</label>${isNew?field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password'):''}${register?field('recovery_pin',t('Mã PIN khôi phục (tùy chọn)','Recovery PIN (optional)'),'','password',t('Tối thiểu 4 ký tự — dùng để tự động đặt lại mật khẩu khi quên.','At least 4 characters — used for automatic password reset.')):''}<div id="login-error" role="alert">${message?esc(message):''}</div><button type="submit" class="button primary">${setup?t('Tạo tài khoản','Create account'):(register?uiText('Đăng ký'):uiText("Đăng nhập"))}</button><small>${isNew?t('Mật khẩu từ 6 ký tự.','Use at least 6 characters.'):uiText("Phiên tự hết hạn sau 30 phút không hoạt động.")}</small>${switchLinks}</form>`;
+  const landingLink=`<a href="/landing-page/index.html" class="text-button" style="justify-content:center;padding-top:4px;border-top:1px solid #edf2ee">← ${t('Xem trang giới thiệu','Explore product overview')}</a>`;
+  root.innerHTML=`<form id="login-form" data-setup="${setup}" data-register="${register}" class="login-card">${languagePicker()}<div class="brand"><span class="brandmark">m</span><span>MongoDB Manager</span></div><div class="eyebrow">${uiText("QUẢN TRỊ HỆ THỐNG")}</div><h1>${title}</h1><p>${sub}</p><label class="field"><span>Username</span><input name="username" autocomplete="username" required maxlength="80"></label><label class="field"><span>${uiText("Mật khẩu")}</span>${passwordControl('<input name="password" type="password" autocomplete="'+(isNew?'new-password':'current-password')+'" required maxlength="1000" '+(isNew?'minlength="6"':'')+'>')}</label>${isNew?field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password'):''}${register?field('recovery_pin',t('Mã PIN khôi phục (tùy chọn)','Recovery PIN (optional)'),'','password',t('Tối thiểu 4 ký tự — dùng để tự động đặt lại mật khẩu khi quên.','At least 4 characters — used for automatic password reset.')):''}<div id="login-error" role="alert">${message?esc(message):''}</div><button type="submit" class="button primary">${setup?t('Tạo tài khoản','Create account'):(register?uiText('Đăng ký'):uiText("Đăng nhập"))}</button><small>${isNew?t('Mật khẩu từ 6 ký tự.','Use at least 6 characters.'):uiText("Phiên tự hết hạn sau 30 phút không hoạt động.")}</small>${switchLinks}${landingLink}</form>`;
 }
 function editAccount(auth){
   const t=dataLabel;
@@ -214,7 +221,8 @@ async function boot(){
     return;
   }
   const saved=localStorage.getItem(recoveryViewKey);
-  showLogin('',!auth.enabled,false);
+  const wantRegister=params.get('mode')==='register'&&auth.enabled&&allowRegistration;
+  showLogin('',!auth.enabled,wantRegister);
   if(saved&&auth.enabled){
     if(saved==='form')showRecoveryForm('user');
     else if(saved==='form-admin')showRecoveryForm('admin');

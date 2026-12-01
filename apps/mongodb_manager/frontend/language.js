@@ -479,7 +479,12 @@ const englishLabels = {
   "Node đích phải chạy mongod với cùng replSetName và keyfile. Web thêm membership; không ghi đè cấu hình node đích. Chọn Votes và Ưu tiên khi thêm secondary.": "The target must run mongod with the same replica set name and keyfile. Choose votes and priority when adding a secondary."
 };
 
-const uiLanguage = localStorage.getItem('mongo-manager-language') === 'en' ? 'en' : 'vi';
+const uiLanguage = (() => {
+  const saved = localStorage.getItem('mongo-manager-language');
+  if (saved === 'vi' || saved === 'en') return saved;
+  const langs = Array.isArray(navigator.languages) && navigator.languages.length ? navigator.languages : [navigator.language || ''];
+  return langs.some(code => /^vi\b/i.test(String(code || '').trim())) ? 'vi' : 'en';
+})();
 const uiText = text => uiLanguage === 'en' ? (englishLabels[text] ?? text) : text;
 document.documentElement.lang = uiLanguage;
 function languagePicker(){

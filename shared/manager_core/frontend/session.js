@@ -32,9 +32,16 @@ function managerLogin(editAccount=false){
   if(_zmRedirectingToLogin)return;
   _zmRedirectingToLogin=true;
   if(!editAccount)window.zmUiCache?.clearAll();
-  const params=new URLSearchParams({next:location.pathname+location.search+location.hash});
-  if(editAccount)params.set('account','1');
-  location.replace('/login?'+params);
+  const nextPath=location.pathname+location.search+location.hash;
+  if(editAccount){
+    const params=new URLSearchParams({next:nextPath,account:'1'});
+    location.replace('/login?'+params);
+    return;
+  }
+  const landingUrl=nextPath&&nextPath!=='/'
+    ? '/landing-page/index.html?'+new URLSearchParams({next:nextPath})
+    : '/landing-page/index.html';
+  location.replace(landingUrl);
 }
 
 let _zmLastAuthCheck=0;

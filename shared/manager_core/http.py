@@ -66,6 +66,8 @@ def import_ssh_key_response(store, filename: str, content: str) -> dict:
 
 def register_auth(app, stylesheet_url="/static/styles.css"):
     frontend = Path(__file__).parent / "frontend"
+    landing_dir = Path(__file__).parent / "landing"
+    previews_dir = Path(__file__).resolve().parents[2] / "previews"
 
     @app.get("/login")
     def login_page(request: Request):
@@ -75,6 +77,49 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             canonical_path="/login",
             asset_dirs=(frontend,),
         )
+
+    @app.get("/landing-page")
+    @app.get("/landing-page/")
+    def landing_redirect(request: Request):
+        qs = f"?{request.url.query}" if request.url.query else ""
+        return RedirectResponse(f"/landing-page/index.html{qs}", status_code=307)
+
+    @app.get("/landing-page/index.html")
+    def landing_page(request: Request):
+        return render_html_page(
+            landing_dir / "index.html",
+            request,
+            canonical_path="/landing-page/index.html",
+            asset_dirs=(landing_dir,),
+            app_name="MongoDB Manager & ZM VPS Manager",
+            app_description="Nền tảng quản trị tập trung MongoDB Replica Set và hệ sinh thái VPS Linux: Nginx & SSL, Deploy Web Apps, Docker, Firewall 2 lớp, SFTP 2 khung và SSH Terminal đa tab.",
+        )
+
+    @app.get("/landing-page/{asset}")
+    def landing_asset(asset: str):
+        media_types = {
+            "landing.css": "text/css; charset=utf-8",
+            "landing.js": "application/javascript; charset=utf-8",
+        }
+        media_type = media_types.get(asset)
+        if not media_type:
+            raise HTTPException(404)
+        return FileResponse(landing_dir / asset, media_type=media_type)
+
+    @app.get("/landing-page/previews/{folder}/{filename}")
+    def landing_preview_image(folder: str, filename: str):
+        if folder not in {"mongodb-manager", "vps-manager"}:
+            raise HTTPException(404)
+        if "/" in filename or "\\" in filename or ".." in filename:
+            raise HTTPException(404)
+        target = (previews_dir / folder / filename).resolve()
+        if (
+            target.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}
+            or not target.is_file()
+            or previews_dir.resolve() not in target.parents
+        ):
+            raise HTTPException(404)
+        return FileResponse(target)
 
     @app.get("/manager-login/styles.css")
     def login_styles():
@@ -149,9 +194,16 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         else:
             response = await call_next(request)
         path = request.url.path
-        is_static = path.startswith(("/static/", "/vps/static/", "/manager-login/"))
+        is_static = path.startswith(
+            (
+                "/static/",
+                "/vps/static/",
+                "/manager-login/",
+                "/landing-page/previews/",
+            )
+        ) or path in {"/landing-page/landing.css", "/landing-page/landing.js"}
         is_seo_or_meta = path in {"/robots.txt", "/sitemap.xml", "/manifest.webmanifest", "/vps/manifest.webmanifest", "/favicon.ico"}
-        is_html_page = path in {"/", "/vps", "/vps/", "/login"}
+        is_html_page = path in {"/", "/vps", "/vps/", "/login", "/landing-page/index.html"}
         if is_static:
             if request.query_params.get("v") or path.startswith("/vps/static/vendor/"):
                 response.headers["Cache-Control"] = "public, max-age=31536000, immutable"

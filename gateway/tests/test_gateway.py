@@ -130,3 +130,56 @@ def test_seo_metadata_and_fast_cache_headers(tmp_path):
         api_status = client.get("/api/auth/status")
         assert api_status.status_code == 200
         assert api_status.headers["cache-control"] == "no-store"
+
+
+def test_landing_page_routes_assets_and_seo(tmp_path):
+    with TestClient(
+        create_app(tmp_path),
+        base_url="http://127.0.0.1",
+        headers={"X-MongoDB-Manager": "1"},
+    ) as client:
+        for short_path in ("/landing-page", "/landing-page/"):
+            redir = client.get(short_path, follow_redirects=False)
+            assert redir.status_code == 307
+            assert redir.headers["location"] == "/landing-page/index.html"
+
+        redir_qs = client.get("/landing-page/?next=%2Fvps%2F", follow_redirects=False)
+        assert redir_qs.status_code == 307
+        assert redir_qs.headers["location"] == "/landing-page/index.html?next=%2Fvps%2F"
+
+        html = client.get("/landing-page/index.html")
+        assert html.status_code == 200
+        assert 'rel="canonical" href="http://127.0.0.1/landing-page/index.html"' in html.text
+        assert "/landing-page/landing.css?v=" in html.text
+        assert "/landing-page/landing.js?v=" in html.text
+        assert html.headers["cache-control"] == "no-cache, must-revalidate"
+        assert html.headers.get("etag")
+        assert client.get(
+            "/landing-page/index.html",
+            headers={"If-None-Match": html.headers["etag"]},
+        ).status_code == 304
+
+        css = client.get("/landing-page/landing.css?v=1")
+        assert css.status_code == 200
+        assert css.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+        js = client.get("/landing-page/landing.js?v=1")
+        assert js.status_code == 200
+        assert js.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+        mongo_img = client.get("/landing-page/previews/mongodb-manager/guide-overview.jpg")
+        assert mongo_img.status_code == 200
+        assert mongo_img.headers["content-type"].startswith("image/")
+
+        vps_img = client.get("/landing-page/previews/vps-manager/server-health.jpg")
+        assert vps_img.status_code == 200
+        assert vps_img.headers["content-type"].startswith("image/")
+
+        # Reject non-image files and traversal attempts
+        assert client.get("/landing-page/previews/mongodb-manager/guide-overview.jpg.bk3").status_code == 404
+        assert client.get("/landing-page/previews/other/test.jpg").status_code == 404
+        assert client.get("/landing-page/unknown.txt").status_code == 404
+
+        assert "Allow: /landing-page/" in client.get("/robots.txt").text
+        assert "<loc>http://127.0.0.1/landing-page/index.html</loc>" in client.get("/sitemap.xml").text
+

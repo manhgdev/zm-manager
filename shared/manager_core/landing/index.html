@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f4f8f6">
+  <title>MongoDB Manager &amp; ZM VPS Manager — Nền tảng quản trị Hạ tầng &amp; Database All-in-One</title>
+  <meta name="description" content="Quản trị tập trung MongoDB Replica Set và hệ sinh thái VPS Linux trên một giao diện web duy nhất: Topology, Backup/Restore, Nginx &amp; SSL Cloudflare DNS-01, Deploy 19+ Frameworks, Docker, Firewall 2 lớp, SFTP 2 khung và SSH Terminal đa tab.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="MongoDB Manager &amp; ZM VPS Manager — Control Plane All-in-One">
+  <meta property="og:description" content="Một bảng điều khiển hợp nhất cho MongoDB Replica Set và hạ tầng VPS Linux: SSH Terminal đa khung, SFTP Termius-style, Auto-Deploy 19+ frameworks, Nginx/SSL tự gia hạn và mã hóa Fernet.">
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/landing-page/landing.css?v=1">
+  <script defer src="/landing-page/landing.js?v=1"></script>
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+    <div class="grid-overlay"></div>
+  </div>
+
+  <!-- Sticky Glass Navbar -->
+  <header class="navbar" id="top">
+    <div class="container nav-inner">
+      <a href="#top" class="brand" aria-label="MongoDB & ZM VPS Manager">
+        <span class="brandmark" aria-hidden="true">m</span>
+        <span class="brand-text">
+          <strong>MongoDB <span class="brand-amp">&amp;</span> ZM VPS</strong>
+          <small data-i18n="brand_sub">UNIFIED CONTROL PLANE</small>
+        </span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#unified" data-i18n="nav_unified">Nền tảng</a>
+        <a href="#mongodb" data-i18n="nav_mongo">MongoDB Manager</a>
+        <a href="#vps" data-i18n="nav_vps">ZM VPS Manager</a>
+        <a href="#gallery" data-i18n="nav_gallery">Ảnh thực tế</a>
+        <a href="#security" data-i18n="nav_security">Bảo mật</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button type="button" class="lang-toggle" id="lang-toggle" aria-label="Switch language">EN</button>
+        <div class="auth-cta-group" id="nav-auth-actions">
+          <a href="/login" class="btn btn-ghost" data-auth-link="login" data-i18n="btn_login">Đăng nhập</a>
+          <a href="/login?mode=register" class="btn btn-primary" data-auth-link="register" data-i18n="btn_start">Bắt đầu ngay</a>
+        </div>
+        <button type="button" class="mobile-toggle" id="mobile-toggle" aria-expanded="false" aria-controls="mobile-drawer" aria-label="Mở menu">
+          <span></span><span></span><span></span>
+        </button>
+      </div>
+    </div>
+
+    <div class="mobile-drawer" id="mobile-drawer" hidden>
+      <a href="#unified" data-i18n="nav_unified">Nền tảng</a>
+      <a href="#mongodb" data-i18n="nav_mongo">MongoDB Manager</a>
+      <a href="#vps" data-i18n="nav_vps">ZM VPS Manager</a>
+      <a href="#gallery" data-i18n="nav_gallery">Ảnh thực tế</a>
+      <a href="#security" data-i18n="nav_security">Bảo mật</a>
+      <div class="mobile-drawer-actions" id="mobile-auth-actions">
+        <a href="/login" class="btn btn-ghost" data-auth-link="login" data-i18n="btn_login">Đăng nhập</a>
+        <a href="/login?mode=register" class="btn btn-primary" data-auth-link="register" data-i18n="btn_start">Bắt đầu ngay</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-copy reveal">
+          <div class="eyebrow-pill">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <span data-i18n="hero_pill">Self-Hosted · All-in-One Control Plane · MongoDB + Linux VPS</span>
+          </div>
+          <h1 class="hero-title" data-i18n-html="hero_title">
+            Quản trị <span class="grad-emerald">MongoDB Replica Set</span> &amp; <span class="grad-cyan">Hệ sinh thái VPS Linux</span> trên một bảng điều khiển duy nhất.
+          </h1>
+          <p class="hero-desc" data-i18n="hero_desc">
+            Từ dựng cụm MongoDB tự động, duyệt dữ liệu, sao lưu theo lịch đến triển khai 19+ framework web, cấp SSL Cloudflare DNS-01, Firewall 2 lớp UFW + Oracle Cloud, SFTP 2 khung song song và SSH Terminal đa máy — tất cả hợp nhất, bảo mật Fernet, không cần công cụ rời rạc.
+          </p>
+
+          <div class="hero-actions" id="hero-auth-actions">
+            <a href="/login" class="btn btn-primary btn-lg" data-auth-link="login">
+              <span data-i18n="hero_cta_primary">Đăng nhập hệ thống</span>
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg>
+            </a>
+            <a href="#mongodb" class="btn btn-glass btn-lg" data-i18n="hero_cta_secondary">Khám phá tính năng ↓</a>
+          </div>
+
+          <div class="hero-metrics">
+            <div class="metric-chip">
+              <strong>2 in 1</strong>
+              <span data-i18n="stat_1">MongoDB &amp; VPS hợp nhất</span>
+            </div>
+            <div class="metric-chip">
+              <strong>19+</strong>
+              <span data-i18n="stat_2">Framework tự nhận diện</span>
+            </div>
+            <div class="metric-chip">
+              <strong>3 Roles</strong>
+              <span data-i18n="stat_3">Workspace cô lập đa user</span>
+            </div>
+            <div class="metric-chip">
+              <strong>Fernet</strong>
+              <span data-i18n="stat_4">Mã hóa SSH &amp; OCI trong DB</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Hero Dual App Showcase -->
+        <div class="hero-stage reveal">
+          <div class="stage-switcher" role="tablist" aria-label="App preview switcher">
+            <button type="button" class="stage-tab active" role="tab" aria-selected="true" data-hero-tab="mongo">
+              <span class="tab-dot mongo"></span>
+              <span>MongoDB Manager</span>
+            </button>
+            <button type="button" class="stage-tab" role="tab" aria-selected="false" data-hero-tab="vps">
+              <span class="tab-dot vps"></span>
+              <span>ZM VPS Manager</span>
+            </button>
+          </div>
+
+          <div class="browser-frame" id="hero-browser">
+            <div class="browser-bar">
+              <div class="traffic-lights" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <div class="browser-url" id="hero-url">https://manager.domain/ — MongoDB Replica Set Topology</div>
+              <button type="button" class="zoom-btn" id="hero-zoom" data-i18n="btn_zoom">Phóng to ⤢</button>
+            </div>
+            <div class="browser-viewport">
+              <img id="hero-img" src="/landing-page/previews/mongodb-manager/guide-overview.jpg" alt="Tổng quan MongoDB Manager với sơ đồ Primary và Secondary" loading="eager">
+            </div>
+          </div>
+
+          <div class="float-badge float-left">
+            <span class="fb-icon mongo" aria-hidden="true">●</span>
+            <div>
+              <strong data-i18n="fb1_title">Replica Set Healthy</strong>
+              <small data-i18n="fb1_sub">Primary + Secondary · Oplog Sync</small>
+            </div>
+          </div>
+          <div class="float-badge float-right">
+            <span class="fb-icon vps" aria-hidden="true">⚡</span>
+            <div>
+              <strong data-i18n="fb2_title">Split SSH &amp; Dual SFTP</strong>
+              <small data-i18n="fb2_sub">Broadcast đa VPS · Auto SSL DNS-01</small>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 1: Unified Platform Bento Grid -->
+    <section class="section" id="unified">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-tag" data-i18n="sec_unified_tag">KIẾN TRÚC HỢP NHẤT</span>
+          <h2 data-i18n="sec_unified_title">Một tài khoản. Hai trung tâm điều khiển. Toàn quyền kiểm soát.</h2>
+          <p data-i18n="sec_unified_desc">Chuyển đổi tức thì giữa MongoDB Manager và ZM VPS Manager trên cả máy tính lẫn điện thoại — dùng chung hồ sơ máy chủ, khóa SSH và hàng đợi tác vụ chống xung đột.</p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="bento-card bento-wide reveal">
+            <div class="bento-icon emerald" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+            </div>
+            <h3 data-i18n="bento1_title">Đa người dùng &amp; Workspace cô lập hoàn toàn</h3>
+            <p data-i18n="bento1_desc">Hỗ trợ 3 vai trò phân quyền (Admin, Quản trị, User). Mỗi tài khoản sở hữu không gian lưu trữ riêng (SQLite/MongoDB, secret.key, SSH keys tách biệt). Admin &amp; Quản trị có thể chuyển nhanh vào workspace cấp dưới để hỗ trợ trực tiếp.</p>
+            <div class="bento-pills">
+              <span>Admin / Manager / User</span>
+              <span>Self-registration</span>
+              <span>Recovery PIN / Code</span>
+            </div>
+          </article>
+
+          <article class="bento-card reveal">
+            <div class="bento-icon cyan" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
+            <h3 data-i18n="bento2_title">Lưu trữ kép SQLite ↔ MongoDB</h3>
+            <p data-i18n="bento2_desc">Đồng bộ 2 chiều giữa SQLite cục bộ và MongoDB riêng. Mật khẩu SSH, OCI API key và file SSH key/PEM (<code>db://ssh-keys/&lt;id&gt;</code>) đều mã hóa Fernet trong DB — chuyển máy quản trị mới không cần chép file key ra ổ đĩa.</p>
+          </article>
+
+          <article class="bento-card reveal">
+            <div class="bento-icon lime" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+            </div>
+            <h3 data-i18n="bento3_title">Tác vụ song song chống xung đột</h3>
+            <p data-i18n="bento3_desc">Khóa tài nguyên thông minh theo từng VPS hoặc cụm: các VPS khác nhau chạy song song mượt mà, cùng VPS tự động mở lại log tác vụ đang giữ máy. Hỗ trợ chế độ Xem thử giao diện (Demo) an toàn.</p>
+          </article>
+
+          <article class="bento-card bento-wide reveal">
+            <div class="bento-icon emerald" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            </div>
+            <h3 data-i18n="bento4_title">Tối ưu cho cả Desktop &amp; Điện thoại (VI / EN)</h3>
+            <p data-i18n="bento4_desc">Giao diện phản hồi linh hoạt trên mọi màn hình, song ngữ Tiếng Việt &amp; English xuyên suốt, ETag + GZip siêu nhẹ và triển khai bằng 1 lệnh duy nhất qua bash, PM2 hoặc systemd.</p>
+            <div class="bento-mini-previews">
+              <button type="button" class="mini-shot" data-lightbox="/landing-page/previews/mongodb-manager/user-management.jpg" data-caption="Quản lý người dùng & phân quyền đa workspace">
+                <img src="/landing-page/previews/mongodb-manager/user-management.jpg" alt="Quản lý người dùng" loading="lazy">
+                <span data-i18n="mini_users">Phân quyền User</span>
+              </button>
+              <button type="button" class="mini-shot" data-lightbox="/landing-page/previews/vps-manager/shared-login.jpg" data-caption="Trang đăng nhập hợp nhất MongoDB & ZM VPS Manager">
+                <img src="/landing-page/previews/vps-manager/shared-login.jpg" alt="Trang đăng nhập chung" loading="lazy">
+                <span data-i18n="mini_login">Đăng nhập chung</span>
+              </button>
+              <button type="button" class="mini-shot" data-lightbox="/landing-page/previews/vps-manager/mobile.jpg" data-caption="Giao diện ZM VPS Manager tối ưu trên điện thoại">
+                <img src="/landing-page/previews/vps-manager/mobile.jpg" alt="Giao diện di động" loading="lazy">
+                <span data-i18n="mini_mobile">Mobile Responsive</span>
+              </button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: MongoDB Manager Deep Dive -->
+    <section class="section section-mongo" id="mongodb">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-tag tag-mongo">MONGODB MANAGER</span>
+          <h2 data-i18n="sec_mongo_title">Quản trị MongoDB Replica Set từ VPS trắng đến vận hành chuyên sâu</h2>
+          <p data-i18n="sec_mongo_desc">Mọi thao tác phức tạp từ cài đặt mongod, phân phối keyfile, bầu chọn Primary, duyệt dữ liệu, sao lưu oplog đến nâng cấp Ubuntu LTS &amp; MongoDB đều được trực quan hóa và xác minh từng bước.</p>
+        </div>
+
+        <div class="spotlight reveal" data-spotlight="mongo">
+          <div class="spotlight-nav" role="tablist" aria-label="MongoDB Manager features">
+            <button type="button" class="spot-tab active" role="tab" aria-selected="true" data-spot-key="topo">
+              <span class="spot-num">01</span>
+              <div>
+                <strong data-i18n="m1_t">Topology &amp; Replica Set</strong>
+                <small data-i18n="m1_s">Sơ đồ Primary/Secondary/Arbiter, Step-down, Votes &amp; Write Concern</small>
+              </div>
+            </button>
+            <button type="button" class="spot-tab" role="tab" aria-selected="false" data-spot-key="bootstrap">
+              <span class="spot-num">02</span>
+              <div>
+                <strong data-i18n="m2_t">Dựng cụm từ VPS trắng &amp; Máy chủ</strong>
+                <small data-i18n="m2_s">Cài MongoDB qua SSH, tạo keyfile 0400, thêm Secondary/Arbiter</small>
+              </div>
+            </button>
+            <button type="button" class="spot-tab" role="tab" aria-selected="false" data-spot-key="data">
+              <span class="spot-num">03</span>
+              <div>
+                <strong data-i18n="m3_t">Trình duyệt Dữ liệu &amp; User RBAC</strong>
+                <small data-i18n="m3_s">Duyệt Collection, lọc Extended JSON, sửa inline &amp; quản lý quyền</small>
+              </div>
+            </button>
+            <button type="button" class="spot-tab" role="tab" aria-selected="false" data-spot-key="backup">
+              <span class="spot-num">04</span>
+              <div>
+                <strong data-i18n="m4_t">Backup, Restore &amp; Lập lịch Cron</strong>
+                <small data-i18n="m4_s">Dump toàn cụm kèm oplog, xem dữ liệu trong archive, đồng bộ cụm</small>
+              </div>
+            </button>
+            <button type="button" class="spot-tab" role="tab" aria-selected="false" data-spot-key="upgrade">
+              <span class="spot-num">05</span>
+              <div>
+                <strong data-i18n="m5_t">Nâng cấp Ubuntu/MongoDB &amp; Chẩn đoán</strong>
+                <small data-i18n="m5_s">Kiểm tra FCV, kế hoạch nâng cấp, tiến độ APT &amp; nhật ký tác vụ</small>
+              </div>
+            </button>
+          </div>
+
+          <div class="spotlight-stage">
+            <div class="stage-visual">
+              <img id="mongo-stage-img" src="/landing-page/previews/mongodb-manager/guide-overview.jpg" alt="MongoDB Manager preview" loading="lazy">
+              <button type="button" class="stage-zoom" data-stage-zoom="mongo" aria-label="Phóng to ảnh">⤢</button>
+            </div>
+            <div class="stage-thumbs" id="mongo-thumbs"></div>
+            <div class="stage-details">
+              <h3 id="mongo-stage-title">Sơ đồ Topology &amp; Điều phối Replica Set trực quan</h3>
+              <p id="mongo-stage-desc">Theo dõi vai trò Primary, Secondary, Arbiter và độ trễ đồng bộ theo thời gian thực. Đổi nhãn hiển thị cho từng VPS, thực hiện Step-down Primary an toàn sau khi kiểm tra quorum, cấu hình Votes, Priority, Hidden và Write Concern mặc định.</p>
+              <ul class="check-list" id="mongo-stage-list">
+                <li>Kiểm tra quorum &amp; đồng bộ trước khi chuyển đổi Primary</li>
+                <li>Hỗ trợ chuyển đổi vai trò Secondary ↔ Arbiter an toàn</li>
+                <li>Bấm trực tiếp node trên sơ đồ để mở quản trị VPS qua SSH</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: ZM VPS Manager Deep Dive -->
+    <section class="section section-vps" id="vps">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-tag tag-vps">ZM VPS MANAGER</span>
+          <h2 data-i18n="sec_vps_title">Trung tâm vận hành VPS Linux toàn diện cho Developer &amp; DevOps</h2>
+          <p data-i18n="sec_vps_desc">Quản lý hàng loạt máy chủ Ubuntu/Linux từ trình duyệt: giám sát tài nguyên, Nginx &amp; SSL tự gia hạn, Deploy 19+ framework, Docker &amp; Di chuyển VPS, Firewall 2 lớp, SFTP 2 khung và SSH Terminal đa tab.</p>
+        </div>
+
+        <div class="spotlight spotlight-vps reveal" data-spotlight="vps">
+          <div class="spotlight-nav" role="tablist" aria-label="ZM VPS Manager features">
+            <button type="button" class="spot-tab active" role="tab" aria-selected="true" data-spot-key="health">
+              <span class="spot-num">01</span>
+              <div>
+                <strong data-i18n="v1_t">Tổng quan VPS, SSH &amp; Hostname</strong>
+                <small data-i18n="v1_s">CPU Load 1/5/15m, RAM, Disk, đổi Hostname &amp; tài khoản Linux</small>
+              </div>
+            </button>
+            <button type="button" class="spot-tab" role="tab" aria-selected="false" data-spot-key="nginx">
+              <span class="spot-num">02</span>
+              <div>
+                <strong data-i18n="v2_t">Nginx, Tên miền &amp; Tự gia hạn SSL</strong>
+                <small data-i18n="v2_s">HTTP/HTTPS, Certbot HTTP-01, Cloudflare DNS-01 &amp; Copy giữa VPS</small>
+              </div>
+            </button>
+            <button type="button" class="spot-tab" role="tab" aria-selected="false" data-spot-key="deploy">
+              <span class="spot-num">03</span>
+              <div>
+                <strong data-i18n="v3_t">Deploy &amp; Web Apps (19+ Frameworks)</strong>
+                <small data-i18n="v3_s">Git Clone, Upload chunk 20MB, tự nhận diện stack &amp; quét app sẵn có</small>
+              </div>
+            </button>
+            <button type="button" class="spot-tab" role="tab" aria-selected="false" data-spot-key="docker">
+              <span class="spot-num">04</span>
+              <div>
+                <strong data-i18n="v4_t">Docker, Compose &amp; Di chuyển VPS</strong>
+                <small data-i18n="v4_s">Đóng gói toàn bộ PM2 + Docker + Nginx/SSL + MongoDB thành 1 file</small>
+              </div>
+            </button>
+            <button type="button" class="spot-tab" role="tab" aria-selected="false" data-spot-key="terminal">
+              <span class="spot-num">05</span>
+              <div>
+                <strong data-i18n="v5_t">SSH Terminal Đa Khung + Broadcast</strong>
+                <small data-i18n="v5_s">xterm.js Truecolor, chạy btop, chia khung nhiều VPS &amp; gõ lệnh đồng loạt</small>
+              </div>
+            </button>
+            <button type="button" class="spot-tab" role="tab" aria-selected="false" data-spot-key="sftp">
+              <span class="spot-num">06</span>
+              <div>
+                <strong data-i18n="v6_t">SFTP 2 Khung Song Song (Termius-style)</strong>
+                <small data-i18n="v6_s">Chép file trực tiếp giữa 2 VPS, chmod rwx, sửa text &amp; hàng đợi truyền</small>
+              </div>
+            </button>
+            <button type="button" class="spot-tab" role="tab" aria-selected="false" data-spot-key="infra">
+              <span class="spot-num">07</span>
+              <div>
+                <strong data-i18n="v7_t">Software Center, Firewall 2 Lớp &amp; Git</strong>
+                <small data-i18n="v7_s">10 bộ cài đa máy, UFW + Oracle Cloud NSG, Git SSH Key &amp; Alias</small>
+              </div>
+            </button>
+          </div>
+
+          <div class="spotlight-stage">
+            <div class="stage-visual">
+              <img id="vps-stage-img" src="/landing-page/previews/vps-manager/server-health.jpg" alt="ZM VPS Manager preview" loading="lazy">
+              <button type="button" class="stage-zoom" data-stage-zoom="vps" aria-label="Phóng to ảnh">⤢</button>
+            </div>
+            <div class="stage-thumbs" id="vps-thumbs"></div>
+            <div class="stage-details">
+              <h3 id="vps-stage-title">Giám sát tài nguyên VPS, Tài khoản SSH &amp; Đổi Hostname</h3>
+              <p id="vps-stage-desc">Theo dõi tải CPU 1/5/15 phút, RAM, phân vùng gốc, kernel, uptime và hạn chứng chỉ SSL ngay trên một màn hình. Đổi hostname đồng bộ <code>hostnamectl</code> + <code>/etc/hosts</code> + <code>cloud-init</code> và quản lý mật khẩu/SSH key an toàn.</p>
+              <ul class="check-list" id="vps-stage-list">
+                <li>Hỗ trợ thêm VPS chỉ có SSH key (ubuntu, opc) và đối chiếu fingerprint</li>
+                <li>Ghi vết đầy đủ lịch sử đổi hostname &amp; thao tác quản trị</li>
+                <li>Xem nhanh 5 tác vụ gần nhất và phần mềm đã cài trên máy</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Filterable Real Screenshots Gallery -->
+    <section class="section" id="gallery">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-tag" data-i18n="sec_gallery_tag">HÌNH ẢNH THỰC TẾ</span>
+          <h2 data-i18n="sec_gallery_title">Khám phá giao diện thật trên cả MongoDB &amp; ZM VPS</h2>
+          <p data-i18n="sec_gallery_desc">Mọi ảnh dưới đây đều chụp trực tiếp từ hệ thống đang chạy — bấm vào bất kỳ ảnh nào để phóng to toàn màn hình.</p>
+        </div>
+
+        <div class="gallery-filters reveal" role="group" aria-label="Lọc thư viện ảnh">
+          <button type="button" class="filter-chip active" data-filter="all" data-i18n="flt_all">Tất cả (12)</button>
+          <button type="button" class="filter-chip" data-filter="mongo">MongoDB Manager</button>
+          <button type="button" class="filter-chip" data-filter="vps">ZM VPS Manager</button>
+          <button type="button" class="filter-chip" data-filter="ops" data-i18n="flt_ops">Terminal &amp; SFTP</button>
+          <button type="button" class="filter-chip" data-filter="auth" data-i18n="flt_auth">Bảo mật &amp; Phân quyền</button>
+        </div>
+
+        <div class="gallery-grid" id="gallery-grid">
+          <figure class="gallery-card reveal" data-cat="mongo">
+            <button type="button" class="gallery-trigger" data-lightbox="/landing-page/previews/mongodb-manager/guide-overview.jpg" data-caption="MongoDB Manager — Tổng quan Topology Primary & Secondary">
+              <img src="/landing-page/previews/mongodb-manager/guide-overview.jpg" alt="Tổng quan MongoDB Manager" loading="lazy">
+              <figcaption>
+                <span class="g-badge mongo">MongoDB</span>
+                <strong data-i18n="g1">Tổng quan Replica Set &amp; Topology</strong>
+              </figcaption>
+            </button>
+          </figure>
+
+          <figure class="gallery-card reveal" data-cat="vps">
+            <button type="button" class="gallery-trigger" data-lightbox="/landing-page/previews/vps-manager/server-health.jpg" data-caption="ZM VPS Manager — Tổng quan tài nguyên CPU, RAM, Disk & chứng chỉ SSL">
+              <img src="/landing-page/previews/vps-manager/server-health.jpg" alt="Tổng quan VPS Manager" loading="lazy">
+              <figcaption>
+                <span class="g-badge vps">VPS</span>
+                <strong data-i18n="g2">Tổng quan tài nguyên VPS Linux</strong>
+              </figcaption>
+            </button>
+          </figure>
+
+          <figure class="gallery-card reveal" data-cat="ops">
+            <button type="button" class="gallery-trigger" data-lightbox="/landing-page/previews/vps-manager/ssh-terminal-multi.png" data-caption="SSH Terminal đa khung Split-pane & chế độ Broadcast nhiều VPS">
+              <img src="/landing-page/previews/vps-manager/ssh-terminal-multi.png" alt="SSH Terminal đa khung" loading="lazy">
+              <figcaption>
+                <span class="g-badge ops">Terminal</span>
+                <strong data-i18n="g3">SSH Terminal chia khung &amp; Broadcast</strong>
+              </figcaption>
+            </button>
+          </figure>
+
+          <figure class="gallery-card reveal" data-cat="ops">
+            <button type="button" class="gallery-trigger" data-lightbox="/landing-page/previews/vps-manager/sftp-dual-pane.png" data-caption="SFTP 2 khung song song phong cách Termius — truyền file trực tiếp giữa 2 VPS">
+              <img src="/landing-page/previews/vps-manager/sftp-dual-pane.png" alt="SFTP 2 khung song song" loading="lazy">
+              <figcaption>
+                <span class="g-badge ops">SFTP</span>
+                <strong data-i18n="g4">SFTP 2 khung song song giữa 2 VPS</strong>
+              </figcaption>
+            </button>
+          </figure>
+
+          <figure class="gallery-card reveal" data-cat="vps">
+            <button type="button" class="gallery-trigger" data-lightbox="/landing-page/previews/vps-manager/deploy-apps.jpg" data-caption="Deploy & Web Apps — Tự nhận diện 19+ framework & quét ứng dụng đang chạy">
+              <img src="/landing-page/previews/vps-manager/deploy-apps.jpg" alt="Deploy & Web Apps" loading="lazy">
+              <figcaption>
+                <span class="g-badge vps">Deploy</span>
+                <strong data-i18n="g5">Deploy &amp; Web Apps đa framework</strong>
+              </figcaption>
+            </button>
+          </figure>
+
+          <figure class="gallery-card reveal" data-cat="vps">
+            <button type="button" class="gallery-trigger" data-lightbox="/landing-page/previews/vps-manager/nginx-direct-actions.jpg" data-caption="Nginx & tên miền — Quản lý HTTP/HTTPS, cấp & tự gia hạn SSL Cloudflare DNS-01">
+              <img src="/landing-page/previews/vps-manager/nginx-direct-actions.jpg" alt="Nginx & tên miền" loading="lazy">
+              <figcaption>
+                <span class="g-badge vps">Nginx &amp; SSL</span>
+                <strong data-i18n="g6">Quản lý Nginx &amp; Tự gia hạn SSL</strong>
+              </figcaption>
+            </button>
+          </figure>
+
+          <figure class="gallery-card reveal" data-cat="mongo">
+            <button type="button" class="gallery-trigger" data-lightbox="/landing-page/previews/mongodb-manager/guide-data.jpg" data-caption="MongoDB Manager — Trình duyệt Dữ liệu với bộ lọc Extended JSON & sửa inline">
+              <img src="/landing-page/previews/mongodb-manager/guide-data.jpg" alt="Trình duyệt dữ liệu MongoDB" loading="lazy">
+              <figcaption>
+                <span class="g-badge mongo">MongoDB</span>
+                <strong data-i18n="g7">Trình duyệt Collection &amp; Document</strong>
+              </figcaption>
+            </button>
+          </figure>
+
+          <figure class="gallery-card reveal" data-cat="mongo">
+            <button type="button" class="gallery-trigger" data-lightbox="/landing-page/previews/mongodb-manager/guide-backup.jpg" data-caption="MongoDB Manager — Backup toàn cụm kèm oplog, duyệt archive & lập lịch cron">
+              <img src="/landing-page/previews/mongodb-manager/guide-backup.jpg" alt="Backup & Restore MongoDB" loading="lazy">
+              <figcaption>
+                <span class="g-badge mongo">MongoDB</span>
+                <strong data-i18n="g8">Backup, Restore &amp; Lịch tự động</strong>
+              </figcaption>
+            </button>
+          </figure>
+
+          <figure class="gallery-card reveal" data-cat="mongo">
+            <button type="button" class="gallery-trigger" data-lightbox="/landing-page/previews/mongodb-manager/guide-upgrade.jpg" data-caption="MongoDB Manager — Kiểm tra tương thích & kế hoạch nâng cấp Ubuntu LTS + MongoDB">
+              <img src="/landing-page/previews/mongodb-manager/guide-upgrade.jpg" alt="Nâng cấp Ubuntu và MongoDB" loading="lazy">
+              <figcaption>
+                <span class="g-badge mongo">MongoDB</span>
+                <strong data-i18n="g9">Nâng cấp Ubuntu LTS &amp; MongoDB</strong>
+              </figcaption>
+            </button>
+          </figure>
+
+          <figure class="gallery-card reveal" data-cat="vps">
+            <button type="button" class="gallery-trigger" data-lightbox="/landing-page/previews/vps-manager/docker-containers.jpg" data-caption="Docker, Compose & Đóng gói Di chuyển toàn bộ VPS sang máy mới">
+              <img src="/landing-page/previews/vps-manager/docker-containers.jpg" alt="Docker & Compose" loading="lazy">
+              <figcaption>
+                <span class="g-badge vps">Docker</span>
+                <strong data-i18n="g10">Docker, Compose &amp; Di chuyển VPS</strong>
+              </figcaption>
+            </button>
+          </figure>
+
+          <figure class="gallery-card reveal" data-cat="vps">
+            <button type="button" class="gallery-trigger" data-lightbox="/landing-page/previews/vps-manager/software-my-kits.jpg" data-caption="Software Center — 10 bộ cài chọn sẵn, dịch vụ systemd & triển khai đa máy">
+              <img src="/landing-page/previews/vps-manager/software-my-kits.jpg" alt="Software Center" loading="lazy">
+              <figcaption>
+                <span class="g-badge vps">Software</span>
+                <strong data-i18n="g11">Software Center &amp; Bộ cài đa VPS</strong>
+              </figcaption>
+            </button>
+          </figure>
+
+          <figure class="gallery-card reveal" data-cat="auth">
+            <button type="button" class="gallery-trigger" data-lightbox="/landing-page/previews/mongodb-manager/user-management.jpg" data-caption="Quản lý đa người dùng, phân quyền Admin / Quản trị / User & chuyển workspace">
+              <img src="/landing-page/previews/mongodb-manager/user-management.jpg" alt="Quản lý người dùng & phân quyền" loading="lazy">
+              <figcaption>
+                <span class="g-badge auth">Security</span>
+                <strong data-i18n="g12">Phân quyền đa user &amp; Workspace</strong>
+              </figcaption>
+            </button>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: Security & Self-Hosted Deployment -->
+    <section class="section" id="security">
+      <div class="container">
+        <div class="sec-split">
+          <div class="sec-info reveal">
+            <span class="section-tag" data-i18n="sec_arch_tag">BẢO MẬT &amp; TRIỂN KHAI</span>
+            <h2 data-i18n="sec_arch_title">Thiết kế chuẩn bảo mật ngay từ tầng lõi</h2>
+            <p data-i18n="sec_arch_desc">Chạy hoàn toàn trên hạ tầng riêng của bạn (Self-Hosted). Không gửi dữ liệu ra máy chủ bên thứ ba, bảo vệ từng yêu cầu bằng đa lớp xác thực.</p>
+
+            <div class="sec-list">
+              <div class="sec-item">
+                <strong>HttpOnly + SameSite=Strict &amp; CSRF</strong>
+                <span data-i18n="sec_1">Phiên đăng nhập chống XSS/CSRF, tự hết hạn sau 30 phút không hoạt động và chống brute-force rate-limit.</span>
+              </div>
+              <div class="sec-item">
+                <strong>Fernet Zero-Disk Encryption</strong>
+                <span data-i18n="sec_2">Mật khẩu MongoDB, SSH password, PEM key, OCI Private Key và Cloudflare Token đều mã hóa bằng khóa Fernet riêng.</span>
+              </div>
+              <div class="sec-item">
+                <strong>Strict CSP &amp; Zero External CDN</strong>
+                <span data-i18n="sec_3">Chính sách Content-Security-Policy nghiêm ngặt, khóa origin/HTTPS khi mở public và hỗ trợ khôi phục bằng mã PIN/Recovery Code.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="code-card reveal">
+            <div class="code-head">
+              <span class="code-title" data-i18n="quick_title">Khởi chạy trong 30 giây</span>
+              <button type="button" class="copy-btn" id="copy-quickstart" data-i18n="btn_copy">Sao chép</button>
+            </div>
+            <pre><code id="quickstart-code">git clone https://github.com/manhgdev/setup_mongodb_replica.git
+cd setup_mongodb_replica
+bash start-web.sh
+
+# Chạy nền ổn định bằng PM2:
+pm2 start pm2.start.json</code></pre>
+            <div class="code-foot">
+              <span data-i18n="quick_foot">Hỗ trợ macOS, Ubuntu/Linux, Python 3.10+, PM2, systemd, Nginx &amp; Caddy HTTPS.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Final CTA -->
+    <section class="section cta-section">
+      <div class="container">
+        <div class="cta-box reveal">
+          <div class="cta-glow" aria-hidden="true"></div>
+          <span class="section-tag" data-i18n="cta_tag">SẴN SÀNG TRẢI NGHIỆM</span>
+          <h2 data-i18n="cta_title">Làm chủ toàn bộ cụm MongoDB &amp; dàn VPS của bạn ngay hôm nay</h2>
+          <p data-i18n="cta_desc">Đăng nhập vào workspace hiện có hoặc khởi tạo tài khoản mới để bắt đầu quản trị tập trung.</p>
+          <div class="cta-actions" id="footer-auth-actions">
+            <a href="/login" class="btn btn-primary btn-lg" data-auth-link="login">
+              <span data-i18n="btn_login_now">Đăng nhập ngay</span>
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg>
+            </a>
+            <a href="/login?mode=register" class="btn btn-glass btn-lg" data-auth-link="register" data-i18n="btn_register">Tạo tài khoản mới</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <span class="brandmark sm" aria-hidden="true">m</span>
+        <span>MongoDB Manager &amp; ZM VPS Manager</span>
+      </div>
+      <div class="footer-links">
+        <a href="/login" data-auth-link="login" data-i18n="btn_login">Đăng nhập</a>
+        <a href="#mongodb">MongoDB Manager</a>
+        <a href="#vps">ZM VPS Manager</a>
+        <a href="#gallery" data-i18n="nav_gallery">Ảnh thực tế</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Floating Theme & Scroll-to-Top Dock -->
+  <div class="floating-dock" aria-label="Tiện ích nhanh">
+    <button type="button" class="dock-btn dock-theme" id="theme-toggle" aria-label="Chuyển sang giao diện sáng" title="Đổi giao diện Sáng / Tối">
+      <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>
+        <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/>
+      </svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M20.4 14.3A8.2 8.2 0 0 1 9.7 3.6a8.5 8.5 0 1 0 10.7 10.7Z"/>
+      </svg>
+    </button>
+    <button type="button" class="dock-btn dock-top" id="scroll-top" aria-label="Cuộn lên đầu trang" title="Lên đầu trang" tabindex="-1">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6.5 14.5 12 9l5.5 5.5"/>
+      </svg>
+    </button>
+  </div>
+
+  <!-- Native Dialog Lightbox (No alert/confirm/prompt) -->
+  <dialog id="lightbox" class="lightbox" aria-label="Xem ảnh phóng to">
+    <div class="lightbox-shell">
+      <div class="lightbox-top">
+        <span class="lightbox-counter" id="lb-counter">1 / 12</span>
+        <p class="lightbox-caption" id="lb-caption"></p>
+        <button type="button" class="lb-close" id="lb-close" aria-label="Đóng">✕</button>
+      </div>
+      <div class="lightbox-stage">
+        <button type="button" class="lb-nav lb-prev" id="lb-prev" aria-label="Ảnh trước">‹</button>
+        <img id="lb-img" src="" alt="">
+        <button type="button" class="lb-nav lb-next" id="lb-next" aria-label="Ảnh tiếp theo">›</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

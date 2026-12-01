@@ -110,6 +110,7 @@ def register_seo_routes(app) -> None:
             "User-agent: *\n"
             "Allow: /\n"
             "Allow: /vps/\n"
+            "Allow: /landing-page/\n"
             "Disallow: /api/\n"
             "Disallow: /login\n"
             f"Sitemap: {base}/sitemap.xml\n"
@@ -122,7 +123,8 @@ def register_seo_routes(app) -> None:
         xml = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-            f"  <url><loc>{base}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n"
+            f"  <url><loc>{base}/landing-page/index.html</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n"
+            f"  <url><loc>{base}/</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>\n"
             f"  <url><loc>{base}/vps/</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>\n"
             "</urlset>\n"
         )

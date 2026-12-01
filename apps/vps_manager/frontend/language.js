@@ -32,7 +32,12 @@ const englishLabels={
   'Xem thay đổi':'Preview changes','Áp dụng Nginx':'Apply Nginx configuration','Cổng ứng dụng trên VPS':'Application port on server',
   'Chọn ứng dụng PM2':'Select PM2 application','Deploy & Web Apps':'Deploy & Web Apps','Làm mới':'Refresh'
 };
-const vpsEnglish=localStorage.getItem('mongo-manager-language')==='en';
+const vpsEnglish=(()=>{
+  const saved=localStorage.getItem('mongo-manager-language');
+  if(saved==='vi'||saved==='en')return saved==='en';
+  const langs=Array.isArray(navigator.languages)&&navigator.languages.length?navigator.languages:[navigator.language||''];
+  return !langs.some(code=>/^vi\b/i.test(String(code||'').trim()));
+})();
 function translateUI(root){
   if(!vpsEnglish)return;
   const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
