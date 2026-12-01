@@ -1712,6 +1712,25 @@ def _is_port_listening(port: int) -> bool:
         return False
 
 
+def _infer_pm2_start_cmd(target_dir: Path, sug: dict | None = None) -> str:
+    """Infer PM2 start command from pm2.*.json / ecosystem.config.* or detected project suggestion."""
+    if target_dir.is_dir():
+        for cand in sorted(target_dir.iterdir()):
+            low_n = cand.name.lower()
+            if cand.is_file() and (
+                low_n in {"ecosystem.config.js", "ecosystem.config.cjs", "ecosystem.config.mjs", "ecosystem.config.json", "pm2.json"}
+                or (low_n.startswith("pm2.") and low_n.endswith(".json"))
+            ):
+                return f"pm2 start {cand.name}"
+    if sug and sug.get("start_cmd"):
+        return str(sug["start_cmd"])
+    if target_dir.is_dir():
+        det = _safe_detect_dir(str(target_dir)) or {}
+        if det.get("start_cmd"):
+            return str(det["start_cmd"])
+    return ""
+
+
 def _find_descendant_port(root_pid: int | None, pid_to_port: dict[int, int]) -> int | None:
     """Return listening port for root_pid or any of its descendant processes via /proc."""
     if not root_pid or not pid_to_port:
@@ -1836,10 +1855,18 @@ def deploy_status(p: dict) -> dict:
                 detail = "Compose · chưa chạy"
 
         git_commit = ""
-        if dir_exists and (tdir / ".git").is_dir():
-            gc = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(tdir), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
-            if gc.returncode == 0:
-                git_commit = gc.stdout.strip()
+        git_remote = ""
+        git_branch = ""
+        if dir_exists and (tdir / ".git").exists():
+            if not app.get("git_url"):
+                gmeta = _probe_git_dir(tdir, app.get("run_user") or login_user)
+                git_remote = gmeta.get("git_remote") or ""
+                git_branch = gmeta.get("git_branch") or ""
+                git_commit = gmeta.get("git_commit") or ""
+            else:
+                gc = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(tdir), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
+                if gc.returncode == 0:
+                    git_commit = gc.stdout.strip()
 
         live_port: int | None = None
         if rt == "pm2":
@@ -1883,6 +1910,10 @@ def deploy_status(p: dict) -> dict:
                         detected_names = port_domains[p_cand][1:]
                         break
 
+        inferred_start_cmd = ""
+        if rt == "pm2" and not (app.get("start_cmd") or "").strip() and dir_exists:
+            inferred_start_cmd = _infer_pm2_start_cmd(tdir)
+
         statuses[app_id] = {
             "state": state,
             "detail": detail,
@@ -1892,6 +1923,9 @@ def deploy_status(p: dict) -> dict:
             "nginx_domain": detected_domain,
             "nginx_names": detected_names,
             "git_commit": git_commit,
+            "git_url": git_remote,
+            "git_branch": git_branch,
+            "start_cmd": inferred_start_cmd,
         }
     return {"statuses": statuses, "used_ports": used_ports}
 
@@ -2241,14 +2275,32 @@ def _scan_nginx_vhosts() -> tuple[dict[int, list[str]], list[dict]]:
             rm = re.search(r"(?m)^\s*root\s+([^;]+);", block)
             if rm:
                 root_dir = posixpath.normpath(rm.group(1).strip().strip("\"'"))
-                if root_dir in {"/var/www/html", "/usr/share/nginx/html"} or root_dir.startswith("/usr/"):
+                if root_dir not in {"/var/www/html", "/usr/share/nginx/html"} and not root_dir.startswith("/usr/"):
+                    is_php = "fastcgi_pass" in block
+                    is_spa = bool(re.search(r"try_files\s+[^;]*?/index\.html", block))
+                    static_sites.append({
+                        "domain": domains[0],
+                        "names": domains[1:],
+                        "root": root_dir,
+                        "location": "/",
+                        "project_type": "php" if is_php else ("spa" if is_spa else "static"),
+                        "source": str(real),
+                    })
+            for loc_hdr, loc_body in _iter_nginx_blocks(block, "location"):
+                am = re.search(r"(?m)^\s*alias\s+([^;]+);", loc_body)
+                if not am:
                     continue
-                is_php = "fastcgi_pass" in block
-                is_spa = bool(re.search(r"try_files\s+[^;]*?/index\.html", block))
+                alias_dir = posixpath.normpath(am.group(1).strip().strip("\"'"))
+                if alias_dir in {"/var/www/html", "/usr/share/nginx/html"} or alias_dir.startswith("/usr/"):
+                    continue
+                is_php = "fastcgi_pass" in loc_body
+                is_spa = bool(re.search(r"try_files\s+[^;]*?/index\.html", loc_body))
+                loc_path = loc_hdr.split()[-1] if loc_hdr else "/"
                 static_sites.append({
                     "domain": domains[0],
                     "names": domains[1:],
-                    "root": root_dir,
+                    "root": alias_dir,
+                    "location": loc_path,
                     "project_type": "php" if is_php else ("spa" if is_spa else "static"),
                     "source": str(real),
                 })
@@ -2467,18 +2519,7 @@ def deploy_discover(p: dict) -> dict:
             claimed_ports.add(int(desc_port))
         if target_dir != "/opt":
             claimed_dirs.add(target_dir)
-        pm2_cfg_name = ""
-        t_path = Path(target_dir)
-        if t_path.is_dir():
-            for cand in sorted(t_path.iterdir()):
-                low_n = cand.name.lower()
-                if cand.is_file() and (
-                    low_n in {"ecosystem.config.js", "ecosystem.config.cjs", "ecosystem.config.mjs", "ecosystem.config.json", "pm2.json"}
-                    or (low_n.startswith("pm2.") and low_n.endswith(".json"))
-                ):
-                    pm2_cfg_name = cand.name
-                    break
-        start_cmd_sug = f"pm2 start {pm2_cfg_name}" if pm2_cfg_name else (sug.get("start_cmd") or "")
+        start_cmd_sug = _infer_pm2_start_cmd(Path(target_dir), sug)
         item = {
             "discovery_id": f"pm2:{pm_name}",
             "discovery_source": "pm2",
@@ -2677,17 +2718,23 @@ def deploy_discover(p: dict) -> dict:
         attach_domain(item)
         discovered.append(item)
 
-    # 6. Unmanaged Nginx static / SPA / PHP sites
+    # 6. Unmanaged Nginx static / SPA / PHP sites (including location alias sub-apps)
     for site in static_sites:
         norm_root = posixpath.normpath(site["root"])
-        if site["domain"] in existing_domains or norm_root in claimed_dirs:
+        if norm_root in claimed_dirs:
             continue
         if norm_root in PROTECTED_EXACT or any(norm_root.startswith(px) for px in PROTECTED_PREFIXES):
             continue
+        claimed_dirs.add(norm_root)
+        loc = (site.get("location") or "/").strip()
+        base_leaf = posixpath.basename(norm_root)
+        proj_label = posixpath.basename(posixpath.dirname(norm_root)) if base_leaf in {"dist", "build", "public", "out"} else base_leaf
+        proj_label = proj_label or site["domain"]
+        app_title = f"{proj_label} ({loc})" if loc and loc != "/" else proj_label
         discovered.append({
-            "discovery_id": f"nginx:{site['domain']}",
+            "discovery_id": f"nginx:{site['domain']}:{norm_root}",
             "discovery_source": "nginx",
-            "name": site["domain"][:80],
+            "name": app_title[:80],
             "service_name": "",
             "target_dir": norm_root,
             "source_type": "existing",
@@ -2704,7 +2751,7 @@ def deploy_discover(p: dict) -> dict:
             "nginx_names": site["names"],
             "live": {
                 "state": "ready" if Path(norm_root).is_dir() else "missing",
-                "detail": f"Nginx ({site['project_type'].upper()}) · {norm_root}",
+                "detail": f"Nginx ({site['project_type'].upper()} · {loc}) · {norm_root}",
                 "port_listening": False,
             },
         })

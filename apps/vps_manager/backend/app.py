@@ -1010,6 +1010,7 @@ def register(app):
                             "run_user": a.get("run_user", ""),
                             "port": a.get("port", 3000),
                             "nginx_domain": a.get("nginx_domain", ""),
+                            "git_url": a.get("git_url", ""),
                             "managed_origin": a.get("managed_origin", "deployed"),
                         }
                         for a in apps
@@ -1034,12 +1035,32 @@ def register(app):
                     updated["nginx_domain"] = live["nginx_domain"]
                     updated["nginx_names"] = live.get("nginx_names") or []
                     changed = True
+                if not updated.get("git_url") and live.get("git_url"):
+                    updated["git_url"] = live["git_url"]
+                    if not updated.get("git_branch") and live.get("git_branch"):
+                        updated["git_branch"] = live["git_branch"]
+                    changed = True
+                if not updated.get("start_cmd") and live.get("start_cmd"):
+                    updated["start_cmd"] = live["start_cmd"]
+                    changed = True
+                if updated.get("runtime_mode") == "none" and updated.get("name") and updated.get("name") == updated.get("nginx_domain") and updated.get("target_dir"):
+                    leaf = os.path.basename(updated["target_dir"].rstrip("/"))
+                    proj = os.path.basename(os.path.dirname(updated["target_dir"].rstrip("/"))) if leaf in {"dist", "build", "public", "out"} else leaf
+                    if proj and proj != updated["name"]:
+                        updated["name"] = proj[:80]
+                        changed = True
                 if changed:
                     rec = app.state.store.save("vps-apps", updated, rec["id"])
             pub = deploy_service.public_app_record(rec)
             if not pub.get("nginx_domain") and live.get("nginx_domain"):
                 pub["nginx_domain"] = live["nginx_domain"]
                 pub["nginx_names"] = live.get("nginx_names") or []
+            if not pub.get("git_url") and live.get("git_url"):
+                pub["git_url"] = live["git_url"]
+                if not pub.get("git_branch") and live.get("git_branch"):
+                    pub["git_branch"] = live["git_branch"]
+            if not pub.get("start_cmd") and live.get("start_cmd"):
+                pub["start_cmd"] = live["start_cmd"]
             pub["live"] = live
             items.append(pub)
         return {"apps": items, "used_ports": used_ports, "status_error": status_error}

@@ -556,11 +556,17 @@ async function deployPage(view, path, rev) {
     {key: 'spa', title: 'Frontend SPA · Nginx', sub: 'React, Vite, Vue, Angular, Svelte → dist/'},
     {key: 'static', title: 'Web tĩnh · HTML', sub: 'Upload ZIP/Folder hoặc Git · Hugo, HTML/CSS/JS'},
     {key: 'web_dev', title: 'Web Dev · Hot Reload', sub: 'npm/bun dev · Vite/Next dev + WS Nginx'},
-    {key: 'docker_compose', title: 'Docker / Compose', sub: 'Dockerfile hoặc compose.yaml + .env'},
-    {key: 'rust', title: 'Rust · Cargo', sub: 'Actix-web, Axum, Rocket, Leptos, Trunk WASM'},
+    {key: 'docker_compose', title: 'Docker Compose', sub: 'compose.yaml / docker-compose.yml + .env'},
+    {key: 'dockerfile', title: 'Dockerfile · Container', sub: 'Build image & chạy container độc lập'},
     {key: 'python', title: 'Python · FastAPI / Django', sub: '.venv + pip · Uvicorn, Gunicorn, Flask'},
     {key: 'php', title: 'PHP / Laravel · Composer', sub: 'PHP-FPM + Composer (Laravel, WordPress)'},
-    {key: 'java', title: 'Go · Java · .NET · Ruby · Deno', sub: 'Go, Spring Boot, ASP.NET Core, Rails, Deno'},
+    {key: 'go', title: 'Go · Web / Binary', sub: 'go mod download · go build'},
+    {key: 'rust', title: 'Rust · Cargo', sub: 'Actix-web, Axum, Rocket, Leptos, Trunk WASM'},
+    {key: 'java', title: 'Java · Spring Boot', sub: 'Maven / Gradle · Executable JAR'},
+    {key: 'dotnet', title: 'C# / .NET · ASP.NET Core', sub: 'dotnet restore · dotnet publish'},
+    {key: 'ruby', title: 'Ruby · Rails / Sinatra', sub: 'Bundler · Puma / Rails'},
+    {key: 'deno', title: 'Deno · Fresh / Hono', sub: 'deno cache · deno task start'},
+    {key: 'custom', title: vt('Tùy chỉnh · Custom', 'Custom Commands'), sub: vt('Lệnh cài, build, start tự nhập', 'Custom install, build & start commands')},
   ];
 
   const hasApps = apps.length > 0;
@@ -592,6 +598,7 @@ async function deployPage(view, path, rev) {
           </select>
         </div>
       </div>
+      <div class="deploy-lang-tabs" id="deploy-lang-tabs" ${apps.length ? '' : 'hidden'}></div>
       <div class="panel-body" id="deploy-list"></div>
       <div class="panel-foot" id="deploy-pager"></div>
     </section>`;
@@ -645,19 +652,53 @@ async function deployPage(view, path, rev) {
   let dpPage = 1;
   let dpPageSize = Number(sessionStorage.getItem('vps-dp-ps') || 25);
   const dpPager = $('#deploy-pager');
+  const langTabsEl = $('#deploy-lang-tabs');
+
+  const DEPLOY_LANG_ORDER = ['node_ssr', 'web_dev', 'spa', 'static', 'python', 'php', 'go', 'rust', 'java', 'dotnet', 'ruby', 'deno', 'docker_compose', 'dockerfile', 'custom'];
+  function renderLangTabs() {
+    if (!langTabsEl || !apps.length) return;
+    const counts = new Map();
+    for (const a of apps) {
+      const k = a.project_type || 'custom';
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    const activeTf = typeFilter.value;
+    const pills = [`<button type="button" class="deploy-lang-tab" data-lang="" aria-pressed="${activeTf === ''}">${vt('Tất cả', 'All')} <span>${apps.length}</span></button>`];
+    for (const k of DEPLOY_LANG_ORDER) {
+      const c = counts.get(k);
+      if (!c) continue;
+      const lbl = (DEPLOY_PRESETS[k] || DEPLOY_PRESETS.custom).label[vpsEnglish ? 1 : 0];
+      pills.push(`<button type="button" class="deploy-lang-tab" data-lang="${k}" aria-pressed="${activeTf === k}">${escapeHTML(lbl)} <span>${c}</span></button>`);
+    }
+    langTabsEl.innerHTML = pills.join('');
+    for (const b of langTabsEl.querySelectorAll('.deploy-lang-tab')) {
+      b.onclick = () => {
+        typeFilter.value = b.dataset.lang;
+        dpPage = 1;
+        drawApps();
+      };
+    }
+  }
 
   function drawApps() {
+    renderLangTabs();
     const q = (searchEl.value || '').trim().toLowerCase();
     const tf = typeFilter.value;
     const sf = stateFilter.value;
-    const filtered = apps.filter(a => {
-      if (tf && a.project_type !== tf) return false;
-      const st = a.live?.state || 'unknown';
-      if (sf === 'running' && !['running', 'ready'].includes(st)) return false;
-      if (sf === 'stopped' && ['running', 'ready'].includes(st)) return false;
-      if (!q) return true;
-      return [a.name, a.target_dir, a.nginx_domain, a.git_url, a.project_type, a.runtime_mode].filter(Boolean).join(' ').toLowerCase().includes(q);
-    });
+    const orderIdx = k => {
+      const i = DEPLOY_LANG_ORDER.indexOf(k || 'custom');
+      return i === -1 ? 999 : i;
+    };
+    const filtered = apps
+      .filter(a => {
+        if (tf && a.project_type !== tf) return false;
+        const st = a.live?.state || 'unknown';
+        if (sf === 'running' && !['running', 'ready'].includes(st)) return false;
+        if (sf === 'stopped' && ['running', 'ready'].includes(st)) return false;
+        if (!q) return true;
+        return [a.name, a.target_dir, a.nginx_domain, a.git_url, a.project_type, a.runtime_mode].filter(Boolean).join(' ').toLowerCase().includes(q);
+      })
+      .sort((a, b) => orderIdx(a.project_type) - orderIdx(b.project_type) || String(a.name || '').localeCompare(String(b.name || '')));
     listEl.replaceChildren();
     if (!filtered.length) {
       listEl.innerHTML = `<div class="deploy-empty">
@@ -671,9 +712,21 @@ async function deployPage(view, path, rev) {
     if (dpPage > totalPages) dpPage = totalPages;
     const start = (dpPage - 1) * dpPageSize;
     const slice = filtered.slice(start, start + dpPageSize);
+    const showGroupHeaders = !tf && new Set(slice.map(a => a.project_type || 'custom')).size > 1;
+    let lastGroupType = '';
 
     slice.forEach((app, pos) => {
       const idx = start + pos;
+      const ptype = app.project_type || 'custom';
+      if (showGroupHeaders && ptype !== lastGroupType) {
+        lastGroupType = ptype;
+        const grpLbl = (DEPLOY_PRESETS[ptype] || DEPLOY_PRESETS.custom).label[vpsEnglish ? 1 : 0];
+        const grpCount = filtered.filter(x => (x.project_type || 'custom') === ptype).length;
+        const hdr = document.createElement('div');
+        hdr.className = 'deploy-lang-group-head';
+        hdr.innerHTML = `<strong>${escapeHTML(grpLbl)}</strong><span>${grpCount}</span>`;
+        listEl.append(hdr);
+      }
       const live = app.live || {};
       const badge = deployBadgeMeta(live.state);
       const preset = DEPLOY_PRESETS[app.project_type] || DEPLOY_PRESETS.custom;
