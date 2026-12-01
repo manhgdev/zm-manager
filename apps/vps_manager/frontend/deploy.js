@@ -593,6 +593,7 @@ async function deployPage(view, path, rev) {
         </div>
       </div>
       <div class="panel-body" id="deploy-list"></div>
+      <div class="panel-foot" id="deploy-pager"></div>
     </section>`;
 
   const discoverSectionHtml = `
@@ -641,6 +642,10 @@ async function deployPage(view, path, rev) {
   };
   const deployActionIcon = k => `<svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${DEPLOY_ACTION_ICONS[k] || ''}</svg>`;
 
+  let dpPage = 1;
+  let dpPageSize = Number(sessionStorage.getItem('vps-dp-ps') || 25);
+  const dpPager = $('#deploy-pager');
+
   function drawApps() {
     const q = (searchEl.value || '').trim().toLowerCase();
     const tf = typeFilter.value;
@@ -658,10 +663,17 @@ async function deployPage(view, path, rev) {
       listEl.innerHTML = `<div class="deploy-empty">
         <p>${escapeHTML(apps.length ? vt('Không tìm thấy dự án phù hợp bộ lọc.', 'No projects match the current filter.') : vt('Chưa có dự án nào được deploy trên VPS này. Bấm "+ Deploy Project mới" hoặc chọn một mẫu phía trên để bắt đầu.', 'No deployed projects on this server yet. Click "+ New Deployment" or pick a preset above to start.'))}</p>
       </div>`;
+      if (dpPager) dpPager.innerHTML = '';
       return;
     }
 
-    filtered.forEach((app, idx) => {
+    const totalPages = Math.max(1, Math.ceil(filtered.length / dpPageSize));
+    if (dpPage > totalPages) dpPage = totalPages;
+    const start = (dpPage - 1) * dpPageSize;
+    const slice = filtered.slice(start, start + dpPageSize);
+
+    slice.forEach((app, pos) => {
+      const idx = start + pos;
       const live = app.live || {};
       const badge = deployBadgeMeta(live.state);
       const preset = DEPLOY_PRESETS[app.project_type] || DEPLOY_PRESETS.custom;
@@ -717,11 +729,22 @@ async function deployPage(view, path, rev) {
       row.querySelector('[data-op="remove"]').onclick = () => openRemoveModal(app);
       listEl.append(row);
     });
+    if (dpPager) {
+      dpPager.innerHTML = `<div class="actions"><label style="font-size:11px;display:inline-flex;align-items:center;gap:6px">${vt('Hiển thị', 'Show')} <select id="dp-ps" style="padding:3px 6px;border:1px solid var(--line);border-radius:6px">${[10, 25, 50, 100].map(n => `<option value="${n}"${dpPageSize === n ? ' selected' : ''}>${n}</option>`).join('')}</select></label><span>${vt('Trang ', 'Page ')}${dpPage}/${totalPages} (${filtered.length} ${vt('ứng dụng', 'apps')})</span></div><div class="actions"><button type="button" class="button small" id="dp-prev"${dpPage <= 1 ? ' disabled' : ''}>‹ ${vt('Trước', 'Prev')}</button><button type="button" class="button small" id="dp-next"${dpPage >= totalPages ? ' disabled' : ''}>${vt('Sau', 'Next')} ›</button></div>`;
+      $('#dp-ps').onchange = e => {
+        dpPageSize = Number(e.target.value);
+        sessionStorage.setItem('vps-dp-ps', String(dpPageSize));
+        dpPage = 1;
+        drawApps();
+      };
+      $('#dp-prev').onclick = () => { if (dpPage > 1) { dpPage--; drawApps(); } };
+      $('#dp-next').onclick = () => { if (dpPage < totalPages) { dpPage++; drawApps(); } };
+    }
   }
 
-  searchEl.oninput = drawApps;
-  typeFilter.onchange = drawApps;
-  stateFilter.onchange = drawApps;
+  searchEl.oninput = () => { dpPage = 1; drawApps(); };
+  typeFilter.onchange = () => { dpPage = 1; drawApps(); };
+  stateFilter.onchange = () => { dpPage = 1; drawApps(); };
   drawApps();
 
   const discoverPanel = $('#deploy-discover-panel');

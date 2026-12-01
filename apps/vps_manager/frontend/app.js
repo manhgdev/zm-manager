@@ -481,7 +481,7 @@ async function render(){
       const actionButton=(key)=>'<button type="button" class="button small" data-tone="'+tones[key]+'" data-action="'+key+'">'+labels[key]+'</button>';
       const sslRenewal=inventory.ssl_renewal||{};
       const hasHttps=sites.some(s=>s.https);
-      view.innerHTML='<article class="panel"><div class="panel-head"><input class="domain-search" type="search" id="find-site" aria-label="Domain" placeholder="'+vt('Tìm tên miền…','Find domain…')+'"><div class="actions"><button id="refresh-nginx" class="button" data-tone="info"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg> '+vt('Làm mới','Refresh')+'</button><button id="reload-nginx" class="button" data-tone="configure"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg> Reload Nginx</button><button id="copy-sites" class="button" data-tone="info"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> '+vt('Copy giữa các VPS','Copy across servers')+'</button><button id="delete-selected-sites" class="button" data-tone="remove" hidden>'+vt('Xóa đã chọn','Delete selected')+'</button><button id="create-site" class="button" data-tone="create"><span aria-hidden="true">+</span> Thêm tên miền</button></div></div><div class="ssl-renew-bar"><span class="ssl-renew-info"><span class="site-tag" data-state="'+(sslRenewal.enabled?'on':'off')+'">'+(sslRenewal.enabled?vt('Tự gia hạn SSL · Đang bật','SSL auto-renew · Active'):vt('Tự gia hạn SSL · Chưa bật','SSL auto-renew · Off'))+'</span>'+(sslRenewal.detail?'<code>'+escapeHTML(sslRenewal.detail)+'</code>':'')+'</span><div class="actions"><button type="button" id="cf-token-btn" class="button small" data-tone="configure">'+vt('Token Cloudflare','Cloudflare Token')+'</button>'+(sslRenewal.enabled?(hasHttps?'<button type="button" id="test-ssl-renew" class="button small" data-tone="info">'+vt('Thử gia hạn SSL','Test SSL renewal')+'</button>':''):'<button type="button" id="enable-ssl-renew" class="button small" data-tone="create">'+vt('Bật tự gia hạn SSL','Enable SSL auto-renew')+'</button>')+'</div></div><div class="panel-body" id="site-list"></div></article>';
+      view.innerHTML='<article class="panel"><div class="panel-head"><input class="domain-search" type="search" id="find-site" aria-label="Domain" placeholder="'+vt('Tìm tên miền…','Find domain…')+'"><div class="actions"><button id="refresh-nginx" class="button" data-tone="info"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg> '+vt('Làm mới','Refresh')+'</button><button id="reload-nginx" class="button" data-tone="configure"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg> Reload Nginx</button><button id="copy-sites" class="button" data-tone="info"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> '+vt('Copy giữa các VPS','Copy across servers')+'</button><button id="delete-selected-sites" class="button" data-tone="remove" hidden>'+vt('Xóa đã chọn','Delete selected')+'</button><button id="create-site" class="button" data-tone="create"><span aria-hidden="true">+</span> Thêm tên miền</button></div></div><div class="ssl-renew-bar"><span class="ssl-renew-info"><span class="site-tag" data-state="'+(sslRenewal.enabled?'on':'off')+'">'+(sslRenewal.enabled?vt('Tự gia hạn SSL · Đang bật','SSL auto-renew · Active'):vt('Tự gia hạn SSL · Chưa bật','SSL auto-renew · Off'))+'</span>'+(sslRenewal.detail?'<code>'+escapeHTML(sslRenewal.detail)+'</code>':'')+'</span><div class="actions"><button type="button" id="cf-token-btn" class="button small" data-tone="configure">'+vt('Token Cloudflare','Cloudflare Token')+'</button>'+(sslRenewal.enabled?(hasHttps?'<button type="button" id="test-ssl-renew" class="button small" data-tone="info">'+vt('Thử gia hạn SSL','Test SSL renewal')+'</button>':''):'<button type="button" id="enable-ssl-renew" class="button small" data-tone="create">'+vt('Bật tự gia hạn SSL','Enable SSL auto-renew')+'</button>')+'</div></div><div class="panel-body" id="site-list"></div><div class="panel-foot" id="site-pager"></div></article>';
       const list=$('#site-list');
       for(const message of inventory.diagnostics){
         if(message.includes('Cần cài Nginx')){
@@ -513,10 +513,29 @@ async function render(){
       }
       const groups=Array.from(files.values());
       const representative=routes=>routes.find(r=>r.https)||routes[0];
-      if(groups.length){
-        list.insertAdjacentHTML('beforeend','<div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="select-all-sites" aria-label="'+vt('Chọn tất cả','Select all')+'"></th><th>#</th><th>'+vt('TÊN MIỀN','DOMAIN')+'</th><th>SSL</th><th>'+vt('ĐỊNH TUYẾN & BACKEND','ROUTE & BACKEND')+'</th><th></th></tr></thead><tbody></tbody></table></div>');
+      const indexedGroups=groups.map((routes,idx)=>({routes,idx,key:representative(routes).file_id||representative(routes).source||String(idx)}));
+      const siteSelected=new Set();
+      let sitePage=1,sitePageSize=Number(sessionStorage.getItem('vps-site-ps')||25),siteQuery='';
+      const sitePager=$('#site-pager');
+      if(indexedGroups.length){
+        list.insertAdjacentHTML('beforeend','<div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="select-all-sites" aria-label="'+vt('Chọn tất cả','Select all')+'"></th><th>#</th><th>'+vt('TÊN MIỀN','DOMAIN')+'</th><th>SSL</th><th>'+vt('ĐỊNH TUYẾN & BACKEND','ROUTE & BACKEND')+'</th><th></th></tr></thead><tbody></tbody></table></div><p class="domain-empty" hidden>'+escapeHTML(vt('Không tìm thấy tên miền.','No matching domain.'))+'</p>');
+      }
+      function drawSitesPage(){
+        if(!indexedGroups.length){if(sitePager)sitePager.innerHTML='';return;}
         const tbody=list.querySelector('tbody');
-        for(const [i,routes] of groups.entries()){
+        const emptyMsg=list.querySelector('.domain-empty');
+        const q=siteQuery.toLowerCase().trim();
+        const filtered=q?indexedGroups.filter(({routes})=>{
+          const txt=routes.map(r=>[r.domain,r.source,r.target,r.kind].filter(Boolean).join(' ')).join(' ').toLowerCase();
+          return txt.includes(q);
+        }):indexedGroups;
+        const totalPages=Math.max(1,Math.ceil(filtered.length/sitePageSize));
+        if(sitePage>totalPages)sitePage=totalPages;
+        const start=(sitePage-1)*sitePageSize;
+        const slice=filtered.slice(start,start+sitePageSize);
+        tbody.replaceChildren();
+        if(emptyMsg)emptyMsg.hidden=filtered.length>0;
+        for(const [pos,{routes,idx,key}] of slice.entries()){
           const site=representative(routes);
           const domains=[...new Set(routes.flatMap(r=>r.domain.split(/\s+/)))].join(' · ');
           const expiry=routes.map(r=>r.expires).filter(Number.isFinite);
@@ -526,9 +545,19 @@ async function render(){
           if(site.enabled&&site.https)actions.splice(Math.max(0,actions.indexOf('delete')),0,'renew-ssl');
           if(!actions.includes('edit')&&site.enabled&&/^\/etc\/nginx\/(conf\.d|sites-available)\//.test(site.source))actions.unshift('edit');
           const sslBadge=site.https?'<span class="site-tag" data-protocol="tls">'+(Number.isFinite(soonest)?vt('Còn '+soonest+' ngày',soonest+'d left'):vt('Đang bật','Active'))+'</span>':'<span class="site-tag" data-state="off">'+vt('Chưa có SSL','No SSL')+'</span>';
-          tbody.insertAdjacentHTML('beforeend',`<tr data-row="${i}"><td><input type="checkbox" class="site-pick" value="${i}"></td><td class="row-number">${i+1}</td><td><div class="domain-name"><strong>${escapeHTML(domains)}</strong> <span class="site-tag" data-state="${site.enabled?'on':'off'}">${site.enabled?'Đang bật':'Đã tắt'}</span></div><small class="domain-source">${escapeHTML(site.source)}</small>${soonest<=30?'<small class="site-warning">SSL · '+certificateWarning(soonest)+'</small>':''}</td><td>${sslBadge}</td><td><div class="file-routes">${routes.map(r=>`<div class="domain-route"><span class="site-tag site-kind">${escapeHTML(r.kind)}</span> <span class="site-tag" data-protocol="${r.https?'tls':'http'}">${r.https?'HTTPS':'HTTP'} · ${escapeHTML(r.listeners.join(', '))}</span> <code>${escapeHTML(r.target)}</code></div>`).join('')}</div></td><td><div class="domain-actions">${(actions.includes('edit')?actions:['detail',...actions]).map(actionButton).join('')}</div></td></tr>`);
+          const checked=siteSelected.has(key)?' checked':'';
+          tbody.insertAdjacentHTML('beforeend',`<tr data-row="${idx}" data-key="${escapeHTML(key)}"><td><input type="checkbox" class="site-pick" value="${idx}"${checked}></td><td class="row-number">${start+pos+1}</td><td><div class="domain-name"><strong>${escapeHTML(domains)}</strong> <span class="site-tag" data-state="${site.enabled?'on':'off'}">${site.enabled?'Đang bật':'Đã tắt'}</span></div><small class="domain-source">${escapeHTML(site.source)}</small>${soonest<=30?'<small class="site-warning">SSL · '+certificateWarning(soonest)+'</small>':''}</td><td>${sslBadge}</td><td><div class="file-routes">${routes.map(r=>`<div class="domain-route"><span class="site-tag site-kind">${escapeHTML(r.kind)}</span> <span class="site-tag" data-protocol="${r.https?'tls':'http'}">${r.https?'HTTPS':'HTTP'} · ${escapeHTML(r.listeners.join(', '))}</span> <code>${escapeHTML(r.target)}</code></div>`).join('')}</div></td><td><div class="domain-actions">${(actions.includes('edit')?actions:['detail',...actions]).map(actionButton).join('')}</div></td></tr>`);
+        }
+        const pickAllEl=$('#select-all-sites');
+        if(pickAllEl)pickAllEl.checked=slice.length>0&&slice.every(({key})=>siteSelected.has(key));
+        if(sitePager){
+          sitePager.innerHTML='<div class="actions"><label style="font-size:11px;display:inline-flex;align-items:center;gap:6px">'+vt('Hiển thị','Show')+' <select id="site-ps" style="padding:3px 6px;border:1px solid var(--line);border-radius:6px">'+[10,25,50,100].map(n=>'<option value="'+n+'"'+(sitePageSize===n?' selected':'')+'>'+n+'</option>').join('')+'</select></label><span>'+vt('Trang ','Page ')+sitePage+'/'+totalPages+' ('+filtered.length+' '+vt('tên miền','domains')+')</span></div><div class="actions"><button type="button" class="button small" id="site-prev"'+(sitePage<=1?' disabled':'')+'>‹ '+vt('Trước','Prev')+'</button><button type="button" class="button small" id="site-next"'+(sitePage>=totalPages?' disabled':'')+'>'+vt('Sau','Next')+' ›</button></div>';
+          $('#site-ps').onchange=e=>{sitePageSize=Number(e.target.value);sessionStorage.setItem('vps-site-ps',String(sitePageSize));sitePage=1;drawSitesPage();};
+          $('#site-prev').onclick=()=>{if(sitePage>1){sitePage--;drawSitesPage();}};
+          $('#site-next').onclick=()=>{if(sitePage<totalPages){sitePage++;drawSitesPage();}};
         }
       }
+      drawSitesPage();
       if(!sites.length&&!inventory.diagnostics.length)list.textContent='Chưa có tên miền do Manager quản lý.';
       function openSite(operation,site={}){
         window.vpsModalPersist.save({key:'site-action',payload:{action:operation,file_id:site.file_id||null}});
@@ -726,23 +755,35 @@ async function render(){
         }
       }
       $('#find-site').oninput=e=>{
-        const term=e.target.value.toLowerCase().trim();
-        for(const row of list.querySelectorAll('[data-row]'))row.hidden=!row.querySelector('.domain-info').textContent.toLowerCase().includes(term);
-        const none=groups.length&&![...list.querySelectorAll('[data-row]')].some(row=>!row.hidden);
-        let empty=list.querySelector('.domain-empty');
-        if(none&&!empty){empty=document.createElement('p');empty.className='domain-empty';empty.textContent=vt('Không tìm thấy tên miền.','No matching domain.');list.append(empty);}
-        if(empty)empty.hidden=!none;
+        siteQuery=e.target.value||'';
+        sitePage=1;
+        drawSitesPage();
       };
       $('#create-site').onclick=()=>openSite('create');
       const delBulk=$('#delete-selected-sites'),pickAll=$('#select-all-sites');
       function syncBulk(){
-        const count=list.querySelectorAll('.site-pick:checked').length;
+        const count=siteSelected.size;
         if(delBulk){delBulk.hidden=!count;delBulk.textContent=vt('Xóa đã chọn ('+count+')','Delete selected ('+count+')');}
       }
-      if(pickAll)pickAll.onchange=()=>{list.querySelectorAll('.site-pick').forEach(c=>{if(!c.closest('tr').hidden)c.checked=pickAll.checked;});syncBulk();};
-      list.addEventListener('change',e=>{if(e.target.classList.contains('site-pick'))syncBulk();});
+      if(pickAll)pickAll.onchange=()=>{
+        for(const c of list.querySelectorAll('.site-pick')){
+          c.checked=pickAll.checked;
+          const k=c.closest('tr')?.dataset.key;
+          if(k){if(pickAll.checked)siteSelected.add(k);else siteSelected.delete(k);}
+        }
+        syncBulk();
+      };
+      list.addEventListener('change',e=>{
+        if(e.target.classList.contains('site-pick')){
+          const k=e.target.closest('tr')?.dataset.key;
+          if(k){if(e.target.checked)siteSelected.add(k);else siteSelected.delete(k);}
+          const pageChks=[...list.querySelectorAll('.site-pick')];
+          if(pickAll)pickAll.checked=pageChks.length>0&&pageChks.every(c=>c.checked);
+          syncBulk();
+        }
+      });
       if(delBulk)delBulk.onclick=()=>{
-        const picks=[...list.querySelectorAll('.site-pick:checked')].map(c=>representative(groups[Number(c.value)]));
+        const picks=indexedGroups.filter(({key})=>siteSelected.has(key)).map(({routes})=>representative(routes));
         if(!picks.length)return;
         modal(vt('Xóa các cấu hình đã chọn','Delete selected configurations'),'<p>'+escapeHTML($('#hosts').selectedOptions[0].textContent)+'</p><ul>'+picks.map(s=>'<li><strong>'+escapeHTML(s.domain)+'</strong> · <small>'+escapeHTML(s.source)+'</small></li>').join('')+'</ul><p>'+vt('Xóa các cấu hình này khỏi Nginx trên VPS?','Remove these configurations from Nginx on this server?')+'</p>',()=>{
           if($('dialog')?.open)$('dialog').close();

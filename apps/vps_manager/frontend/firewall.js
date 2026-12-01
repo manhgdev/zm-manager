@@ -66,7 +66,7 @@ async function firewallPage(view,path,rev,force=false){
   if(blocked.length)notes.unshift(vt('Port UFW mở nhưng Oracle Cloud chặn: ','UFW open but Oracle Cloud blocks: ')+blocked.map(r=>r.proto+'/'+fwRange(r)).join(', '));
   view.innerHTML=`<section class="vps-box fw-panel"><header><h2>Firewall</h2><span>${escapeHTML(ufwText)}${oracleText}</span></header>
     <div class="fw-body">${notes.map(n=>'<p class="fw-note">'+escapeHTML(n)+'</p>').join('')}
-    <div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="fw-pick-all" aria-label="Chọn tất cả"></th><th>#</th><th>Port</th><th>LISTEN</th><th>${vt('Nội bộ','Local')}</th><th>${vt('Bên ngoài','External')}</th><th>UFW</th>${oracle.detected?'<th>Oracle</th>':''}<th></th></tr></thead><tbody></tbody></table></div></div></section>`;
+    <div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="fw-pick-all" aria-label="Chọn tất cả"></th><th>#</th><th>Port</th><th>LISTEN</th><th>${vt('Nội bộ','Local')}</th><th>${vt('Bên ngoài','External')}</th><th>UFW</th>${oracle.detected?'<th>Oracle</th>':''}<th></th></tr></thead><tbody></tbody></table></div><div class="panel-foot" id="fw-pager"></div></div></section>`;
   if(oracle.detected&&!s.link){
     const box=document.createElement('section');box.className='fw-guide';
     box.innerHTML='<h3>'+vt('Kết nối Oracle Cloud để mở port từ Internet','Connect Oracle Cloud to open ports from the Internet')+'</h3>'
@@ -79,36 +79,71 @@ async function firewallPage(view,path,rev,force=false){
     box.append(mk(vt('Cấu hình Oracle Cloud','Oracle Cloud setup'),'configure',()=>ociDialog(s,path)));
     view.querySelector('.fw-body').prepend(box);
   }
-  const body=view.querySelector('tbody');
-  if(!s.rows.length)body.innerHTML='<tr><td colspan="${oracle.detected?9:8}">'+escapeHTML(vt('Chưa có port nào đang LISTEN hoặc có rule.','No listening ports or rules yet.'))+'</td></tr>';
-  for(const [idx,r] of s.rows.entries()){
-    const tr=document.createElement('tr');
-    const listen=r.listening.length?r.listening.map(l=>escapeHTML((l.process||'?')+(r.min===r.max?'':':'+l.port))).join(', '):'—';
-    const internal=r.internal===null?'—':r.internal?vt('Truy cập được','Reachable'):vt('Không kết nối','Refused');
-    const external=r.external===null?(r.proto==='udp'?vt('Không kiểm tra UDP','UDP not probed'):'—'):r.external==='open'?vt('Truy cập được','Reachable'):vt('Không kết nối','Unreachable');
-    tr.innerHTML='<td></td><td class="row-number">'+(idx+1)+'</td><td><code>'+escapeHTML(r.proto+'/'+fwRange(r))+'</code></td><td>'+listen+'</td><td>'+escapeHTML(internal)+'</td><td>'+escapeHTML(external)+'</td><td>'+fwTag(r.ufw)+'</td>'+(oracle.detected?'<td>'+fwTag(r.oci)+'</td>':'')+'<td class="fw-actions"></td>';
-    const act=tr.lastElementChild;
-    const protectedPort=r.proto==='tcp'&&s.ssh_ports.some(p=>p>=r.min&&p<=r.max);
-    if(r.warnings.length){const w=document.createElement('small');w.className='site-warning';w.textContent=r.warnings.map(k=>vt(...fwWarnings[k])).join(' ');tr.children[2].append(w);}
-    if(r.warnings.includes('oci_blocked'))act.append(mk(vt('Mở Oracle','Open Oracle'),'create',()=>fwOpenDialog(s,path,{port:fwRange(r),proto:r.proto,layers:['oci']})));
-    if(protectedPort){const l=document.createElement('small');l.textContent='SSH';act.append(l);}
-    else{
-      tr.firstElementChild.innerHTML='<input type="checkbox" class="fw-pick" value="'+idx+'">';
-      if(r.ufw!=='open'||(oracle.detected&&r.oci!=='open'))act.append(mk(vt('Mở','Open'),'create',()=>fwOpenDialog(s,path,{port:fwRange(r),proto:r.proto})));
-      act.append(mk(vt('Đóng','Close'),'remove',()=>fwCloseDialog(s,path,r)));
-    }
-    body.append(tr);
-  }
-  const pickAll=$('#fw-pick-all');
-  function picked(){return [...body.querySelectorAll('.fw-pick:checked')].map(c=>s.rows[Number(c.value)]).filter(Boolean);}
+  const body=view.querySelector('tbody'),pager=$('#fw-pager'),pickAll=$('#fw-pick-all');
+  const fwKey=r=>r.proto+'/'+fwRange(r);
+  const fwSelected=new Set();
+  let fwPage=1,fwPageSize=Number(sessionStorage.getItem('vps-fw-ps')||25);
+  function picked(){return s.rows.filter(r=>fwSelected.has(fwKey(r)));}
   function syncBulk(){
-    const n=picked().length;
+    const n=fwSelected.size;
     bulkOpen.hidden=bulkClose.hidden=!n;
     bulkOpen.textContent=vt('Mở ('+n+')','Open ('+n+')');
     bulkClose.textContent=vt('Đóng ('+n+')','Close ('+n+')');
   }
-  if(pickAll)pickAll.onchange=()=>{body.querySelectorAll('.fw-pick').forEach(c=>{c.checked=pickAll.checked;});syncBulk();};
-  body.addEventListener('change',e=>{if(e.target.classList.contains('fw-pick'))syncBulk();});
+  function drawFwPage(){
+    body.replaceChildren();
+    if(!s.rows.length){
+      body.innerHTML='<tr><td colspan="'+(oracle.detected?9:8)+'">'+escapeHTML(vt('Chưa có port nào đang LISTEN hoặc có rule.','No listening ports or rules yet.'))+'</td></tr>';
+      if(pager)pager.innerHTML='';
+      return;
+    }
+    const totalPages=Math.max(1,Math.ceil(s.rows.length/fwPageSize));
+    if(fwPage>totalPages)fwPage=totalPages;
+    const start=(fwPage-1)*fwPageSize;
+    const slice=s.rows.slice(start,start+fwPageSize);
+    const selectableSlice=[];
+    for(const [pos,r] of slice.entries()){
+      const tr=document.createElement('tr');
+      const listen=r.listening.length?r.listening.map(l=>escapeHTML((l.process||'?')+(r.min===r.max?'':':'+l.port))).join(', '):'—';
+      const internal=r.internal===null?'—':r.internal?vt('Truy cập được','Reachable'):vt('Không kết nối','Refused');
+      const external=r.external===null?(r.proto==='udp'?vt('Không kiểm tra UDP','UDP not probed'):'—'):r.external==='open'?vt('Truy cập được','Reachable'):vt('Không kết nối','Unreachable');
+      tr.innerHTML='<td></td><td class="row-number">'+(start+pos+1)+'</td><td><code>'+escapeHTML(r.proto+'/'+fwRange(r))+'</code></td><td>'+listen+'</td><td>'+escapeHTML(internal)+'</td><td>'+escapeHTML(external)+'</td><td>'+fwTag(r.ufw)+'</td>'+(oracle.detected?'<td>'+fwTag(r.oci)+'</td>':'')+'<td class="fw-actions"></td>';
+      const act=tr.lastElementChild;
+      const protectedPort=r.proto==='tcp'&&s.ssh_ports.some(p=>p>=r.min&&p<=r.max);
+      if(r.warnings.length){const w=document.createElement('small');w.className='site-warning';w.textContent=r.warnings.map(k=>vt(...fwWarnings[k])).join(' ');tr.children[2].append(w);}
+      if(r.warnings.includes('oci_blocked'))act.append(mk(vt('Mở Oracle','Open Oracle'),'create',()=>fwOpenDialog(s,path,{port:fwRange(r),proto:r.proto,layers:['oci']})));
+      if(protectedPort){const l=document.createElement('small');l.textContent='SSH';act.append(l);}
+      else{
+        const key=fwKey(r);
+        selectableSlice.push(key);
+        tr.firstElementChild.innerHTML='<input type="checkbox" class="fw-pick" value="'+escapeHTML(key)+'"'+(fwSelected.has(key)?' checked':'')+'>';
+        if(r.ufw!=='open'||(oracle.detected&&r.oci!=='open'))act.append(mk(vt('Mở','Open'),'create',()=>fwOpenDialog(s,path,{port:fwRange(r),proto:r.proto})));
+        act.append(mk(vt('Đóng','Close'),'remove',()=>fwCloseDialog(s,path,r)));
+      }
+      body.append(tr);
+    }
+    if(pickAll)pickAll.checked=selectableSlice.length>0&&selectableSlice.every(k=>fwSelected.has(k));
+    if(pager){
+      pager.innerHTML='<div class="actions"><label style="font-size:11px;display:inline-flex;align-items:center;gap:6px">'+vt('Hiển thị','Show')+' <select id="fw-ps" style="padding:3px 6px;border:1px solid var(--line);border-radius:6px">'+[10,25,50,100].map(n=>'<option value="'+n+'"'+(fwPageSize===n?' selected':'')+'>'+n+'</option>').join('')+'</select></label><span>'+vt('Trang ','Page ')+fwPage+'/'+totalPages+' ('+s.rows.length+' port)</span></div><div class="actions"><button type="button" class="button small" id="fw-prev"'+(fwPage<=1?' disabled':'')+'>‹ '+vt('Trước','Prev')+'</button><button type="button" class="button small" id="fw-next"'+(fwPage>=totalPages?' disabled':'')+'>'+vt('Sau','Next')+' ›</button></div>';
+      $('#fw-ps').onchange=e=>{fwPageSize=Number(e.target.value);sessionStorage.setItem('vps-fw-ps',String(fwPageSize));fwPage=1;drawFwPage();};
+      $('#fw-prev').onclick=()=>{if(fwPage>1){fwPage--;drawFwPage();}};
+      $('#fw-next').onclick=()=>{if(fwPage<totalPages){fwPage++;drawFwPage();}};
+    }
+  }
+  drawFwPage();
+  if(pickAll)pickAll.onchange=()=>{
+    body.querySelectorAll('.fw-pick').forEach(c=>{c.checked=pickAll.checked;if(pickAll.checked)fwSelected.add(c.value);else fwSelected.delete(c.value);});
+    syncBulk();
+  };
+  body.addEventListener('change',e=>{
+    if(e.target.classList.contains('fw-pick')){
+      if(e.target.checked)fwSelected.add(e.target.value);
+      else fwSelected.delete(e.target.value);
+      const pageChks=[...body.querySelectorAll('.fw-pick')];
+      if(pickAll)pickAll.checked=pageChks.length>0&&pageChks.every(c=>c.checked);
+      syncBulk();
+    }
+  });
   if(vnic){
     const d=document.createElement('details');d.className='fw-oci';
     const count=l=>l.rules.length+' rule';
