@@ -1260,9 +1260,11 @@ main, header, footer { position: relative; z-index: 1; }
   background: #edf3ef;
 }
 :root[data-theme="light"] .spot-tab.active .spot-num {
+  background: var(--emerald);
   color: #ffffff;
 }
 :root[data-theme="light"] .spotlight-vps .spot-tab.active .spot-num {
+  background: var(--cyan);
   color: #ffffff;
 }
 :root[data-theme="light"] .check-list li {
@@ -1274,6 +1276,16 @@ main, header, footer { position: relative; z-index: 1; }
 }
 :root[data-theme="light"] .stage-thumb {
   background: #f2f7f4;
+}
+:root[data-theme="light"] .stage-thumb.active {
+  background: rgba(19, 138, 94, 0.14);
+  border-color: var(--emerald);
+  color: #0b4f36;
+}
+:root[data-theme="light"] .spotlight-vps .stage-thumb.active {
+  background: rgba(8, 145, 178, 0.14);
+  border-color: var(--cyan);
+  color: #0c4a6e;
 }
 :root[data-theme="light"] .mini-shot {
   background: #ffffff;
@@ -1291,6 +1303,8 @@ main, header, footer { position: relative; z-index: 1; }
   background: #ffffff;
 }
 :root[data-theme="light"] .filter-chip.active {
+  background: var(--emerald);
+  border-color: var(--emerald);
   color: #ffffff;
 }
 :root[data-theme="light"] .code-card {
