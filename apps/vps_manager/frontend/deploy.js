@@ -476,7 +476,7 @@ async function deployPage(view, path, rev) {
   const hostId = $('#hosts').value;
   let data = {apps: [], status_error: ''};
   try {
-    data = await api(path + '/apps');
+    data = await api(path + '/apps?refresh=true');
   } catch (err) {
     if (rev !== revision) return;
     view.innerHTML = `<article class="panel"><div class="panel-body"><p role="alert">${escapeHTML(err.message)}</p></div></article>`;
@@ -530,8 +530,17 @@ async function deployPage(view, path, rev) {
   refreshBtn.innerHTML = VPS_REFRESH_SVG + ' ' + escapeHTML(vt('Làm mới', 'Refresh'));
   refreshBtn.onclick = () => {
     vpsGetCache.clear();
+    window.zmUiCache?.del('vps:' + path + '/apps');
+    window.zmUiCache?.del('vps:' + path + '/deploy/discover');
     render();
   };
+
+  const scanBtn = document.createElement('button');
+  scanBtn.type = 'button';
+  scanBtn.className = 'button';
+  scanBtn.dataset.tone = 'configure';
+  scanBtn.id = 'deploy-scan-btn';
+  scanBtn.textContent = vt('Quét app chạy tay', 'Scan Manual Apps');
 
   const addBtn = document.createElement('button');
   addBtn.type = 'button';
@@ -540,7 +549,7 @@ async function deployPage(view, path, rev) {
   addBtn.id = 'deploy-new-btn';
   addBtn.textContent = '+ ' + vt('Deploy Project mới', 'New Deployment');
   addBtn.onclick = () => openDeployModal();
-  $('#heading-actions').append(refreshBtn, addBtn);
+  $('#heading-actions').append(refreshBtn, scanBtn, addBtn);
 
   const quickPresets = [
     {key: 'node_ssr', title: 'Node.js / Bun · PM2', sub: 'npm / bun / yarn / pnpm · Next, Nest, Express'},
@@ -586,6 +595,20 @@ async function deployPage(view, path, rev) {
       <div class="panel-body" id="deploy-list"></div>
     </section>`;
 
+  const discoverSectionHtml = `
+    <section class="panel deploy-discover-panel" id="deploy-discover-panel" hidden style="margin-bottom:14px">
+      <div class="panel-head">
+        <div>
+          <h2 id="deploy-discover-title">${vt('Ứng dụng chạy bằng tay phát hiện trên VPS', 'Manually Run Apps Detected on VPS')}</h2>
+          <p>${vt('Các tiến trình PM2, Docker, Systemd, Nginx hoặc cổng đang chạy chưa nằm trong danh sách quản lý.', 'PM2, Docker, Systemd, Nginx or listening processes not yet tracked in Deploy & Web Apps.')}</p>
+        </div>
+        <div class="deploy-discover-head-actions">
+          <button type="button" class="button small" data-tone="create" id="deploy-import-all-btn">${vt('Nhận tất cả', 'Import All')}</button>
+        </div>
+      </div>
+      <div class="panel-body" id="deploy-discover-list"></div>
+    </section>`;
+
   view.innerHTML = `
     <div class="deploy-summary-grid">
       <div class="vps-box deploy-stat"><span>${vt('Tổng dự án trên VPS', 'Total apps on VPS')}</span><strong>${apps.length}</strong></div>
@@ -593,6 +616,7 @@ async function deployPage(view, path, rev) {
       <div class="vps-box deploy-stat"><span>${vt('Đã dừng / Cần kiểm tra', 'Stopped / Needs attention')}</span><strong style="color:${stoppedCount ? '#9e3035' : '#47585f'}">${stoppedCount}</strong></div>
     </div>
     ${data.status_error ? `<div class="callout error" style="margin-bottom:12px">${escapeHTML(data.status_error)}</div>` : ''}
+    ${discoverSectionHtml}
     ${hasApps ? listSectionHtml + presetsSectionHtml : presetsSectionHtml + listSectionHtml}
   `;
 
@@ -656,15 +680,16 @@ async function deployPage(view, path, rev) {
             <span class="deploy-app-stt" title="${vt('Số thứ tự', 'Index')}">#${idx + 1}</span>
             <strong>${escapeHTML(app.name)}</strong>
             <span class="site-tag" data-tone="${badge.tone}">${escapeHTML(badge.label)}</span>
+            ${app.managed_origin === 'discovered' ? `<span class="site-tag" data-tone="info">${vt('Chạy tay', 'Manual')}</span>` : ''}
             <span class="site-tag site-kind">${escapeHTML(preset.label[vpsEnglish ? 1 : 0])}</span>
             <span class="site-tag" data-tone="info">${escapeHTML(rtLabels[app.runtime_mode] || app.runtime_mode)}</span>
             ${app.package_manager && app.package_manager !== 'none' ? `<span class="site-tag" data-protocol="http">${escapeHTML(app.package_manager)}</span>` : ''}
           </div>
           <div class="deploy-app-meta">
             <span>📁 <code>${escapeHTML(app.target_dir)}</code></span>
-            ${hasRuntime ? `<span>🔌 :${escapeHTML(String(app.port))}${live.port_listening ? ' · ' + vt('Đang lắng nghe', 'Listening') : ''}</span>` : `<span>📂 ${escapeHTML(app.output_dir || '.')}</span>`}
+            ${hasRuntime ? `<span>🔌 :${escapeHTML(String(live.listening_port || app.port))}${live.port_listening ? ' · ' + vt('Đang lắng nghe', 'Listening') : ''}</span>` : `<span>📂 ${escapeHTML(app.output_dir || '.')}</span>`}
             <span>🌐 ${domainHtml}</span>
-            ${app.source_type === 'git' && app.git_url ? `<span>🔀 ${escapeHTML(app.git_branch || 'default')}${live.git_commit || app.last_commit ? ' @ ' + escapeHTML(live.git_commit || app.last_commit) : ''}</span>` : ''}
+            ${(app.git_url || live.git_commit) ? `<span>🔀 ${escapeHTML(app.git_branch || 'git')}${live.git_commit || app.last_commit ? ' @ ' + escapeHTML(live.git_commit || app.last_commit) : ''}</span>` : ''}
             ${app.env_count ? `<span>🔐 ${app.env_count} .env</span>` : ''}
           </div>
           ${live.detail ? `<small class="deploy-detail-line">${escapeHTML(live.detail)}</small>` : ''}
@@ -675,7 +700,7 @@ async function deployPage(view, path, rev) {
             ? `<button type="button" class="button small" data-tone="configure" data-op="restart">${deployActionIcon('restart')}<span>Restart</span></button><button type="button" class="button small" data-tone="warning" data-op="stop">${deployActionIcon('stop')}<span>Stop</span></button>`
             : `<button type="button" class="button small" data-tone="create" data-op="start">${deployActionIcon('start')}<span>Start</span></button>`) : ''}
           ${hasRuntime ? `<button type="button" class="button small" data-tone="info" data-op="logs">${deployActionIcon('logs')}<span>Log</span></button>` : ''}
-          <button type="button" class="button small" data-tone="configure" data-op="edit">${deployActionIcon('edit')}<span>${vt('Sửa & .env', 'Edit & .env')}</span></button>
+          <button type="button" class="button small" data-tone="configure" data-op="edit">${deployActionIcon('edit')}<span>${vt('Sửa', 'Edit')}</span></button>
           <button type="button" class="button small" data-op="sftp">${deployActionIcon('sftp')}<span>SFTP</span></button>
           <button type="button" class="button small" data-tone="remove" data-op="remove">${deployActionIcon('remove')}<span>${vt('Xóa', 'Delete')}</span></button>
         </div>
@@ -698,6 +723,122 @@ async function deployPage(view, path, rev) {
   typeFilter.onchange = drawApps;
   stateFilter.onchange = drawApps;
   drawApps();
+
+  const discoverPanel = $('#deploy-discover-panel');
+  const discoverList = $('#deploy-discover-list');
+  const discoverTitle = $('#deploy-discover-title');
+  const importAllBtn = $('#deploy-import-all-btn');
+  let discoveredApps = [];
+
+  async function importDiscovered(items) {
+    if (!items.length) return;
+    await api(path + '/apps/import', {apps: items});
+    vpsGetCache.clear();
+    await render();
+  }
+
+  function renderDiscovered(items, errMsg = '') {
+    discoveredApps = items || [];
+    if (!discoverPanel.isConnected) return;
+    if (errMsg) {
+      discoverPanel.hidden = false;
+      importAllBtn.hidden = true;
+      discoverTitle.textContent = vt('Quét app chạy bằng tay trên VPS', 'Scan Manually Run Apps');
+      discoverList.innerHTML = `<div class="callout error">${escapeHTML(errMsg)}</div>`;
+      return;
+    }
+    if (!discoveredApps.length) {
+      discoverPanel.hidden = true;
+      discoverList.replaceChildren();
+      return;
+    }
+    discoverPanel.hidden = false;
+    importAllBtn.hidden = discoveredApps.length < 2;
+    discoverTitle.textContent = vt(`Phát hiện ${discoveredApps.length} app chạy bằng tay trên VPS`, `Detected ${discoveredApps.length} manually run app(s) on VPS`);
+    discoverList.replaceChildren();
+    const srcLabels = {pm2: 'PM2', docker: 'Docker', docker_compose: 'Compose', systemd: 'Systemd', process: 'Process', nginx: 'Nginx'};
+    for (const item of discoveredApps) {
+      const badge = deployBadgeMeta(item.live?.state || 'unknown');
+      const row = document.createElement('article');
+      row.className = 'deploy-app-row deploy-discover-row';
+      row.innerHTML = `
+        <div class="deploy-app-main">
+          <div class="deploy-app-title">
+            <span class="site-tag" data-tone="info">${escapeHTML(srcLabels[item.discovery_source] || item.discovery_source || 'VPS')}</span>
+            <strong>${escapeHTML(item.name)}</strong>
+            <span class="site-tag" data-tone="${badge.tone}">${escapeHTML(badge.label)}</span>
+          </div>
+          <div class="deploy-app-meta">
+            <span>📁 <code>${escapeHTML(item.target_dir)}</code></span>
+            ${item.runtime_mode !== 'none' ? `<span>🔌 :${escapeHTML(String(item.port || 3000))}</span>` : ''}
+            ${item.nginx_domain ? `<span>🌐 ${escapeHTML(item.nginx_domain)}</span>` : ''}
+            ${(item.git_url || item.git_branch) ? `<span>🔀 ${escapeHTML(item.git_branch || 'git')}${item.last_commit ? ' @ ' + escapeHTML(item.last_commit) : ''}</span>` : ''}
+            ${item.run_user ? `<span>👤 ${escapeHTML(item.run_user)}</span>` : ''}
+          </div>
+          ${item.live?.detail ? `<small class="deploy-detail-line">${escapeHTML(item.live.detail)}</small>` : ''}
+        </div>
+        <div class="deploy-app-actions">
+          <button type="button" class="button small" data-tone="create" data-op="import-one">${vt('Nhận vào danh sách', 'Import')}</button>
+          <button type="button" class="button small" data-tone="configure" data-op="import-edit">${vt('Cấu hình & Nhận', 'Configure & Import')}</button>
+        </div>
+      `;
+      row.querySelector('[data-op="import-one"]').onclick = async btnEv => {
+        const btn = btnEv.currentTarget;
+        btn.disabled = true;
+        try {
+          await importDiscovered([item]);
+        } catch (err) {
+          btn.disabled = false;
+          renderDiscovered(discoveredApps, err.message);
+        }
+      };
+      row.querySelector('[data-op="import-edit"]').onclick = () => {
+        openDeployModal({...item, _isImport: true, managed_origin: 'discovered', deploy_now: false});
+      };
+      discoverList.append(row);
+    }
+  }
+
+  importAllBtn.onclick = async () => {
+    importAllBtn.disabled = true;
+    try {
+      await importDiscovered(discoveredApps);
+    } catch (err) {
+      importAllBtn.disabled = false;
+      renderDiscovered(discoveredApps, err.message);
+    }
+  };
+
+  async function scanManualApps({silent = false} = {}) {
+    scanBtn.disabled = true;
+    if (!silent) {
+      discoverPanel.hidden = false;
+      importAllBtn.hidden = true;
+      discoverTitle.textContent = vt('Đang quét ứng dụng chạy bằng tay trên VPS…', 'Scanning manually run apps on VPS…');
+      discoverList.innerHTML = `<div class="loading"><span class="spinner"></span> ${escapeHTML(vt('Đang kiểm tra PM2, Docker, Systemd, Nginx và cổng đang mở…', 'Checking PM2, Docker, Systemd, Nginx and listening ports…'))}</div>`;
+    }
+    try {
+      const res = await api(path + '/deploy/discover');
+      if (rev !== revision) return;
+      if (Array.isArray(res.used_ports)) liveUsedPorts = res.used_ports;
+      const found = res.discovered || [];
+      if (!found.length && !silent) {
+        discoverPanel.hidden = false;
+        importAllBtn.hidden = true;
+        discoverTitle.textContent = vt('Không phát hiện app chạy tay mới', 'No new manually run apps found');
+        discoverList.innerHTML = `<p style="margin:0;color:var(--muted)">${escapeHTML(vt('Tất cả ứng dụng PM2, Docker, Systemd và tiến trình web đang chạy đã nằm trong danh sách hoặc chưa có app nào chạy ngoài danh sách.', 'All running PM2, Docker, Systemd and web processes are already tracked or none were found.'))}</p>`;
+      } else {
+        renderDiscovered(found);
+      }
+    } catch (err) {
+      if (rev === revision && !silent) renderDiscovered([], err.message);
+    } finally {
+      if (scanBtn.isConnected) scanBtn.disabled = false;
+    }
+  }
+
+  scanBtn.onclick = () => scanManualApps({silent: false});
+  scanManualApps({silent: true});
 
   function openControlModal(app, op) {
     modal(
@@ -799,15 +940,20 @@ async function deployPage(view, path, rev) {
   }
 
   function openRemoveModal(app) {
+    const isManual = app.managed_origin === 'discovered';
     modal(
-      vt('Xóa dự án', 'Delete project') + ' · ' + app.name,
-      `<p>${vt('Thao tác này sẽ dừng và gỡ tiến trình/service', 'This will stop and remove service')} <code>${escapeHTML(app.service_name)}</code>.</p>
-       <label><input type="checkbox" name="delete_files"> ${vt('Xóa luôn thư mục mã nguồn trên VPS:', 'Also delete source directory on VPS:')} <code>${escapeHTML(app.target_dir)}</code></label>
-       <label><input type="checkbox" name="force"> ${vt('Xóa khỏi danh sách ngay cả khi VPS không kết nối được', 'Remove from list even if VPS is unreachable')}</label>`,
+      (isManual ? vt('Gỡ khỏi danh sách', 'Untrack project') : vt('Xóa dự án', 'Delete project')) + ' · ' + app.name,
+      isManual
+        ? `<p>${vt('Ứng dụng này được nhận từ tiến trình chạy tay', 'This app was imported from a manually run process')} (<code>${escapeHTML(app.service_name)}</code>). ${vt('Mặc định chỉ gỡ khỏi danh sách quản lý và giữ nguyên ứng dụng đang chạy trên VPS.', 'By default, this only removes it from the list and keeps it running on the VPS.')}</p>
+           <label><input type="checkbox" name="stop_service"> ${vt('Dừng & gỡ luôn tiến trình/service trên VPS', 'Also stop & remove service/process on VPS')}</label>
+           <label><input type="checkbox" name="delete_files"> ${vt('Xóa luôn thư mục mã nguồn trên VPS:', 'Also delete source directory on VPS:')} <code>${escapeHTML(app.target_dir)}</code></label>`
+        : `<p>${vt('Thao tác này sẽ dừng và gỡ tiến trình/service', 'This will stop and remove service')} <code>${escapeHTML(app.service_name)}</code>.</p>
+           <label><input type="checkbox" name="delete_files"> ${vt('Xóa luôn thư mục mã nguồn trên VPS:', 'Also delete source directory on VPS:')} <code>${escapeHTML(app.target_dir)}</code></label>
+           <label><input type="checkbox" name="force"> ${vt('Xóa khỏi danh sách ngay cả khi VPS không kết nối được', 'Remove from list even if VPS is unreachable')}</label>`,
       async form => {
         const res = await api(`vps/apps/${encodeURIComponent(app.id)}`, {
           delete_files: form.get('delete_files') === 'on',
-          force: form.get('force') === 'on',
+          force: isManual ? form.get('stop_service') !== 'on' : form.get('force') === 'on',
         }, 'DELETE');
         if ($('dialog')?.open) $('dialog').close();
         if (res.id) return trackJobBanner(res.id);
@@ -980,7 +1126,8 @@ async function deployPage(view, path, rev) {
           </div>
 
           <div id="dp-src-existing" ${initSource === 'existing' ? '' : 'hidden'}>
-            <p style="margin:0;font-size:12.5px;color:#3d5c4c">${vt('Dùng trực tiếp mã nguồn đã có trong thư mục ở trên. Bạn có thể bấm "Tự nhận diện" để điền sẵn lệnh ở bước sau.', 'Use source code already on this VPS. Click "Auto-detect" above to prefill stack and commands for Step 2.')}</p>
+            <p style="margin:0;font-size:12.5px;color:#3d5c4c">${vt('Dùng trực tiếp mã nguồn đã có trong thư mục ở trên. Bạn có thể bấm "Tự nhận diện" để phát hiện GitHub/Git, stack và điền sẵn lệnh.', 'Use source code already on this VPS. Click "Auto-detect" above to detect GitHub/Git repo, stack and prefill commands.')}</p>
+            <div id="dp-existing-git-box" class="callout info" hidden style="margin-top:8px"></div>
           </div>
           <div id="dp-inspect-banner" class="deploy-inspect-banner" hidden></div>
         </fieldset>
@@ -1057,8 +1204,8 @@ async function deployPage(view, path, rev) {
           </label>
         </div>
         <div class="deploy-checks">
-          <label id="dp-ufw-wrap"><input type="checkbox" name="open_firewall" ${initial.open_firewall ? 'checked' : ''}> ${vt('Mở port ứng dụng trên UFW', 'Open app port on UFW')}</label>
-          <label><input type="checkbox" name="deploy_now" checked> ${vt('Chạy Deploy ngay sau khi lưu', 'Run Deploy immediately after saving')}</label>
+          <label id="dp-ufw-wrap"><input type="checkbox" name="open_firewall" ${initial.open_firewall !== false ? 'checked' : ''}> ${vt('Tự mở port ứng dụng trên Firewall (UFW / Oracle Cloud)', 'Auto-open app port on Firewall (UFW / Oracle Cloud)')}</label>
+          <label><input type="checkbox" name="deploy_now" ${initial.deploy_now === false ? '' : 'checked'}> ${vt('Chạy Deploy ngay sau khi lưu', 'Run Deploy immediately after saving')}</label>
         </div>
       </section>
     </div>`;
@@ -1115,6 +1262,9 @@ async function deployPage(view, path, rev) {
         nginx_names: (form.get('nginx_names') || '').toString().split(/[\s,]+/).filter(Boolean),
         open_firewall: form.get('open_firewall') === 'on',
         deploy_now: form.get('deploy_now') === 'on',
+        service_name: initial.service_name || '',
+        managed_origin: initial.managed_origin || 'deployed',
+        discovery_source: initial.discovery_source || '',
       };
       const res = await api(path + '/apps', payload);
       if ($('dialog')?.open) $('dialog').close();
@@ -1395,6 +1545,10 @@ async function deployPage(view, path, rev) {
       syncAutoNameAndDir({clearIfEmpty: true});
       maybeExpandContainerDir();
       showStepAlert('');
+      const curDir = els.target_dir.value.trim();
+      if ((next === 'existing' || (next === 'git' && !els.git_url.value.trim())) && curDir && !DEPLOY_CONTAINER_DIRS.has(curDir) && typeof inspectTargetDir === 'function') {
+        inspectTargetDir({quietIfMissing: true});
+      }
     };
     for (const b of formEl.querySelectorAll('[data-src-tab]')) {
       b.onclick = () => syncSourceTabs(b.dataset.srcTab);
@@ -1484,6 +1638,9 @@ async function deployPage(view, path, rev) {
       openVpsDirBrowser(path, els.target_dir.value.trim() || '/var/www', picked => {
         els.target_dir.value = picked;
         if (!maybeExpandContainerDir()) dirTouched = true;
+        if (srcInput.value !== 'upload' && picked && !DEPLOY_CONTAINER_DIRS.has(picked)) {
+          inspectTargetDir({quietIfMissing: true});
+        }
       });
     };
 
@@ -1514,38 +1671,110 @@ async function deployPage(view, path, rev) {
       }
     };
 
-    $('#dp-detect-btn').onclick = async () => {
+    async function inspectTargetDir({quietIfMissing = false} = {}) {
       const btn = $('#dp-detect-btn');
       const banner = $('#dp-inspect-banner');
+      const gitBox = $('#dp-existing-git-box');
+      const dirVal = els.target_dir.value.trim();
+      if (!dirVal) return;
       btn.disabled = true;
-      banner.hidden = false;
-      banner.textContent = vt('Đang quét thư mục và công cụ trên VPS…', 'Inspecting VPS directory and tools…');
+      if (!quietIfMissing) {
+        banner.hidden = false;
+        banner.textContent = vt('Đang quét thư mục và công cụ trên VPS…', 'Inspecting VPS directory and tools…');
+      }
       try {
         const res = await api(path + '/deploy/inspect?' + new URLSearchParams({
-          path: els.target_dir.value.trim(),
+          path: dirVal,
           run_user: els.run_user.value.trim(),
+          port: portEditedByUser ? (els.port.value || '0') : '0',
+          service_name: initial.service_name || '',
         }));
         if (!banner.isConnected) return;
         if (Array.isArray(res.used_ports)) liveUsedPorts = res.used_ports;
+        if (res.is_git) {
+          const remote = (res.git_remote || '').trim();
+          const branch = (res.git_branch || '').trim();
+          const commit = (res.git_commit || '').trim();
+          if (remote && (!els.git_url.value.trim() || srcInput.value === 'existing')) {
+            els.git_url.value = remote;
+          }
+          if (branch && branch !== 'HEAD' && (!els.git_branch.value.trim() || srcInput.value === 'existing')) {
+            els.git_branch.value = branch;
+          }
+          if (remote && !nameTouched && !els.name.value.trim()) {
+            const inferred = inferRepoNameFromGitUrl(remote);
+            if (inferred) els.name.value = inferred;
+          }
+          if (gitBox) {
+            gitBox.hidden = false;
+            gitBox.innerHTML = `<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px">
+              <div>
+                <strong>🔀 ${vt('Phát hiện Git repo trong thư mục:', 'Detected Git repo in directory:')}</strong>
+                ${remote ? `<code>${escapeHTML(remote)}</code>` : `<em>${vt('(chưa có remote origin)', '(no origin remote)')}</em>`}
+                ${branch || commit ? `<span style="margin-left:6px;opacity:.85">(${escapeHTML(branch || 'HEAD')}${commit ? ' @ ' + escapeHTML(commit) : ''})</span>` : ''}
+              </div>
+              ${remote ? `<button type="button" class="button small" data-tone="configure" id="dp-use-detected-git">${vt('Chuyển sang Git Repo (Pull khi Deploy)', 'Switch to Git Repo (Pull on Deploy)')}</button>` : ''}
+            </div>`;
+            const switchBtn = $('#dp-use-detected-git');
+            if (switchBtn) switchBtn.onclick = () => syncSourceTabs('git');
+          }
+        } else if (gitBox) {
+          gitBox.hidden = true;
+          gitBox.innerHTML = '';
+        }
+
+        if (res.detected_port && (!portEditedByUser || initial.managed_origin === 'discovered')) {
+          els.port.value = res.detected_port;
+          els.container_port.value = res.detected_port;
+          renderPortHint();
+        }
+        if (res.nginx_domain && !els.nginx_domain.value.trim()) {
+          els.nginx_domain.value = res.nginx_domain;
+          if (Array.isArray(res.nginx_names) && res.nginx_names.length && !els.nginx_names.value.trim()) {
+            els.nginx_names.value = res.nginx_names.join(', ');
+          }
+          updateSummaryCard();
+        }
+
         const installedTools = Object.entries(res.tools || {}).filter(([, v]) => Boolean(v)).map(([k, v]) => `${k}${v.length < 18 ? ' ' + v : ''}`);
         const s = res.suggestion;
-        if (s) {
+        if (s && !(isEdit && quietIfMissing)) {
           applyDetectedSuggestion(s);
+          banner.hidden = false;
           banner.innerHTML = `✓ ${vt('Nhận diện:', 'Detected:')} <strong>${escapeHTML(s.framework)}</strong> · ${escapeHTML(s.package_manager)} → ${escapeHTML(s.runtime_mode)}`
             + (s.has_dockerfile ? ` · Dockerfile` : '')
             + (s.has_compose ? ` · Compose` : '')
+            + (res.is_git && res.git_remote ? ` · Git: <code>${escapeHTML(res.git_remote)}</code>` : '')
+            + (res.nginx_domain ? ` · 🌐 <code>${escapeHTML(res.nginx_domain)}</code>` : '')
             + (installedTools.length ? `<br><small>${vt('Công cụ sẵn có:', 'Installed tools:')} ${escapeHTML(installedTools.join(', '))}</small>` : '');
-        } else {
+        } else if (!quietIfMissing || res.is_git || res.nginx_domain) {
           renderPortHint();
+          banner.hidden = false;
           banner.innerHTML = (res.exists ? vt('Thư mục hiện chưa có tệp cấu hình để nhận diện.', 'Directory has no recognized manifest yet.') : vt('Thư mục chưa tồn tại (sẽ tự tạo khi deploy).', 'Directory does not exist yet (will be created on deploy).'))
+            + (res.nginx_domain ? ` · 🌐 <code>${escapeHTML(res.nginx_domain)}</code>` : '')
             + (installedTools.length ? `<br><small>${vt('Công cụ sẵn có:', 'Installed tools:')} ${escapeHTML(installedTools.join(', '))}</small>` : '');
         }
       } catch (err) {
-        if (banner.isConnected) banner.textContent = '✗ ' + err.message;
+        if (banner.isConnected && !quietIfMissing) {
+          banner.hidden = false;
+          banner.textContent = '✗ ' + err.message;
+        }
       } finally {
-        btn.disabled = false;
+        if (btn.isConnected) btn.disabled = false;
       }
-    };
+    }
+
+    $('#dp-detect-btn').onclick = () => inspectTargetDir({quietIfMissing: false});
+    els.target_dir.addEventListener('change', () => {
+      const curDir = els.target_dir.value.trim();
+      if (srcInput.value !== 'upload' && curDir && !DEPLOY_CONTAINER_DIRS.has(curDir)) {
+        inspectTargetDir({quietIfMissing: true});
+      }
+    });
+    const initDirTrimmed = (initial.target_dir || '').trim();
+    if (initSource !== 'upload' && initDirTrimmed && !DEPLOY_CONTAINER_DIRS.has(initDirTrimmed) && (initSource === 'existing' || !els.git_url.value.trim() || !els.nginx_domain.value.trim())) {
+      inspectTargetDir({quietIfMissing: true});
+    }
 
     const fInput = $('#dp-up-file'), dInput = $('#dp-up-dir'), dBtn = $('#dp-up-dir-btn'), upStatus = $('#dp-up-status');
     const handleUpload = async (blob, filename) => {

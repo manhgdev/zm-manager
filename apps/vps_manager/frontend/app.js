@@ -26,7 +26,7 @@ async function api(path,data,method){
   const verb=method||(data?'POST':'GET');
   if(previewMode && path!=='vps/catalog' && path.startsWith('vps/'))return previewVps(path,data,verb);
   const base=path.split('?')[0],refresh=path.includes('refresh=true');
-  const cacheable=verb==='GET'&&path.startsWith('vps/')&&!refresh&&!path.startsWith('vps/jobs/')&&!path.startsWith('vps/sftp/')&&!path.includes('/sftp/')&&!path.endsWith('/metrics')&&path!=='vps/machines'&&path!=='vps/servers';
+  const cacheable=verb==='GET'&&path.startsWith('vps/')&&!refresh&&!path.startsWith('vps/jobs/')&&!path.startsWith('vps/sftp/')&&!path.includes('/sftp/')&&!path.includes('/deploy/inspect')&&!path.includes('/deploy/discover')&&!path.endsWith('/metrics')&&path!=='vps/machines'&&path!=='vps/servers';
   if(cacheable&&vpsGetCache.has(path))return vpsGetCache.get(path);
   const lsEntry=cacheable?window.zmUiCache?.getEntry('vps:'+path):null;
   const wsHeaders=window.zmWorkspaceHelper?window.zmWorkspaceHelper.headers():{};
@@ -302,11 +302,129 @@ function tryRestoreModal(attempt=0){
     _restoringModal=true;modal(saved.title,saved.html,async()=>{});setTimeout(()=>{_restoringModal=false;},300);
   }
 }
+const VPS_NAV_STACK_KEY='vps-nav-stack';
+let _vpsNavigatingBack=false,_vpsResetNavStack=false;
+const vpsNavStack=(()=>{
+  try{
+    const raw=JSON.parse(sessionStorage.getItem(VPS_NAV_STACK_KEY)||'[]');
+    return Array.isArray(raw)?raw.filter(x=>x&&typeof x.key==='string'&&typeof x.hash==='string').slice(-40):[];
+  }catch{return [];}
+})();
+function saveVpsNavStack(){try{sessionStorage.setItem(VPS_NAV_STACK_KEY,JSON.stringify(vpsNavStack.slice(-40)));}catch{}}
+function navSectionFromHash(hashStr){
+  const sec=String(hashStr||'').replace(/^#/,'').split('?')[0];
+  return Object.hasOwn(titles,sec)?sec:'overview';
+}
+function navEntryForHash(hashStr,machineId=''){
+  const sec=navSectionFromHash(hashStr);
+  const query=(String(hashStr||'').split('?')[1]||'');
+  const hp=new URLSearchParams(query);
+  const siteId=hp.get('site');
+  const key=siteId?`#${sec}?site=${siteId}`:`#${sec}`;
+  const normalizedHash=query?`#${sec}?${query}`:`#${sec}`;
+  return {key,hash:normalizedHash,machine:String(machineId||'')};
+}
+function recordVpsNav(hashStr,machineId){
+  const cur=navEntryForHash(hashStr,machineId);
+  const last=vpsNavStack[vpsNavStack.length-1];
+  if(!last||last.key!==cur.key||last.machine!==cur.machine){
+    vpsNavStack.push(cur);
+    if(vpsNavStack.length>40)vpsNavStack.splice(0,vpsNavStack.length-40);
+  }else{
+    last.hash=cur.hash;
+  }
+  saveVpsNavStack();
+}
+window.pushVpsNavState=hashStr=>{
+  recordVpsNav(hashStr,$('#hosts')?.value||new URLSearchParams(location.search).get('machine')||'');
+  syncPageBackBtn(navSectionFromHash(hashStr),hashStr);
+};
+window.popVpsSiteState=()=>{
+  while(vpsNavStack.length&&vpsNavStack[vpsNavStack.length-1].key.includes('?site='))vpsNavStack.pop();
+  saveVpsNavStack();
+};
+function navEntryLabel(entry){
+  const sec=navSectionFromHash(entry?.hash);
+  const base=vpsEnglish?(englishLabels[titles[sec]]||titles[sec]):titles[sec];
+  const curHost=$('#hosts')?.value||'';
+  if(entry?.machine&&entry.machine!==curHost){
+    const opt=Array.from($('#hosts')?.options||[]).find(o=>o.value===entry.machine);
+    if(opt?.textContent)return `${base} · ${opt.textContent}`;
+  }
+  return base;
+}
+function syncPageBackBtn(curSection,rawHash){
+  const btn=$('#page-back');
+  if(!btn)return;
+  const hashNow=rawHash||(location.hash||('#'+curSection));
+  let text='',hidden=true;
+  if(vpsNavStack.length>1){
+    text=vt('Quay lại: ','Back: ')+navEntryLabel(vpsNavStack[vpsNavStack.length-2]);
+    hidden=false;
+  }else if(hashNow.includes('site=')){
+    const domLabel=vpsEnglish?(englishLabels[titles.domains]||titles.domains):titles.domains;
+    text=vt('Quay lại: ','Back: ')+domLabel;
+    hidden=false;
+  }
+  btn.hidden=hidden;
+  if(!hidden){
+    btn.title=text;
+    btn.setAttribute('aria-label',text);
+  }
+}
+async function goVpsBack(){
+  closeHostPickerMenu();
+  toggleMenu(false);
+  const curSection=viewSectionFromDom();
+  const curHash=location.hash||('#'+curSection);
+  if(vpsNavStack.length>1){
+    vpsNavStack.pop();
+    const prev=vpsNavStack[vpsNavStack.length-1];
+    saveVpsNavStack();
+    _vpsNavigatingBack=true;
+    const hostSel=$('#hosts');
+    if(prev.machine&&hostSel&&hostSel.value!==prev.machine&&Array.from(hostSel.options).some(o=>o.value===prev.machine)){
+      hostSel.value=prev.machine;
+      localStorage.setItem('vps-selected-machine',prev.machine);
+      selectedJob='';
+      sessionStorage.removeItem('vps-selected-job');
+      syncHostPickerUI();
+      const u=new URL(location.href);
+      u.searchParams.set('machine',prev.machine);
+      history.replaceState(null,'',u);
+    }
+    const targetHash=prev.hash||'#overview';
+    if(targetHash!==curHash){
+      location.hash=targetHash;
+    }else{
+      history.replaceState(null,'',targetHash);
+      await render();
+    }
+    return;
+  }
+  if(curHash.includes('site=')){location.hash='#domains';}
+}
+function viewSectionFromDom(){return $('#view')?.closest('main')?.dataset.section||'overview';}
+if($('#page-back'))$('#page-back').onclick=()=>{goVpsBack();};
 async function render(){
   const rev=++revision,view=$('#view'),hashBase=location.hash.slice(1).split('?')[0],savedTab=localStorage.getItem('vps-active-tab');
   const section=Object.hasOwn(titles,hashBase)?hashBase:(Object.hasOwn(titles,savedTab)?savedTab:'overview');
   if(!hashBase&&section!=='overview')history.replaceState(null,'','#'+section);
   localStorage.setItem('vps-active-tab',section);
+  const activeHash=location.hash||('#'+section);
+  const activeMachine=$('#hosts')?.value||new URLSearchParams(location.search).get('machine')||'';
+  if(_vpsNavigatingBack){
+    _vpsNavigatingBack=false;
+    const top=vpsNavStack[vpsNavStack.length-1];
+    if(!top)recordVpsNav(activeHash,activeMachine);
+  }else if(_vpsResetNavStack){
+    _vpsResetNavStack=false;
+    vpsNavStack.length=0;
+    recordVpsNav(activeHash,activeMachine);
+  }else{
+    recordVpsNav(activeHash,activeMachine);
+  }
+  syncPageBackBtn(section,activeHash);
   view.closest('main').dataset.section=section;
   const descriptions={
     overview:['Xem tài nguyên, hệ điều hành và dịch vụ trên máy chủ đang chọn.','Inspect resources, the operating system and services on the selected server.'],
@@ -892,10 +1010,29 @@ if($('#host-picker-btn'))$('#host-picker-btn').onclick=e=>{
 };
 $('#add').onclick=()=>addVps();
 $('dialog').addEventListener('close',()=>{for(const input of $('#popup').querySelectorAll('input[type=password],input[autocomplete=new-password]'))input.value='';});
-$('#hosts').onchange=()=>{selectedJob='';sessionStorage.removeItem('vps-selected-job');localStorage.setItem('vps-selected-machine',$('#hosts').value);syncHostPickerUI();const u=new URL(location.href);u.searchParams.set('machine',$('#hosts').value);history.replaceState(null,'',u);render();};
+$('#hosts').onchange=()=>{
+  if(vpsNavStack.length<=1)_vpsResetNavStack=true;
+  selectedJob='';sessionStorage.removeItem('vps-selected-job');localStorage.setItem('vps-selected-machine',$('#hosts').value);syncHostPickerUI();const u=new URL(location.href);u.searchParams.set('machine',$('#hosts').value);history.replaceState(null,'',u);render();
+};
+function resetTopNavClick(href){
+  _vpsResetNavStack=true;
+  const curHash=location.hash||'#overview';
+  if(href&&href===curHash){
+    _vpsResetNavStack=false;
+    vpsNavStack.length=0;
+    recordVpsNav(href,$('#hosts')?.value||'');
+    syncPageBackBtn(navSectionFromHash(href),href);
+  }
+}
 function toggleMenu(open){document.body.classList.toggle('nav-open',open);$('#menu').setAttribute('aria-expanded',String(open));}
 $('#menu').onclick=()=>toggleMenu(true);
-$('#navigation').onclick=e=>{if(e.target.closest('a'))toggleMenu(false);};
+$('#navigation').onclick=e=>{
+  const a=e.target.closest('a');
+  if(!a)return;
+  resetTopNavClick(a.getAttribute('href'));
+  toggleMenu(false);
+};
+$('#sidebar .brand')?.addEventListener('click',()=>resetTopNavClick('#overview'));
 document.addEventListener('click',e=>{
   if(!e.target.closest('.cluster-picker'))closeHostPickerMenu();
   if(document.body.classList.contains('nav-open')&&!e.target.closest('#sidebar,#menu'))toggleMenu(false);

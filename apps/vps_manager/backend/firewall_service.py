@@ -185,3 +185,42 @@ def run_change(machine, store, ident, params, call, emit):
     if failures:
         raise RuntimeError("; ".join(failures) + (" · Đã hoàn tất: " + " | ".join(i["detail"] for i in results) if results else ""))
     return {"results": results}
+
+
+def auto_open_ports(machine, store, ident, ports, call, emit):
+    """Best-effort open TCP ports on both host (UFW/iptables) and Oracle Cloud (if linked)."""
+    clean_ports = []
+    for raw in ports or []:
+        s = str(raw or "").strip()
+        if s and s not in clean_ports:
+            clean_ports.append(s)
+    if not clean_ports:
+        return []
+    hint = [machine["port"]] if machine.get("mode") == "ssh" else []
+    try:
+        info = call("fw-info", {"ssh_ports": hint})
+    except (OSError, ValueError, RuntimeError) as exc:
+        emit(f"Bỏ qua tự mở firewall (không đọc được fw-info): {exc}")
+        return []
+    layers = ["ufw"]
+    oracle_detected = bool((info.get("oracle") or {}).get("detected"))
+    link, account = link_for(store, ident)
+    if oracle_detected and link and account:
+        layers.append("oci")
+    elif oracle_detected:
+        emit("Lưu ý: VPS Oracle Cloud chưa liên kết tài khoản OCI — chỉ mở firewall trên máy chủ, hãy liên kết OCI ở mục Firewall để tự mở Security List/NSG.")
+    all_results = []
+    for p_spec in clean_ports:
+        try:
+            res = run_change(
+                machine,
+                store,
+                ident,
+                {"op": "open", "port": p_spec, "protocols": ["tcp"], "source": "0.0.0.0/0", "layers": layers, "fallback_host": True},
+                call,
+                emit,
+            )
+            all_results.extend(res.get("results") or [])
+        except (OSError, ValueError, RuntimeError) as exc:
+            emit(f"Cảnh báo mở port {p_spec}/tcp: {exc}")
+    return all_results

@@ -7,7 +7,11 @@ async function showWebsite(site, machinePath, currentRevision, initialTab) {
   view.innerHTML = '<article class="panel website-detail"><div class="panel-head"><div><h2>' + escapeHTML(site.domain) +
     '</h2><code class="website-file">' +
     escapeHTML(site.source) + '</code></div><button class="button small" data-tone="info" id="back-sites">← Website</button></div><div class="panel-body"><div class="domain-actions" id="website-tabs"></div><section id="website-body"></section></div></article>';
-  $('#back-sites').onclick = () => { history.replaceState(null, '', '#domains'); render(); };
+  $('#back-sites').onclick = () => {
+    window.popVpsSiteState?.();
+    history.replaceState(null, '', '#domains');
+    render();
+  };
   const body = $('#website-body');
   let generation = 0;
   async function preview(change) {
@@ -23,7 +27,9 @@ async function showWebsite(site, machinePath, currentRevision, initialTab) {
     const p = document.createElement('p'); p.setAttribute('role','alert'); p.textContent=error.message; body.append(p);
   }
   function select(tab) {
-    history.replaceState(null, "", "#domains?site=" + encodeURIComponent(site.file_id) + "&tab=" + encodeURIComponent(tab));
+    const nextHash = "#domains?site=" + encodeURIComponent(site.file_id) + "&tab=" + encodeURIComponent(tab);
+    history.replaceState(null, "", nextHash);
+    window.pushVpsNavState?.(nextHash);
     const active = ++generation;
     body.replaceChildren();
     for(const button of $('#website-tabs').children)button.classList.toggle('primary',button.dataset.tab===tab);

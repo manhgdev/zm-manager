@@ -196,7 +196,8 @@ def normalize_app_fields(body_dict: dict, existing: dict | None, app_id: str, ma
     if env_content is None:
         env_content = (existing or {}).get("env_content", "")
 
-    service_name = (existing or {}).get("service_name") or ""
+    explicit_sname = (body_dict.get("service_name") or "").strip()
+    service_name = explicit_sname or ((existing or {}).get("service_name") or "")
     if not deploy_worker.SERVICE_NAME_RE.fullmatch(service_name):
         service_name = make_service_name(app_name, app_id)
 
@@ -243,7 +244,9 @@ def normalize_app_fields(body_dict: dict, existing: dict | None, app_id: str, ma
         "auto_install_tools": bool(body_dict.get("auto_install_tools", True)),
         "nginx_domain": raw_domain,
         "nginx_names": extra_names,
-        "open_firewall": bool(body_dict.get("open_firewall", False)),
+        "open_firewall": bool(body_dict.get("open_firewall", True)),
+        "managed_origin": str(body_dict.get("managed_origin") or (existing or {}).get("managed_origin") or "deployed"),
+        "discovery_source": str(body_dict.get("discovery_source") or (existing or {}).get("discovery_source") or ""),
         "last_deploy_at": (existing or {}).get("last_deploy_at", ""),
         "last_commit": (existing or {}).get("last_commit", ""),
         "last_commit_message": (existing or {}).get("last_commit_message", ""),

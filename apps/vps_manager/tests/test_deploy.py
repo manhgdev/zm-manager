@@ -2137,3 +2137,147 @@ def test_deploy_logs_clear_pm2_flushes_and_api_route(tmp_path, monkeypatch):
 
 
 
+
+
+def test_deploy_discover_and_import_manual_apps(tmp_path, monkeypatch):
+    import getpass
+    from fastapi.testclient import TestClient
+    from apps.vps_manager.backend import app as module
+    from apps.vps_manager.backend.app import create_app
+
+    user = getpass.getuser()
+    app_dir = tmp_path / "manual-billing"
+    app_dir.mkdir()
+    (app_dir / "package.json").write_text(json.dumps({"name": "billing-api", "scripts": {"start": "node index.js"}}))
+    (app_dir / ".git").mkdir()
+    monkeypatch.setattr(deploy_worker, "_probe_git_dir", lambda tdir, run_user: (
+        {"is_git": True, "git_remote": "https://github.com/zm-demo/billing-api.git", "git_branch": "main", "git_commit": "abc1234"}
+        if tdir == app_dir else {"is_git": False, "git_remote": "", "git_branch": "", "git_commit": ""}
+    ))
+
+    assert deploy_worker.validate_service_name("manual-billing-api") == "manual-billing-api"
+
+    monkeypatch.setattr(deploy_worker, "_pm2_users_to_scan", lambda login_user, existing_apps: [user])
+    monkeypatch.setattr(deploy_worker, "_scan_pm2_all", lambda users: {
+        "manual-billing-api": {
+            "name": "manual-billing-api",
+            "user": user,
+            "exec_path": str(app_dir / "index.js"),
+            "pm_id": 0,
+            "pm_ids": [0],
+            "log_paths": [],
+            "cwd": str(app_dir),
+            "status": "online",
+            "pid": 4242,
+            "memory": 1234,
+            "restarts": 1,
+        },
+        "already-managed": {
+            "name": "zm-app-existing-111111",
+            "user": user,
+            "exec_path": "/opt/existing/app.js",
+            "pm_id": 1,
+            "pm_ids": [1],
+            "log_paths": [],
+            "cwd": "/opt/existing",
+            "status": "online",
+            "pid": 4343,
+            "memory": 100,
+            "restarts": 0,
+        },
+    })
+    monkeypatch.setattr(deploy_worker, "_scan_compose_projects", lambda: {
+        "/opt/manual-stack/compose.yaml": {"name": "manual-stack", "status": "running(2)"},
+    })
+    monkeypatch.setattr(deploy_worker, "_scan_docker_standalone_containers", lambda: [
+        {"name": "redis-ui", "image": "rediscommander/redis-commander", "state": "running", "status_text": "Up 2 hours", "port": 8081, "mounts": ""},
+    ])
+    monkeypatch.setattr(deploy_worker, "_scan_custom_systemd_units", lambda existing_names, pid_port_map: ([
+        {
+            "service_name": "custom-worker",
+            "name": "Custom Worker",
+            "run_user": user,
+            "target_dir": str(tmp_path / "worker"),
+            "start_cmd": "/usr/bin/python3 worker.py",
+            "port": 9001,
+            "state": "running",
+            "detail": "systemd · active (running) · PID 5151",
+            "pid": 5151,
+        }
+    ], {5151}))
+    monkeypatch.setattr(deploy_worker, "_scan_listening_pids", lambda: [
+        {"port": 4100, "process": "node", "pid": 4242},
+        {"port": 9001, "process": "python3", "pid": 5151},
+    ])
+    monkeypatch.setattr(deploy_worker, "_scan_nginx_vhosts", lambda: ({4100: ["billing.example.test"]}, []))
+    monkeypatch.setattr(deploy_worker, "probe_used_ports", lambda: [{"port": 4100, "process": "node"}])
+
+    res = deploy_worker.deploy_discover({
+        "login_user": user,
+        "existing_apps": [{"service_name": "zm-app-existing-111111", "target_dir": "/opt/existing", "runtime_mode": "pm2"}],
+    })
+    found = {item["discovery_id"]: item for item in res["discovered"]}
+    assert "pm2:manual-billing-api" in found
+    assert "pm2:zm-app-existing-111111" not in found
+    assert found["pm2:manual-billing-api"]["nginx_domain"] == "billing.example.test"
+    assert found["pm2:manual-billing-api"]["port"] == 4100
+    assert found["pm2:manual-billing-api"]["git_url"] == "https://github.com/zm-demo/billing-api.git"
+    assert found["pm2:manual-billing-api"]["git_branch"] == "main"
+    assert found["pm2:manual-billing-api"]["last_commit"] == "abc1234"
+
+    # Verify _iter_nginx_blocks + upstream port extraction on multi-server upstream config
+    upstream_cfg = """
+upstream backend_servers_api {
+    least_conn;
+    server 161.118.198.188:4003 weight=5 max_fails=3 fail_timeout=10s;
+    server 140.245.38.44:4003 weight=5 max_fails=3 fail_timeout=10s;
+}
+server {
+    listen 443 ssl;
+    if ($scheme = http) { return 301 https://$host$request_uri; }
+    server_name api.zm.io.vn;
+    location / {
+        proxy_pass http://backend_servers_api;
+        proxy_set_header Connection "";
+    }
+}
+"""
+    ups = deploy_worker._iter_nginx_blocks(upstream_cfg, "upstream")
+    assert ups and ups[0][0] == "backend_servers_api"
+    srvs = deploy_worker._iter_nginx_blocks(upstream_cfg, "server")
+    assert srvs and "proxy_pass http://backend_servers_api;" in srvs[0][1]
+    assert "compose:/opt/manual-stack/compose.yaml" in found
+    assert "docker:redis-ui" in found
+    assert "systemd:custom-worker" in found
+
+    # deploy_status reports running for discovered manual process when port is listening
+    monkeypatch.setattr(deploy_worker, "_is_port_listening", lambda port: port == 4100)
+    monkeypatch.setattr(deploy_worker, "_scan_pm2_all", lambda users: {})
+    st = deploy_worker.deploy_status({
+        "login_user": user,
+        "apps": [{"id": "m1", "runtime_mode": "pm2", "service_name": "manual-proc", "target_dir": str(app_dir), "port": 4100, "managed_origin": "discovered"}],
+    })["statuses"]["m1"]
+    assert st["state"] == "running"
+    assert "Port :4100" in st["detail"]
+
+    # REST endpoints: /deploy/discover & /apps/import
+    monkeypatch.setattr(module, "worker", lambda machine, action, params, emit: (
+        {"discovered": [found["pm2:manual-billing-api"]], "used_ports": []} if action == "deploy-discover" else {"statuses": {}, "used_ports": []}
+    ))
+    with TestClient(create_app(tmp_path / "mgr-data"), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()
+        headers = {"X-CSRF-Token": auth["csrf"]}
+        mid = client.post("/api/vps/machines", json={"name": "Local", "mode": "local"}, headers=headers).json()["id"]
+
+        d_res = client.get(f"/api/vps/machines/{mid}/deploy/discover", headers=headers)
+        assert d_res.status_code == 200
+        assert len(d_res.json()["discovered"]) == 1
+
+        imp_res = client.post(f"/api/vps/machines/{mid}/apps/import", json={"apps": [found["pm2:manual-billing-api"]]}, headers=headers)
+        assert imp_res.status_code == 200
+        assert imp_res.json()["count"] == 1
+        imported_app = imp_res.json()["imported"][0]
+        assert imported_app["service_name"] == "manual-billing-api"
+        assert imported_app["managed_origin"] == "discovered"
+        assert imported_app["source_type"] == "existing"
+        assert imported_app["discovery_source"] == "pm2"

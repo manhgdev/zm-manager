@@ -103,6 +103,7 @@ async function openDataExplorer(database,position=null){
     render();
   }
   if(!position)remember();
+  if(typeof syncMongoPageBackBtn==='function')syncMongoPageBackBtn();
   const text=dataLabel;
   const sample=collection=>Array.from({length:24},(_,i)=>collection==='users'
     ?{_id:i+1,username:'user_'+String(i+1).padStart(2,'0'),active:i%2===0,metadata:{tags:['demo'],sequence:i+1}}

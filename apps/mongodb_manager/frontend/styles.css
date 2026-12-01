@@ -9,6 +9,15 @@
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
 
 #sidebar{overflow-y:auto}
+.page-heading{flex-wrap:wrap}
+.page-heading>div:first-child{flex:1 1 260px;min-width:min(260px,100%)}
+.page-heading-title{display:flex;align-items:flex-start;gap:12px}
+.page-heading-title>div{min-width:0}
+.page-back-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;margin-top:1px;border-radius:9px;border:1px solid var(--line);background:#fff;color:#27533c;flex-shrink:0;transition:background .15s,border-color .15s,color .15s}
+.page-back-btn svg{width:16px;height:16px;flex-shrink:0}
+.page-back-btn:hover:not(:disabled){background:#edf4ef;border-color:#9bc3ab;color:#184e36;filter:none}
+.page-heading .actions{margin-left:auto}
+@media(max-width:680px){.page-heading{align-items:stretch;gap:12px}.page-heading>div:first-child{flex:0 0 auto;min-width:0}.page-heading .actions{margin-left:0;width:100%}.page-heading-title{gap:10px}.page-back-btn{width:30px;height:30px;margin-top:0}}
 
 .field[hidden]{display:none}
 
@@ -314,7 +323,7 @@ td .password-control input[readonly] { min-width:9rem; padding-block:7px; border
   .top-actions{flex-wrap:nowrap;gap:6px;width:100%;overflow-x:auto;scrollbar-width:none}
   .top-actions::-webkit-scrollbar{display:none}
   .top-actions :is(select,button){min-height:32px;height:32px;font-size:11px;white-space:nowrap}
-  .top-actions .language-picker{padding:0 8px}
+  .top-actions .language-picker{padding:0 8px;line-height:30px}
   .top-actions .demo-toggle{padding:0 10px;white-space:nowrap}
   .top-actions .account-actions{margin-inline-start:auto;display:flex;align-items:center;gap:6px;flex-shrink:0}
   .top-actions .account-actions .avatar{width:26px;height:26px;font-size:10px}

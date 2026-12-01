@@ -78,6 +78,13 @@ async function previewVps(path,data,method='GET'){
           suggestion:{project_type:'node_ssr',package_manager:'pnpm',runtime_mode:'pm2',install_cmd:'pnpm install',build_cmd:'pnpm run build',start_cmd:'pnpm run start',output_dir:'.',port:3000,nginx_kind:'proxy',framework:'Next.js SSR',has_dockerfile:true,has_compose:false,env_example_keys:['NODE_ENV','PORT','MONGODB_URI']}
         };
       }
+      case machine+'/deploy/discover':return {
+        discovered:[
+          {discovery_id:'pm2:manual-billing-api',discovery_source:'pm2',name:'manual-billing-api',service_name:'manual-billing-api',target_dir:'/opt/billing-api',source_type:'existing',project_type:'node_ssr',package_manager:'npm',runtime_mode:'pm2',install_cmd:'npm install',build_cmd:'',start_cmd:'',output_dir:'.',port:4100,run_user:'root',nginx_domain:'billing.example.test',nginx_names:[],live:{state:'running',detail:'PM2 (manual-billing-api) · online (restarts: 1)',port_listening:true}}
+        ],
+        used_ports:[{port:4100,process:'node'}]
+      };
+      case machine+'/apps/import':return {imported:[],count:(body?.apps||[]).length};
       case machine+'/apps':return {
         status_error:'',
         used_ports:[{port:22,process:'sshd'},{port:80,process:'nginx'},{port:443,process:'nginx'},{port:3000,process:'node'},{port:5173,process:'bun'},{port:8080,process:'axum_gateway'},{port:27017,process:'mongod'}],

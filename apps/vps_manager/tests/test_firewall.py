@@ -148,3 +148,42 @@ def test_sync_iptables_handles_oracle_reject(monkeypatch):
     calls.clear()
     fw._sync_iptables_port("open", "tcp", 27017, 27017, "any", ufw_active=True)
     assert ["iptables", "-D", "INPUT", "2"] in calls
+
+
+def test_auto_open_ports_includes_oci_when_linked(tmp_path, monkeypatch):
+    from apps.vps_manager.backend import firewall_service, oci_firewall
+    from shared.manager_core.store import Store
+
+    store = Store(tmp_path / "store")
+    acc = store.save("oci-accounts", {"name": "oracle-acc", "auth": "api_key", "region": "ap-singapore-1"}, "acc1")
+    store.save("oci-links", {"machine_id": "m1", "account_id": acc["id"], "region": "ap-singapore-1"}, "m1")
+
+    called = []
+    monkeypatch.setattr(
+        firewall_service,
+        "cached_inspect",
+        lambda account, region, instance_id, refresh=False: {"vnics": [{"id": "vnic1", "security_lists": [], "nsgs": []}]},
+    )
+    monkeypatch.setattr(
+        oci_firewall,
+        "add_rule",
+        lambda account, region, vnic, target, proto, lo, hi, source: (
+            called.append(("oci", proto, lo, hi)) or {"layer": "oci", "proto": proto, "status": "created", "detail": f"OCI {proto}/{lo}"}
+        ),
+    )
+
+    def fake_call(action, params):
+        if action == "fw-info":
+            return {"ssh_ports": [22], "ufw_installed": False, "oracle": {"detected": True, "region": "ap-singapore-1", "instance_id": "ocid1.instance.1"}}
+        if action == "fw-host":
+            called.append(("host", params["protocols"][0], params["port"]))
+            return {"results": [{"layer": "iptables", "proto": "tcp", "status": "created", "detail": f"iptables {params['port']}"}]}
+        raise AssertionError(action)
+
+    events = []
+    res = firewall_service.auto_open_ports({"id": "m1", "mode": "ssh", "port": 22}, store, "m1", ["80", "443"], fake_call, events.append)
+    assert len(res) == 4
+    assert ("host", "tcp", "80") in called
+    assert ("host", "tcp", "443") in called
+    assert ("oci", "tcp", 80, 80) in called
+    assert ("oci", "tcp", 443, 443) in called

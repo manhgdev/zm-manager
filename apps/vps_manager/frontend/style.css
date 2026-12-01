@@ -140,6 +140,11 @@
 .shell main{max-width:82rem;margin-inline:auto}
 .shell .page-heading{margin-bottom:16px;flex-wrap:wrap}
 .shell .page-heading>div:first-child{flex:1 1 260px;min-width:min(260px,100%)}
+.page-heading-title{display:flex;align-items:flex-start;gap:12px}
+.page-heading-title>div{min-width:0}
+.page-back-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;margin-top:1px;border-radius:9px;border:1px solid var(--line);background:#fff;color:#27533c;flex-shrink:0;transition:background .15s,border-color .15s,color .15s}
+.page-back-btn:hover:not(:disabled){background:#edf4ef;border-color:#9bc3ab;color:#184e36}
+@media(max-width:680px){.page-heading-title{gap:10px}.page-back-btn{width:30px;height:30px;margin-top:0}}
 .shell .page-heading .actions{flex:0 1 auto;flex-wrap:wrap;justify-content:flex-start;margin-left:auto;gap:8px;min-width:0;max-width:100%}
 @media(max-width:680px){.shell .page-heading{align-items:stretch;gap:12px}.shell .page-heading>div:first-child{flex:0 0 auto;min-width:0}.shell .page-heading .actions{margin-left:0;width:100%}}
 .shell .page-heading .actions .button,.vps-machine .actions .button,.vps-section-actions .button,.sc-toolbar-actions .button,.docker-panel header .actions .button{padding:8px 14px;min-height:35px;font-size:11.5px;font-weight:600;gap:7px}
@@ -420,7 +425,7 @@ dialog#modal:has(.sftp-editor-area) .modal-body{max-height:80vh;display:flex;fle
   .top-actions{flex-wrap:nowrap;gap:6px;width:100%;overflow-x:auto;scrollbar-width:none}
   .top-actions::-webkit-scrollbar{display:none}
   .top-actions :is(select,button){min-height:32px;height:32px;font-size:11px;white-space:nowrap}
-  .top-actions .language-picker{padding:0 8px}
+  .top-actions .language-picker{padding:0 8px;line-height:30px}
   .top-actions .demo-toggle{padding:0 10px;white-space:nowrap}
   .top-actions .account-profile{margin-left:auto;flex-shrink:0}
   .top-actions .account-profile .avatar{width:26px;height:26px;font-size:10px}
@@ -654,6 +659,8 @@ dialog#modal:has(.sftp-editor-area) .modal-body{max-height:80vh;display:flex;fle
 .deploy-filters select{min-width:0;border:1px solid var(--line);border-radius:6px;background:#fff;padding:7px 10px;color:inherit;font-size:13px;height:34px}
 .deploy-app-row{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:12px 0;flex-wrap:wrap}
 .deploy-app-row+.deploy-app-row{border-top:1px solid var(--line)}
+.deploy-discover-panel{border-color:rgba(15,91,110,.35);background:linear-gradient(180deg,rgba(15,91,110,.03),transparent 120px)}
+.deploy-discover-head-actions{display:flex;gap:8px;align-items:center}
 .deploy-app-main{min-width:0;flex:1 1 380px;display:grid;gap:6px}
 .deploy-app-title{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .deploy-app-stt{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:22px;padding:0 6px;border-radius:6px;background:#edf4ef;color:#27533c;border:1px solid #d4e3d9;font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums}

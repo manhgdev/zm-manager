@@ -117,7 +117,106 @@ async function api(path, options={}) {
 function toast(message,error=false){const el=document.createElement('div');el.className='toast'+(error?' error':'');el.textContent=message;$('#toasts').append(el);setTimeout(()=>el.remove(),5500);}
 function errorBox(message){return `<div class="callout error">${esc(message)}</div>`;}
 function empty(title,message,action='profile-new',label=uiText("Kết nối cụm MongoDB"),glyph='cluster'){return `<div class="empty"><span class="empty-icon">${icon(glyph)}</span><h2>${title}</h2><p>${message}</p>${action?button(label,action,'plus','primary'):''}</div>`;}
-function heading(title,desc,actions=''){return `<div class="page-heading"><div><h1>${title}</h1><p>${desc}</p></div><div class="actions">${actions}</div></div>`;}
+const MONGO_NAV_STACK_KEY='mongo-nav-stack';
+let _mongoNavigatingBack=false,_mongoResetNavStack=false;
+const mongoNavStack=(()=>{
+  try{
+    const raw=JSON.parse(sessionStorage.getItem(MONGO_NAV_STACK_KEY)||'[]');
+    return Array.isArray(raw)?raw.filter(x=>x&&typeof x.key==='string'&&typeof x.hash==='string').slice(-40):[];
+  }catch{return [];}
+})();
+function saveMongoNavStack(){try{sessionStorage.setItem(MONGO_NAV_STACK_KEY,JSON.stringify(mongoNavStack.slice(-40)));}catch{}}
+function mongoRouteFromHash(hashStr){
+  const sec=String(hashStr||'').replace(/^#/,'').split('?')[0];
+  return (nav.some(n=>n[0]===sec)||sec==='upgrade'||sec==='accounts')?sec:'overview';
+}
+function mongoNavEntryForHash(hashStr,profileId=''){
+  const sec=mongoRouteFromHash(hashStr);
+  const query=(String(hashStr||'').split('?')[1]||'');
+  const normalizedHash=query?`#${sec}?${query}`:`#${sec}`;
+  return {key:`#${sec}`,hash:normalizedHash,profile:String(profileId||'')};
+}
+function recordMongoNav(hashStr,profileId){
+  const cur=mongoNavEntryForHash(hashStr,profileId);
+  const last=mongoNavStack[mongoNavStack.length-1];
+  if(!last||last.key!==cur.key||last.profile!==cur.profile){
+    mongoNavStack.push(cur);
+    if(mongoNavStack.length>40)mongoNavStack.splice(0,mongoNavStack.length-40);
+  }else{
+    last.hash=cur.hash;
+  }
+  saveMongoNavStack();
+}
+function mongoNavEntryLabel(entry){
+  const sec=mongoRouteFromHash(entry?.hash);
+  const base=nav.find(n=>n[0]===sec)?.[1]||(sec==='upgrade'?uiText('Phiên bản & nâng cấp'):sec==='accounts'?uiText('Người dùng'):uiText('Tổng quan'));
+  const curPid=profile()?.id||selected||'';
+  if(entry?.profile&&entry.profile!==curPid){
+    const p=profiles().find(x=>x.id===entry.profile);
+    if(p?.name)return `${base} · ${p.name}`;
+  }
+  return base;
+}
+function mongoBackMeta(){
+  if(currentRoute==='data'&&typeof currentExplorerPosition==='function'&&currentExplorerPosition()){
+    return {hidden:false,label:dataLabel('Quay lại: ','Back: ')+uiText('Dữ liệu')};
+  }
+  if(mongoNavStack.length>1){
+    return {hidden:false,label:dataLabel('Quay lại: ','Back: ')+mongoNavEntryLabel(mongoNavStack[mongoNavStack.length-2])};
+  }
+  return {hidden:true,label:uiText('Quay lại')};
+}
+function syncMongoPageBackBtn(){
+  const btn=$('#page-back');
+  if(!btn)return;
+  const meta=mongoBackMeta();
+  btn.hidden=meta.hidden;
+  btn.title=meta.label;
+  btn.setAttribute('aria-label',meta.label);
+}
+async function goMongoBack(){
+  document.body.classList.remove('nav-open');syncSidebarToggle();
+  if(currentRoute==='data'&&typeof currentExplorerPosition==='function'&&currentExplorerPosition()){
+    history.replaceState({...history.state,dataExplorer:null},'');
+    await render();
+    return;
+  }
+  if(mongoNavStack.length>1){
+    mongoNavStack.pop();
+    const prev=mongoNavStack[mongoNavStack.length-1];
+    saveMongoNavStack();
+    _mongoNavigatingBack=true;
+    if(prev.profile&&profiles().some(p=>p.id===prev.profile)&&selected!==prev.profile){
+      backupItems=[];backupListedHost=null;jobId=null;pendingJoin=false;pendingJoinOptions={};
+      selected=prev.profile;
+      if(!demo)localStorage.setItem('mongo-manager-profile',selected);
+      currentStatus=null;statusError='';
+    }
+    const targetHash=prev.hash||'#overview';
+    const curHash=location.hash||('#'+currentRoute);
+    if(targetHash!==curHash){
+      location.hash=targetHash;
+    }else{
+      history.replaceState(null,'',targetHash);
+      await render();
+    }
+  }
+}
+function resetMongoTopNavClick(href){
+  _mongoResetNavStack=true;
+  if(href==='#data'&&history.state?.dataExplorer){
+    history.replaceState({...history.state,dataExplorer:null},'');
+  }
+  const curHash=location.hash||('#'+currentRoute);
+  if(href&&(href===curHash||href==='#'+currentRoute)){
+    _mongoResetNavStack=false;
+    mongoNavStack.length=0;
+    recordMongoNav(href,profile()?.id||selected||'');
+    if(href==='#data')render();
+    else syncMongoPageBackBtn();
+  }
+}
+function heading(title,desc,actions=''){const meta=mongoBackMeta();const backIcon='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>';return `<div class="page-heading"><div class="page-heading-title"><button type="button" id="page-back" class="page-back-btn" data-act="page-back"${meta.hidden?' hidden':''} aria-label="${esc(meta.label)}" title="${esc(meta.label)}">${backIcon}</button><div><h1>${title}</h1><p>${desc}</p></div></div><div class="actions">${actions}</div></div>`;}
 function panel(title,body,subtitle='',actions=''){return `<section class="panel"><div class="panel-head"><div><h2>${title}</h2>${subtitle?`<p>${subtitle}</p>`:''}</div>${actions}</div>${body}</section>`;}
 function metric(label,value,note,glyph,good=false,route){return `<${route?'a href="#'+route+'"':'article'} class="metric"><div class="metric-head">${label}<span class="metric-icon">${icon(glyph)}</span></div><div class="metric-value">${value}</div><div class="metric-note ${good?'good':''}">${good?'<span class="dot green"></span>':''}${note}</div></${route?'a':'article'}>`;}
 function table(headers,rows){return `<div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;}
@@ -620,6 +719,17 @@ async function render(){
     }
   }
   if(!nav.some(n=>n[0]===currentRoute)&&currentRoute!=='upgrade'&&currentRoute!=='accounts')currentRoute='overview';
+  const activeHash=location.hash||('#'+currentRoute),activeProfile=profile()?.id||selected||'';
+  if(_mongoNavigatingBack){
+    _mongoNavigatingBack=false;
+    if(!mongoNavStack.length)recordMongoNav(activeHash,activeProfile);
+  }else if(_mongoResetNavStack){
+    _mongoResetNavStack=false;
+    mongoNavStack.length=0;
+    recordMongoNav(activeHash,activeProfile);
+  }else{
+    recordMongoNav(activeHash,activeProfile);
+  }
   const routeLabel=nav.find(n=>n[0]===currentRoute)?.[1]||(currentRoute==='upgrade'?uiText('Phiên bản & nâng cấp'):currentRoute==='accounts'?uiText('Người dùng'):'');
   if(routeLabel)document.title=routeLabel+' — MongoDB Manager';
   updateChrome();document.body.classList.remove('nav-open');syncSidebarToggle();
@@ -1429,6 +1539,7 @@ document.addEventListener('click',async event=>{
   const target=event.target.closest('[data-act]');if(!target)return;
   const act=target.dataset.act;
   try{
+    if(act==='page-back'){await goMongoBack();return;}
     if(act==='manager-admin'){managerLogin(true);return;}
     if(act==='manage-users'){
       event.preventDefault();
@@ -1813,7 +1924,9 @@ document.addEventListener('change',e=>{
     render();
   }
 });
-$('#profile-select').addEventListener('change',async event=>{backupItems=[];backupListedHost=null;jobId=null;pendingJoin=false;pendingJoinOptions={};selected=event.target.value;if(currentRoute==='upgrade')history.replaceState(null,'','#upgrade');if(!demo)localStorage.setItem('mongo-manager-profile',selected);currentStatus=null;statusError='';await render();});
+$('#profile-select').addEventListener('change',async event=>{if(mongoNavStack.length<=1)_mongoResetNavStack=true;backupItems=[];backupListedHost=null;jobId=null;pendingJoin=false;pendingJoinOptions={};selected=event.target.value;if(currentRoute==='upgrade')history.replaceState(null,'','#upgrade');if(!demo)localStorage.setItem('mongo-manager-profile',selected);currentStatus=null;statusError='';await render();});
+$('#navigation').addEventListener('click',e=>{const a=e.target.closest('a');if(a)resetMongoTopNavClick(a.getAttribute('href'));});
+$('#sidebar .brand')?.addEventListener('click',()=>resetMongoTopNavClick('#overview'));
 $('#modal').addEventListener('close',()=>{if(!$('#modal').open)$('#modal-content').replaceChildren();jobId=null;if(currentRoute==='backup')$('#content').innerHTML=backupPage();});
 window.addEventListener('hashchange',()=>{if(!document.body.classList.contains('auth-pending'))render();});
 document.addEventListener('click',e=>{if(document.body.classList.contains('nav-open')&&!e.target.closest('#sidebar,.sidebar-toggle')){document.body.classList.remove('nav-open');syncSidebarToggle();}});

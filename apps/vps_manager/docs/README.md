@@ -133,7 +133,7 @@ Mục **Deploy & Web Apps** (`#deploy`) sử dụng wizard 3 bước đơn giả
 1. **Nguồn mã nguồn:**
    - **Git Clone / Pull:** hỗ trợ repo public lẫn private (dùng SSH key/alias đã cấu hình ở *Git & SSH Key* hoặc nhập username + token HTTPS; token được mã hóa Fernet và nạp tạm qua `GIT_ASKPASS`). Hỗ trợ shallow clone (`--depth 1`) và giữ lại `.env` cùng các thư mục tùy chọn (`preserve_paths`) khi cập nhật.
    - **Upload ZIP / TAR / Thư mục:** tải lên gói `.zip`, `.tar.gz`, `.tgz`, `.tar` hoặc **Chọn cả thư mục từ máy** (trình duyệt tự đóng gói `.tar`, có tùy chọn bỏ qua `node_modules`/`.git` và truyền theo từng chunk 20 MB).
-   - **Thư mục có sẵn trên VPS:** dùng trực tiếp mã nguồn đã nằm sẵn trên máy chủ.
+   - **Thư mục có sẵn trên VPS:** dùng trực tiếp mã nguồn đã nằm sẵn trên máy chủ; tự động phát hiện `.git` / GitHub remote (`origin`, branch, commit) trong thư mục để hiển thị hoặc chuyển sang chế độ **Git Repo** (`git pull` khi deploy/cập nhật).
 2. **Đa dạng loại web & trình cài đặt:**
    - **Node.js / Bun (API / SSR):** `npm`, `bun`, `yarn`, `pnpm` (Express, NestJS, Next.js, Nuxt, Hono...).
    - **Frontend SPA:** React, Vite, Vue, Angular, Svelte — cài gói, build ra `dist`/`build`/`out` và phục vụ bằng Nginx SPA.
@@ -145,6 +145,9 @@ Mục **Deploy & Web Apps** (`#deploy`) sử dụng wizard 3 bước đơn giả
 3. **Chế độ chạy nền & tích hợp:**
    - Hỗ trợ **PM2**, **Systemd service** (`zm-app-*.service`), **Docker Container**, **Docker Compose** và **Không chạy nền (Static / SPA / PHP)**.
    - Có tùy chọn **Tự kiểm tra & cài công cụ còn thiếu**, **Tự gắn tên miền Nginx**, **Mở port trên UFW**, sửa **`.env`** bảo mật (`0600`), xem 200 dòng log, điều khiển **Start / Stop / Restart** và mở thẳng **SFTP** tại thư mục dự án.
+4. **Quét & Nhận app chạy bằng tay trên VPS:**
+   - Nút **Quét app chạy tay** (và tự động quét khi mở mục Deploy & Web Apps) kiểm tra các tiến trình **PM2** (mọi user), **Docker Compose**, **Docker Container** độc lập, **Systemd service** tùy chỉnh, tiến trình đang mở cổng TCP trực tiếp (chạy qua terminal/`nohup`/`screen`/`tmux`) và **Nginx** (tự ghép tên miền theo port hoặc nhận site tĩnh/SPA/PHP).
+   - Bấm **Nhận vào danh sách** (hoặc **Nhận tất cả**) để đưa ngay vào danh sách quản lý (Start/Stop/Restart, xem Log, gắn domain Nginx, sửa `.env`, SFTP), hoặc **Cấu hình & Nhận** để chỉnh thông tin trước khi lưu. Khi gỡ app chạy tay khỏi danh sách, mặc định chỉ bỏ theo dõi và giữ nguyên tiến trình đang chạy trên VPS.
 
 ![Giao diện Deploy & Web Apps](../../../previews/vps-manager/deploy-apps.jpg)
 

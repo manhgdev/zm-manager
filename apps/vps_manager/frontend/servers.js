@@ -1,4 +1,13 @@
 // "Máy chủ": list and manage saved SSH machines (shared records with MongoDB Manager).
+let _serversScrollCleanup=null;
+function getServersScroller(){
+  const shell=document.querySelector('.shell');
+  if(shell){
+    const oy=getComputedStyle(shell).overflowY;
+    if(oy==='auto'||oy==='scroll')return shell;
+  }
+  return document.scrollingElement||document.documentElement;
+}
 async function serversPage(view,path,rev){
   const byHost=(a,b)=>String(a.name||a.host||'').localeCompare(String(b.name||b.host||''),undefined,{numeric:true,sensitivity:'base'});
   const [rawList,clusters]=await Promise.all([api('vps/servers'),api('vps/clusters').catch(()=>[])]);
@@ -98,11 +107,20 @@ async function serversPage(view,path,rev){
   view.innerHTML='<section class="panel"><div class="panel-head"><div><h2>'+vt('Danh sách máy chủ','Servers')+'</h2></div><div class="actions" id="srv-panel-actions"><input class="search-box" type="search" id="find-server" placeholder="'+vt('Tìm máy chủ, IP…','Find server, IP…')+'"></div></div><div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="select-all-servers" aria-label="Chọn tất cả"></th><th>#</th><th>'+vt('MÁY CHỦ','SERVER')+'</th><th>'+vt('KẾT CHỦ','CONNECTION').replace('KẾT CHỦ','KẾT NỐI')+'</th><th>'+vt('XÁC THỰC','AUTH')+'</th><th></th></tr></thead><tbody></tbody></table></div><div class="panel-foot" id="srv-pager"></div></section>';
   $('#srv-panel-actions').append(clusterBtn);
   const body=view.querySelector('tbody'),pager=$('#srv-pager'),pickAll=$('#select-all-servers');
-  const activeId=$('#hosts')?.value||new URLSearchParams(location.hash.split('?')[1]||'').get('machine')||'';
+  if(_serversScrollCleanup){_serversScrollCleanup();_serversScrollCleanup=null;}
+  const hashParams=new URLSearchParams(location.hash.split('?')[1]||'');
+  const activeId=$('#hosts')?.value||hashParams.get('machine')||'';
+  const savedScrollRaw=localStorage.getItem('vps-servers-scroll');
+  const savedPageRaw=localStorage.getItem('vps-servers-page');
+  const hasSavedScroll=savedScrollRaw!==null&&savedScrollRaw!=='';
+  const shouldScrollToActive=!hasSavedScroll||hashParams.has('machine');
   let page=1,pageSize=Number(sessionStorage.getItem('vps-srv-ps')||25),query='';
-  if(activeId){
+  if(shouldScrollToActive&&activeId){
     const activeIdx=list.findIndex(m=>m.id===activeId);
     if(activeIdx>=0)page=Math.floor(activeIdx/pageSize)+1;
+  }else if(savedPageRaw){
+    const savedPage=Number(savedPageRaw);
+    if(Number.isFinite(savedPage)&&savedPage>=1)page=savedPage;
   }
   function syncBulk(){
     const n=selectedIds.size;
@@ -157,9 +175,9 @@ async function serversPage(view,path,rev){
       pickAll.indeterminate=slice.some(m=>selectedIds.has(m.id))&&!pickAll.checked;
     }
     pager.innerHTML='<div class="actions"><label style="font-size:11px;display:inline-flex;align-items:center;gap:6px">'+vt('Hiển thị','Show')+' <select id="srv-ps" style="padding:3px 6px;border:1px solid var(--line);border-radius:6px">'+[25,50,100].map(n=>'<option value="'+n+'"'+(pageSize===n?' selected':'')+'>'+n+'</option>').join('')+'</select></label><span>'+vt('Trang ','Page ')+page+'/'+totalPages+' ('+filtered.length+' '+vt('máy','servers')+')</span></div><div class="actions"><button type="button" class="button small" id="srv-prev"'+(page<=1?' disabled':'')+'>‹ '+vt('Trước','Prev')+'</button><button type="button" class="button small" id="srv-next"'+(page>=totalPages?' disabled':'')+'>'+vt('Sau','Next')+' ›</button></div>';
-    $('#srv-ps').onchange=e=>{pageSize=Number(e.target.value);sessionStorage.setItem('vps-srv-ps',String(pageSize));page=1;drawPage();};
-    $('#srv-prev').onclick=()=>{if(page>1){page--;drawPage();}};
-    $('#srv-next').onclick=()=>{if(page<totalPages){page++;drawPage();}};
+    $('#srv-ps').onchange=e=>{pageSize=Number(e.target.value);sessionStorage.setItem('vps-srv-ps',String(pageSize));page=1;localStorage.setItem('vps-servers-page','1');drawPage();};
+    $('#srv-prev').onclick=()=>{if(page>1){page--;localStorage.setItem('vps-servers-page',String(page));drawPage();}};
+    $('#srv-next').onclick=()=>{if(page<totalPages){page++;localStorage.setItem('vps-servers-page',String(page));drawPage();}};
   }
   if(pickAll)pickAll.onchange=()=>{
     const q=query.toLowerCase().trim();
@@ -167,8 +185,7 @@ async function serversPage(view,path,rev){
     const slice=filtered.slice((page-1)*pageSize,page*pageSize);
     for(const m of slice){if(pickAll.checked)selectedIds.add(m.id);else selectedIds.delete(m.id);}
     drawPage();
-  const activeRow=body.querySelector('tr.selected-node');
-  if(activeRow)activeRow.scrollIntoView({block:'center'});syncBulk();
+    syncBulk();
   };
   body.addEventListener('change',e=>{
     if(!e.target.classList.contains('srv-pick'))return;
@@ -177,8 +194,38 @@ async function serversPage(view,path,rev){
   });
   $('#find-server').oninput=e=>{query=e.target.value;page=1;drawPage();};
   drawPage();
-  const activeRow=body.querySelector('tr.selected-node');
-  if(activeRow)activeRow.scrollIntoView({block:'center'});
+  const scroller=getServersScroller();
+  if(shouldScrollToActive){
+    const activeRow=body.querySelector('tr.selected-node');
+    if(activeRow)activeRow.scrollIntoView({block:'center'});
+    localStorage.setItem('vps-servers-page',String(page));
+    localStorage.setItem('vps-servers-scroll',String(Math.round(scroller.scrollTop)));
+    if(hashParams.has('machine'))history.replaceState(null,'','#servers');
+  }else{
+    const savedScroll=Number(savedScrollRaw);
+    if(Number.isFinite(savedScroll)&&savedScroll>=0){
+      scroller.scrollTop=savedScroll;
+      requestAnimationFrame(()=>{if(rev===revision&&body.isConnected)scroller.scrollTop=savedScroll;});
+    }
+  }
+  let scrollRaf=0;
+  const onScroll=()=>{
+    if(scrollRaf)return;
+    scrollRaf=requestAnimationFrame(()=>{
+      scrollRaf=0;
+      if(rev!==revision||!body.isConnected||viewSectionFromDom()!=='servers')return;
+      localStorage.setItem('vps-servers-scroll',String(Math.round(getServersScroller().scrollTop)));
+    });
+  };
+  const scrollTarget=scroller===document.scrollingElement||scroller===document.documentElement?window:scroller;
+  requestAnimationFrame(()=>{
+    if(rev!==revision||!body.isConnected)return;
+    scrollTarget.addEventListener('scroll',onScroll,{passive:true});
+    _serversScrollCleanup=()=>{
+      scrollTarget.removeEventListener('scroll',onScroll);
+      if(scrollRaf){cancelAnimationFrame(scrollRaf);scrollRaf=0;}
+    };
+  });
   syncBulk();
   bulkCheck.onclick=async()=>{
     const items=picked();if(!items.length)return;

@@ -887,8 +887,14 @@ def register(app):
         auto_install_tools: bool = True
         nginx_domain: str = Field(default="", max_length=253)
         nginx_names: list[str] = Field(default_factory=list, max_length=50)
-        open_firewall: bool = False
+        open_firewall: bool = True
         deploy_now: bool = True
+        service_name: str = Field(default="", max_length=64)
+        managed_origin: Literal["deployed", "discovered"] = "deployed"
+        discovery_source: str = Field(default="", max_length=32)
+
+    class DeployImportBody(BaseModel):
+        apps: list[DeployAppBody] = Field(min_length=1, max_length=100)
 
     class DeployRedeployBody(BaseModel):
         upload_id: str = Field(default="", max_length=128)
@@ -929,12 +935,52 @@ def register(app):
         return {"deleted": upload_id}
 
     @app.get("/api/vps/machines/{ident}/deploy/inspect")
-    def deploy_inspect(ident: str, path: str = Query(default="", max_length=1024), run_user: str = Query(default="", max_length=64)):
+    def deploy_inspect(ident: str, path: str = Query(default="", max_length=1024), run_user: str = Query(default="", max_length=64), port: int = Query(default=0, ge=0, le=65535), service_name: str = Query(default="", max_length=64)):
         machine = record("machines", ident)
         try:
-            return worker(machine, "deploy-inspect", {"target_dir": path, "run_user": run_user}, lambda _: None)
+            return worker(machine, "deploy-inspect", {"target_dir": path, "run_user": run_user, "port": port, "service_name": service_name}, lambda _: None)
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None
+
+    @app.get("/api/vps/machines/{ident}/deploy/discover")
+    def deploy_discover_apps(ident: str):
+        machine = record("machines", ident)
+        existing = [
+            {
+                "id": a.get("id", ""),
+                "service_name": a.get("service_name", ""),
+                "target_dir": a.get("target_dir", ""),
+                "compose_file": a.get("compose_file", "compose.yaml"),
+                "runtime_mode": a.get("runtime_mode", "none"),
+                "run_user": a.get("run_user", ""),
+                "nginx_domain": a.get("nginx_domain", ""),
+            }
+            for a in app.state.store.all("vps-apps")
+            if a.get("machine_id") == ident
+        ]
+        try:
+            return worker(machine, "deploy-discover", {"existing_apps": existing}, lambda _: None)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @app.post("/api/vps/machines/{ident}/apps/import")
+    def deploy_import_apps(ident: str, body: DeployImportBody):
+        machine = record("machines", ident)
+        imported = []
+        for item in body.apps:
+            body_dict = item.model_dump()
+            body_dict["source_type"] = "existing"
+            body_dict["managed_origin"] = "discovered"
+            body_dict["deploy_now"] = False
+            app_id = uuid4().hex
+            try:
+                app_cfg = deploy_service.normalize_app_fields(body_dict, None, app_id, machine)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+            app_cfg["last_status"] = "imported"
+            saved = app.state.store.save("vps-apps", app_cfg, app_id)
+            imported.append(deploy_service.public_app_record(saved))
+        return {"imported": imported, "count": len(imported)}
 
     @app.get("/api/vps/machines/{ident}/apps")
     def deploy_list_apps(ident: str):
@@ -959,6 +1005,8 @@ def register(app):
                             "start_cmd": a.get("start_cmd", ""),
                             "run_user": a.get("run_user", ""),
                             "port": a.get("port", 3000),
+                            "nginx_domain": a.get("nginx_domain", ""),
+                            "managed_origin": a.get("managed_origin", "deployed"),
                         }
                         for a in apps
                     ]
@@ -971,8 +1019,24 @@ def register(app):
             status_error = str(exc)
         items = []
         for rec in apps:
+            live = statuses.get(rec["id"]) or {"state": "unknown", "detail": status_error or "Chưa kiểm tra"}
+            if rec.get("managed_origin") == "discovered":
+                changed = False
+                updated = dict(rec)
+                if live.get("listening_port") and updated.get("port") != live["listening_port"]:
+                    updated["port"] = int(live["listening_port"])
+                    changed = True
+                if not updated.get("nginx_domain") and live.get("nginx_domain"):
+                    updated["nginx_domain"] = live["nginx_domain"]
+                    updated["nginx_names"] = live.get("nginx_names") or []
+                    changed = True
+                if changed:
+                    rec = app.state.store.save("vps-apps", updated, rec["id"])
             pub = deploy_service.public_app_record(rec)
-            pub["live"] = statuses.get(rec["id"]) or {"state": "unknown", "detail": status_error or "Chưa kiểm tra"}
+            if not pub.get("nginx_domain") and live.get("nginx_domain"):
+                pub["nginx_domain"] = live["nginx_domain"]
+                pub["nginx_names"] = live.get("nginx_names") or []
+            pub["live"] = live
             items.append(pub)
         return {"apps": items, "used_ports": used_ports, "status_error": status_error}
 
@@ -1251,6 +1315,8 @@ def register(app):
                     stack_transfer.transfer_bundle(machine, "put", local_src, remote_tmp)
                     params["remote_path"] = remote_tmp
                     result = worker(machine, "stack-deploy", params, emit)
+                    if params.get("open_firewall"):
+                        firewall_service.auto_open_ports(machine, store, ident, ["80", "443"], fw_call(machine, emit), emit)
                 elif action == "deploy-run":
                     params = dict(body if isinstance(body, dict) else body.model_dump())
                     app_id = params["app_id"]
@@ -1303,16 +1369,11 @@ def register(app):
                             else:
                                 emit(f"Tạo cấu hình Nginx cho {domain}…")
                                 worker(machine, "site", {"operation": "create", "websites": [site_spec]}, emit)
+                            emit("Tự mở port 80, 443/tcp cho Nginx trên Firewall…")
+                            firewall_service.auto_open_ports(machine, store, ident, ["80", "443"], fw_call(machine, emit), emit)
                         if app_cfg.get("open_firewall") and app_cfg.get("runtime_mode") != "none":
                             emit(f"Mở port {app_cfg['port']}/tcp trên Firewall…")
-                            firewall_service.run_change(
-                                machine,
-                                store,
-                                ident,
-                                {"op": "open", "port": str(app_cfg["port"]), "protocols": ["tcp"], "source": "0.0.0.0/0", "layers": ["ufw"], "fallback_host": True},
-                                fw_call(machine, emit),
-                                emit,
-                            )
+                            firewall_service.auto_open_ports(machine, store, ident, [str(app_cfg["port"])], fw_call(machine, emit), emit)
                         store.update_fields(
                             "vps-apps",
                             app_id,
@@ -1338,7 +1399,17 @@ def register(app):
                     result = worker(machine, "deploy-remove", params, emit)
                     store.delete("vps-apps", params["app_id"])
                 else:
-                    result = worker(machine, action, body if isinstance(body, dict) else body.model_dump(), emit)
+                    payload = body if isinstance(body, dict) else body.model_dump()
+                    result = worker(machine, action, payload, emit)
+                    if action == "install" and any(pkg in {"nginx", "nginx-service"} for pkg in (payload.get("packages") or [])):
+                        emit("Tự mở port 80, 443/tcp cho Nginx trên Firewall…")
+                        firewall_service.auto_open_ports(machine, store, ident, ["80", "443"], fw_call(machine, emit), emit)
+                    elif action == "native-install" and str(payload.get("name") or "").strip().lower() == "nginx":
+                        emit("Tự mở port 80, 443/tcp cho Nginx trên Firewall…")
+                        firewall_service.auto_open_ports(machine, store, ident, ["80", "443"], fw_call(machine, emit), emit)
+                    elif action == "nginx-import" or (action == "site" and payload.get("operation") in {"create", "enable", "save"}):
+                        emit("Tự mở port 80, 443/tcp cho website Nginx trên Firewall…")
+                        firewall_service.auto_open_ports(machine, store, ident, ["80", "443"], fw_call(machine, emit), emit)
                 job.update(status="succeeded", result=result)
             except Exception as exc:
                 job.update(status="failed", error=str(exc))

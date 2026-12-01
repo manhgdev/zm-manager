@@ -25,7 +25,7 @@ PROTECTED_PREFIXES = (
     "/proc/", "/sbin/", "/sys/", "/usr/",
 )
 USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
-SERVICE_NAME_RE = re.compile(r"^zm-app-[a-z0-9][a-z0-9_-]{0,54}$")
+SERVICE_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,63}$")
 BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,128}$")
 PROVIDERS = {
     "github.com": "+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
@@ -782,6 +782,74 @@ def probe_used_ports() -> list[dict]:
     return [{"port": k, "process": v} for k, v in sorted(ports.items())]
 
 
+def _probe_git_dir(target_dir: Path, run_user: str = "root") -> dict:
+    """Return git remote, branch, and short commit for a directory (including monorepo subdirs & any owner)."""
+    if not target_dir.is_dir():
+        return {"is_git": False, "git_remote": "", "git_branch": "", "git_commit": ""}
+
+    has_dot_git = (target_dir / ".git").exists()
+    remote_url = ""
+    branch = ""
+    commit = ""
+
+    if shutil.which("git"):
+        def _git(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                ["git", "-c", "safe.directory=*", "-C", str(target_dir), *args],
+                capture_output=True, text=True, errors="replace", timeout=10,
+            )
+
+        if not has_dot_git:
+            inside = _git("rev-parse", "--is-inside-work-tree")
+            if inside.returncode != 0 or inside.stdout.strip().lower() != "true":
+                return {"is_git": False, "git_remote": "", "git_branch": "", "git_commit": ""}
+            has_dot_git = True
+
+        g1 = _git("remote", "get-url", "origin")
+        remote_url = (g1.stdout or "").strip() if g1.returncode == 0 else ""
+        if not remote_url:
+            remotes = _git("remote")
+            first_remote = next((ln.strip() for ln in (remotes.stdout or "").splitlines() if ln.strip()), "")
+            if first_remote:
+                g_alt = _git("remote", "get-url", first_remote)
+                remote_url = (g_alt.stdout or "").strip() if g_alt.returncode == 0 else ""
+
+        g2 = _git("rev-parse", "--abbrev-ref", "HEAD")
+        branch = (g2.stdout or "").strip() if g2.returncode == 0 else ""
+        g3 = _git("rev-parse", "--short", "HEAD")
+        commit = (g3.stdout or "").strip() if g3.returncode == 0 else ""
+    elif not has_dot_git:
+        return {"is_git": False, "git_remote": "", "git_branch": "", "git_commit": ""}
+
+    # Fallback: parse .git/config & .git/HEAD directly if git CLI was absent or returned empty
+    git_cfg = target_dir / ".git" / "config"
+    if not remote_url and git_cfg.is_file():
+        try:
+            cfg_text = git_cfg.read_text(errors="replace")
+            m = re.search(r'\[remote\s+"origin"\]\s+(?:[^\[]*?\n)?\s*url\s*=\s*(.+)', cfg_text)
+            if not m:
+                m = re.search(r'\[remote\s+"[^"]+"\]\s+(?:[^\[]*?\n)?\s*url\s*=\s*(.+)', cfg_text)
+            if m:
+                remote_url = m.group(1).strip()
+        except OSError:
+            pass
+    git_head = target_dir / ".git" / "HEAD"
+    if not branch and git_head.is_file():
+        try:
+            head_text = git_head.read_text(errors="replace").strip()
+            if head_text.startswith("ref: refs/heads/"):
+                branch = head_text[len("ref: refs/heads/"):].strip()
+        except OSError:
+            pass
+
+    return {
+        "is_git": bool(has_dot_git),
+        "git_remote": remote_url,
+        "git_branch": branch,
+        "git_commit": commit,
+    }
+
+
 def inspect_path(p: dict) -> dict:
     run_user = validate_run_user(p.get("run_user") or p.get("login_user") or "root")
     tools = probe_tools(run_user)
@@ -795,6 +863,8 @@ def inspect_path(p: dict) -> dict:
         "git_remote": "",
         "git_branch": "",
         "git_commit": "",
+        "nginx_domain": "",
+        "nginx_names": [],
         "has_env": False,
         "tools": tools,
         "used_ports": used_ports,
@@ -810,15 +880,74 @@ def inspect_path(p: dict) -> dict:
             entries = [e.name for e in target_dir.iterdir()]
             info["empty"] = len(entries) == 0
             info["has_env"] = (target_dir / ".env").is_file()
-            if (target_dir / ".git").exists():
-                info["is_git"] = True
-                g1 = user_env_cmd(run_user, "git remote get-url origin", cwd=target_dir, timeout=10, check=False)
-                g2 = user_env_cmd(run_user, "git rev-parse --abbrev-ref HEAD", cwd=target_dir, timeout=10, check=False)
-                g3 = user_env_cmd(run_user, "git rev-parse --short HEAD", cwd=target_dir, timeout=10, check=False)
-                info["git_remote"] = (g1.stdout or "").strip()
-                info["git_branch"] = (g2.stdout or "").strip()
-                info["git_commit"] = (g3.stdout or "").strip()
-            info["suggestion"] = detect_from_files(target_dir)
+            info.update(_probe_git_dir(target_dir, run_user))
+            sug = detect_from_files(target_dir)
+            info["suggestion"] = sug
+            norm_dir = posixpath.normpath(str(target_dir))
+            port_domains, static_sites = _scan_nginx_vhosts()
+            for site in static_sites:
+                sroot = posixpath.normpath(site.get("root") or "")
+                if sroot == norm_dir or sroot.startswith(norm_dir + "/"):
+                    info["nginx_domain"] = site["domain"]
+                    info["nginx_names"] = site.get("names") or []
+                    break
+            if not info["nginx_domain"]:
+                cand_ports: list[int] = []
+                sname_hint = str(p.get("service_name") or "").strip()
+                listen_rows = _scan_listening_pids()
+                pid_to_port = {int(lr["pid"]): int(lr["port"]) for lr in listen_rows if lr.get("pid")}
+                listening_set = {int(lr["port"]) for lr in listen_rows}
+                pm2_entries = list(_scan_pm2_all([run_user, "root"]).values())
+                for pm_entry in pm2_entries:
+                    if sname_hint and pm_entry.get("name") == sname_hint:
+                        pm_found_port = _find_descendant_port(int(pm_entry["pid"]) if pm_entry.get("pid") else None, pid_to_port) or pm_entry.get("pm_port")
+                        if pm_found_port:
+                            cand_ports.append(int(pm_found_port))
+                if sname_hint.isdigit() and 1024 <= int(sname_hint) <= 65535 and int(sname_hint) in listening_set:
+                    cand_ports.append(int(sname_hint))
+                env_file = target_dir / ".env"
+                if env_file.is_file():
+                    try:
+                        env_port = _extract_port_from_text(env_file.read_text(errors="replace"))
+                        if env_port:
+                            cand_ports.append(env_port)
+                    except OSError:
+                        pass
+                for cfg_name in ("ecosystem.config.js", "ecosystem.config.cjs", "ecosystem.config.json", "compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"):
+                    cfg_f = target_dir / cfg_name
+                    if cfg_f.is_file():
+                        try:
+                            cfg_port = _extract_port_from_text(cfg_f.read_text(errors="replace")[:32768])
+                            if cfg_port:
+                                cand_ports.append(cfg_port)
+                        except OSError:
+                            pass
+                for pm_entry in pm2_entries:
+                    if pm_entry.get("cwd") == norm_dir:
+                        pm_found_port = _find_descendant_port(int(pm_entry["pid"]) if pm_entry.get("pid") else None, pid_to_port) or pm_entry.get("pm_port")
+                        if pm_found_port:
+                            cand_ports.append(int(pm_found_port))
+                for lr in listen_rows:
+                    pid = lr.get("pid")
+                    if pid:
+                        try:
+                            cwd_s = posixpath.normpath(os.readlink(f"/proc/{pid}/cwd"))
+                            if cwd_s == norm_dir or cwd_s.startswith(norm_dir + "/"):
+                                cand_ports.append(int(lr["port"]))
+                        except OSError:
+                            pass
+                raw_port = p.get("port")
+                if str(raw_port or "").isdigit() and int(raw_port) > 0:
+                    cand_ports.append(int(raw_port))
+                if sug and sug.get("port"):
+                    cand_ports.append(int(sug["port"]))
+                for cp in dict.fromkeys(cand_ports):
+                    if cp in port_domains:
+                        doms = port_domains[cp]
+                        info["nginx_domain"] = doms[0]
+                        info["nginx_names"] = doms[1:]
+                        info["detected_port"] = cp
+                        break
     return info
 
 
@@ -1457,14 +1586,18 @@ def _scan_pm2_all(users: list[str]) -> dict[str, dict]:
             pm_id = row.get("pm_id")
             logs = [lp for lp in (env.get("pm_out_log_path"), env.get("pm_err_log_path")) if isinstance(lp, str) and lp.endswith(".log")]
             if name not in found:
+                pm_port = _extract_port_from_text(str(env.get("PORT") or "") + " " + " ".join(str(x) for x in (env.get("args") or [])))
                 found[name] = {
                     "name": name,
+                    "user": u,
+                    "exec_path": str(env.get("pm_exec_path") or ""),
                     "pm_id": pm_id,
                     "pm_ids": [pm_id] if pm_id is not None else [],
                     "log_paths": list(dict.fromkeys(logs)),
                     "cwd": cwd,
                     "status": status,
                     "pid": row.get("pid") or None,
+                    "pm_port": pm_port,
                     "memory": monit.get("memory") or 0,
                     "restarts": restarts,
                 }
@@ -1574,6 +1707,40 @@ def _is_port_listening(port: int) -> bool:
         return False
 
 
+def _find_descendant_port(root_pid: int | None, pid_to_port: dict[int, int]) -> int | None:
+    """Return listening port for root_pid or any of its descendant processes via /proc."""
+    if not root_pid or not pid_to_port:
+        return None
+    if root_pid in pid_to_port:
+        return pid_to_port[root_pid]
+    children_map: dict[int, list[int]] = {}
+    proc_root = Path("/proc")
+    if proc_root.is_dir():
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                stat_txt = (entry / "stat").read_text(errors="replace")
+                rp = stat_txt.rfind(")")
+                if rp == -1:
+                    continue
+                ppid = int(stat_txt[rp + 2 :].split()[1])
+                children_map.setdefault(ppid, []).append(int(entry.name))
+            except (OSError, ValueError, IndexError):
+                continue
+    queue = [root_pid]
+    seen: set[int] = set()
+    while queue:
+        cur = queue.pop(0)
+        if cur in seen:
+            continue
+        seen.add(cur)
+        if cur in pid_to_port:
+            return pid_to_port[cur]
+        queue.extend(children_map.get(cur, []))
+    return None
+
+
 def deploy_status(p: dict) -> dict:
     apps = p.get("apps") or []
     login_user = p.get("login_user") or "root"
@@ -1582,6 +1749,19 @@ def deploy_status(p: dict) -> dict:
     docker_map = _scan_docker_containers() if any(a.get("runtime_mode") == "dockerfile" for a in apps) else {}
     compose_map = _scan_compose_projects() if any(a.get("runtime_mode") == "docker_compose" for a in apps) else {}
     used_ports = probe_used_ports()
+    listen_rows = _scan_listening_pids() if any(a.get("managed_origin") == "discovered" or not a.get("nginx_domain") for a in apps) else []
+    pid_to_port = {int(lr["pid"]): int(lr["port"]) for lr in listen_rows if lr.get("pid")}
+    cwd_to_port: dict[str, int] = {}
+    for lr in listen_rows:
+        pid = lr.get("pid")
+        if pid:
+            try:
+                cwd_str = posixpath.normpath(os.readlink(f"/proc/{pid}/cwd"))
+                if cwd_str not in cwd_to_port:
+                    cwd_to_port[cwd_str] = int(lr["port"])
+            except OSError:
+                pass
+    port_domains, static_sites = _scan_nginx_vhosts() if any(not a.get("nginx_domain") for a in apps) else ({}, [])
     statuses = {}
 
     for app in apps:
@@ -1606,6 +1786,9 @@ def deploy_status(p: dict) -> dict:
                 state = "running" if pm["status"] == "online" else ("stopped" if pm["status"] == "stopped" else "error")
                 pm_label = f"PM2 ({pm['name']})" if pm.get("name") and pm["name"] != sname else "PM2"
                 detail = f"{pm_label} · {pm['status']} (restarts: {pm['restarts']})"
+            elif port_up and app.get("managed_origin") == "discovered":
+                state = "running"
+                detail = f"Chạy thủ công · Port :{port} đang lắng nghe"
             else:
                 state = "stopped"
                 detail = "PM2 · chưa chạy"
@@ -1616,8 +1799,18 @@ def deploy_status(p: dict) -> dict:
             active = lines[0].strip() if len(lines) > 0 else "inactive"
             sub = lines[1].strip() if len(lines) > 1 else ""
             pid = lines[2].strip() if len(lines) > 2 else ""
-            state = "running" if active == "active" else ("error" if active == "failed" else "stopped")
-            detail = f"systemd · {active}" + (f" ({sub})" if sub else "") + (f" · PID {pid}" if pid and pid != "0" else "")
+            if active == "active":
+                state = "running"
+                detail = f"systemd · {active}" + (f" ({sub})" if sub else "") + (f" · PID {pid}" if pid and pid != "0" else "")
+            elif active == "failed":
+                state = "error"
+                detail = f"systemd · {active}" + (f" ({sub})" if sub else "")
+            elif port_up and app.get("managed_origin") == "discovered":
+                state = "running"
+                detail = f"Chạy thủ công · Port :{port} đang lắng nghe"
+            else:
+                state = "stopped"
+                detail = f"systemd · {active}" + (f" ({sub})" if sub else "") + (f" · PID {pid}" if pid and pid != "0" else "")
         elif rt == "dockerfile":
             dc = docker_map.get(sname)
             if dc:
@@ -1639,15 +1832,60 @@ def deploy_status(p: dict) -> dict:
 
         git_commit = ""
         if dir_exists and (tdir / ".git").is_dir():
-            gc = subprocess.run(["git", "-C", str(tdir), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
+            gc = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(tdir), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
             if gc.returncode == 0:
                 git_commit = gc.stdout.strip()
+
+        live_port: int | None = None
+        if rt == "pm2":
+            pm = _match_pm2_entry(pm2_map, sname, app.get("start_cmd") or "", tdir)
+            if pm:
+                live_port = _find_descendant_port(int(pm["pid"]) if pm.get("pid") else None, pid_to_port) or pm.get("pm_port")
+        if live_port is None and sname.isdigit() and 1024 <= int(sname) <= 65535 and _is_port_listening(int(sname)):
+            live_port = int(sname)
+        if live_port is None and dir_exists and (tdir / ".env").is_file():
+            try:
+                live_port = _extract_port_from_text((tdir / ".env").read_text(errors="replace"))
+            except OSError:
+                pass
+        if live_port is None and dir_exists:
+            norm_tdir = posixpath.normpath(str(tdir))
+            if norm_tdir in cwd_to_port:
+                live_port = cwd_to_port[norm_tdir]
+            else:
+                for cwd_k, cwd_p in cwd_to_port.items():
+                    if cwd_k.startswith(norm_tdir + "/"):
+                        live_port = cwd_p
+                        break
+        if live_port is not None:
+            port_up = True
+
+        detected_domain = ""
+        detected_names: list[str] = []
+        if not app.get("nginx_domain"):
+            if rt == "none" and dir_exists:
+                norm_tdir = posixpath.normpath(str(tdir))
+                for site in static_sites:
+                    sroot = posixpath.normpath(site.get("root") or "")
+                    if sroot == norm_tdir or sroot.startswith(norm_tdir + "/"):
+                        detected_domain = site["domain"]
+                        detected_names = site.get("names") or []
+                        break
+            else:
+                for p_cand in dict.fromkeys(x for x in (live_port, port) if x):
+                    if p_cand in port_domains:
+                        detected_domain = port_domains[p_cand][0]
+                        detected_names = port_domains[p_cand][1:]
+                        break
 
         statuses[app_id] = {
             "state": state,
             "detail": detail,
             "dir_exists": dir_exists,
             "port_listening": port_up,
+            "listening_port": live_port,
+            "nginx_domain": detected_domain,
+            "nginx_names": detected_names,
             "git_commit": git_commit,
         }
     return {"statuses": statuses, "used_ports": used_ports}
@@ -1859,9 +2097,625 @@ def deploy_remove(p: dict) -> dict:
     return {"removed": sname, "deleted_files": delete_files}
 
 
+_DISCOVER_SKIP_UNITS = {
+    "nginx", "docker", "dockerd", "containerd", "mongod", "mongodb", "redis", "redis-server",
+    "postgresql", "postgres", "mysql", "mysqld", "mariadb", "mariadbd", "caddy", "haproxy",
+    "certbot", "ssh", "sshd", "ufw", "fail2ban", "cron", "rsyslog", "dbus", "snapd",
+}
+_DISCOVER_SKIP_PROCS = {
+    "sshd", "nginx", "systemd", "dockerd", "docker-proxy", "containerd", "containerd-shim",
+    "mongod", "postgres", "mysqld", "mariadbd", "redis-server", "caddy", "haproxy",
+    "php-fpm", "rpcbind", "avahi-daemon", "cupsd", "chronyd", "ntpd", "dnsmasq", "named",
+    "exim4", "postfix", "master", "udevd", "systemd-resolved",
+}
+
+
+def _pm2_users_to_scan(login_user: str, existing_apps: list[dict]) -> list[str]:
+    users = [login_user, "root", *[a.get("run_user") or "" for a in existing_apps]]
+    home_root = Path("/home")
+    if home_root.is_dir():
+        try:
+            for entry in home_root.iterdir():
+                if entry.is_dir() and USERNAME_RE.fullmatch(entry.name) and (entry / ".pm2").is_dir():
+                    users.append(entry.name)
+        except OSError:
+            pass
+    return list(dict.fromkeys(u for u in users if u))
+
+
+def _iter_nginx_blocks(text: str, keyword: str) -> list[tuple[str, str]]:
+    """Extract (header, body) for `keyword [header] { body }` blocks, ignoring comments and quoted strings."""
+    out: list[tuple[str, str]] = []
+    pat = re.compile(rf"(?:^|\s){re.escape(keyword)}\b([^{{;]*)\{{", flags=re.M)
+    pos = 0
+    n = len(text)
+    while pos < n:
+        m = pat.search(text, pos)
+        if not m:
+            break
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        if "#" in text[line_start : m.start()]:
+            pos = m.end()
+            continue
+        header = m.group(1).strip()
+        start = m.end()
+        depth = 1
+        i = start
+        quote = ""
+        while i < n and depth > 0:
+            ch = text[i]
+            if quote:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = ""
+            else:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == "#":
+                    nl = text.find("\n", i)
+                    i = n if nl == -1 else nl
+                elif ch in ('"', "'"):
+                    quote = ch
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+            i += 1
+        if depth == 0:
+            out.append((header, text[start : i - 1]))
+            pos = i
+        else:
+            break
+    return out
+
+
+def _scan_nginx_vhosts() -> tuple[dict[int, list[str]], list[dict]]:
+    """Return (port -> [domains], static_or_php_sites) from Nginx (`nginx -T` + /etc/nginx files)."""
+    port_domains: dict[int, list[str]] = {}
+    static_sites: list[dict] = []
+    nginx_root = Path("/etc/nginx")
+    if not nginx_root.is_dir():
+        return port_domains, static_sites
+    files: list[Path] = []
+    nginx_bin = shutil.which("nginx") or ("/usr/sbin/nginx" if Path("/usr/sbin/nginx").is_file() else "")
+    if nginx_bin:
+        dump = run_root([nginx_bin, "-T"], timeout=15, check=False)
+        for cfg_name in re.findall(r"(?m)^# configuration file (.+):$", dump.stdout or ""):
+            files.append(Path(cfg_name.strip()))
+    if (nginx_root / "nginx.conf").is_file():
+        files.append(nginx_root / "nginx.conf")
+    for sub, pat in (("sites-enabled", "*"), ("conf.d", "*.conf"), ("sites-available", "*")):
+        d = nginx_root / sub
+        if d.is_dir():
+            files.extend(sorted(p for p in d.glob(pat) if p.is_file()))
+    seen_real: set[Path] = set()
+    upstreams: dict[str, list[int]] = {}
+    raw_texts: list[tuple[Path, str]] = []
+    for path in files:
+        try:
+            real = path.resolve()
+            if real in seen_real or real.stat().st_size > 1_000_000:
+                continue
+            seen_real.add(real)
+            text = real.read_text(errors="replace")
+            raw_texts.append((real, text))
+            for u_name, u_body in _iter_nginx_blocks(text, "upstream"):
+                u_ports = [int(p_str) for p_str in re.findall(r"(?m)^\s*server\s+(?!unix:)[^\s;]+:(\d+)\b", u_body) if p_str.isdigit()]
+                if u_name and u_ports:
+                    upstreams[u_name] = list(dict.fromkeys(u_ports))
+        except OSError:
+            continue
+
+    for real, text in raw_texts:
+        for _, block in _iter_nginx_blocks(text, "server"):
+            sm = re.search(r"(?m)^\s*server_name\s+([^;]+);", block)
+            if not sm:
+                continue
+            domains = [d.strip().lower() for d in sm.group(1).split() if d.strip() and d.strip() not in {"_", "localhost"}]
+            if not domains:
+                continue
+            matched_ports: list[int] = []
+            pm = re.search(r"proxy_pass\s+https?://(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):(\d+)", block)
+            if pm:
+                matched_ports = [int(pm.group(1))]
+            else:
+                um = re.search(r"proxy_pass\s+https?://([A-Za-z0-9_.-]+)(?:/[^\s;]*)?\s*;", block)
+                if um and um.group(1) in upstreams:
+                    matched_ports = upstreams[um.group(1)]
+            if matched_ports:
+                for pnum in matched_ports:
+                    bucket = port_domains.setdefault(pnum, [])
+                    for d in domains:
+                        if d not in bucket:
+                            bucket.append(d)
+                continue
+            rm = re.search(r"(?m)^\s*root\s+([^;]+);", block)
+            if rm:
+                root_dir = posixpath.normpath(rm.group(1).strip().strip("\"'"))
+                if root_dir in {"/var/www/html", "/usr/share/nginx/html"} or root_dir.startswith("/usr/"):
+                    continue
+                is_php = "fastcgi_pass" in block
+                is_spa = bool(re.search(r"try_files\s+[^;]*?/index\.html", block))
+                static_sites.append({
+                    "domain": domains[0],
+                    "names": domains[1:],
+                    "root": root_dir,
+                    "project_type": "php" if is_php else ("spa" if is_spa else "static"),
+                    "source": str(real),
+                })
+    return port_domains, static_sites
+
+
+def _scan_listening_pids() -> list[dict]:
+    """Return listening TCP sockets with port and optional pid/process name."""
+    rows: list[dict] = []
+    if shutil.which("ss"):
+        proc = run_root(["ss", "-H", "-ltnp"], timeout=10, check=False)
+        for line in (proc.stdout or "").splitlines():
+            cols = line.split()
+            if len(cols) < 4:
+                continue
+            raw_port = cols[3].rpartition(":")[2]
+            if not raw_port.isdigit():
+                continue
+            pnum = int(raw_port)
+            if not (1 <= pnum <= 65535):
+                continue
+            pm = re.search(r'\(\("([^"]+)",pid=(\d+)', line)
+            rows.append({
+                "port": pnum,
+                "process": pm.group(1) if pm else "",
+                "pid": int(pm.group(2)) if pm else None,
+            })
+    elif shutil.which("lsof"):
+        proc = subprocess.run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"], capture_output=True, text=True, errors="replace", timeout=10)
+        cur_pid: int | None = None
+        cur_cmd = ""
+        for line in (proc.stdout or "").splitlines():
+            if line.startswith("p") and line[1:].isdigit():
+                cur_pid = int(line[1:])
+                cur_cmd = ""
+            elif line.startswith("c"):
+                cur_cmd = line[1:].strip()[:48]
+            elif line.startswith("n"):
+                raw_port = line[1:].rpartition(":")[2]
+                if raw_port.isdigit():
+                    pnum = int(raw_port)
+                    if 1 <= pnum <= 65535:
+                        rows.append({"port": pnum, "process": cur_cmd, "pid": cur_pid})
+    return rows
+
+
+def _extract_port_from_text(text: str) -> int | None:
+    if not text:
+        return None
+    for pat in (r"\bPORT=(\d{2,5})\b", r"--port[=\s]+(\d{2,5})", r"(?:^|\s)-p\s+(\d{2,5})\b", r":(\d{2,5})\b"):
+        m = re.search(pat, text)
+        if m and m.group(1).isdigit():
+            val = int(m.group(1))
+            if 1 <= val <= 65535:
+                return val
+    return None
+
+
+def _safe_detect_dir(raw_dir: str) -> dict | None:
+    try:
+        tdir = validate_target_dir(raw_dir)
+    except ValueError:
+        return None
+    if not tdir.is_dir():
+        return None
+    try:
+        return detect_from_files(tdir)
+    except OSError:
+        return None
+
+
+def _scan_docker_standalone_containers() -> list[dict]:
+    if not shutil.which("docker"):
+        return []
+    proc = run_root(["docker", "--host", "unix:///var/run/docker.sock", "ps", "--all", "--format", "{{json .}}"], timeout=15, check=False)
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return []
+    rows = []
+    for line in (proc.stdout or "").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        labels = row.get("Labels") or ""
+        if "com.docker.compose.project=" in labels:
+            continue
+        cname = (row.get("Names") or "").split(",")[0].strip()
+        if not cname or not SERVICE_NAME_RE.fullmatch(cname):
+            continue
+        ports_str = row.get("Ports") or ""
+        pm = re.search(r":(\d+)->\d+/", ports_str)
+        host_port = int(pm.group(1)) if pm else None
+        state = (row.get("State") or "").lower()
+        rows.append({
+            "name": cname,
+            "image": row.get("Image") or "",
+            "state": "running" if state == "running" else ("error" if state in {"dead", "exited"} else "stopped"),
+            "status_text": row.get("Status") or state or "unknown",
+            "port": host_port,
+            "mounts": row.get("Mounts") or "",
+        })
+    return rows
+
+
+def _scan_custom_systemd_units(existing_names: set[str], pid_port_map: dict[int, int]) -> tuple[list[dict], set[int]]:
+    unit_dir = Path("/etc/systemd/system")
+    if not unit_dir.is_dir():
+        return [], set()
+    units: list[dict] = []
+    used_pids: set[int] = set()
+    for path in sorted(unit_dir.glob("*.service")):
+        if not path.is_file() or path.is_symlink() and str(os.readlink(path)) == "/dev/null":
+            continue
+        stem = path.stem
+        low = stem.lower()
+        if stem in existing_names or low.startswith(("zm-app-", "pm2-", "systemd-", "getty@", "snap-")):
+            continue
+        if any(low == skip or low.startswith(skip + "@") or low.startswith(skip + "-") for skip in _DISCOVER_SKIP_UNITS):
+            continue
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            continue
+        desc_m = re.search(r"(?m)^Description=(.+)$", text)
+        user_m = re.search(r"(?m)^User=(.+)$", text)
+        wd_m = re.search(r"(?m)^WorkingDirectory=(.+)$", text)
+        exec_m = re.search(r"(?m)^ExecStart=(.+)$", text)
+        env_lines = re.findall(r"(?m)^Environment=(.+)$", text)
+        workdir = wd_m.group(1).strip().strip("\"'") if wd_m else ""
+        exec_start = exec_m.group(1).strip() if exec_m else ""
+        unit_user = user_m.group(1).strip() if user_m else "root"
+
+        proc = run_root(["systemctl", "show", path.name, "--property=ActiveState,SubState,MainPID", "--value"], timeout=8, check=False)
+        lines = (proc.stdout or "").splitlines()
+        active = lines[0].strip() if len(lines) > 0 else "inactive"
+        sub = lines[1].strip() if len(lines) > 1 else ""
+        pid_str = lines[2].strip() if len(lines) > 2 else "0"
+        pid = int(pid_str) if pid_str.isdigit() and int(pid_str) > 0 else None
+        if pid:
+            used_pids.add(pid)
+
+        app_prefixes = ("/home/", "/var/www/", "/opt/", "/srv/", "/root/")
+        looks_like_app = (
+            workdir.startswith(app_prefixes)
+            or any(p in exec_start for p in app_prefixes)
+            or (pid is not None and pid in pid_port_map)
+        )
+        if not looks_like_app:
+            continue
+        port = (pid_port_map.get(pid) if pid else None) or _extract_port_from_text(" ".join(env_lines) + " " + exec_start)
+        units.append({
+            "service_name": stem,
+            "name": (desc_m.group(1).strip() if desc_m else stem)[:80],
+            "run_user": unit_user if USERNAME_RE.fullmatch(unit_user) else "root",
+            "target_dir": workdir or "/opt",
+            "start_cmd": exec_start,
+            "port": port or 3000,
+            "state": "running" if active == "active" else ("error" if active == "failed" else "stopped"),
+            "detail": f"systemd · {active}" + (f" ({sub})" if sub else "") + (f" · PID {pid}" if pid else ""),
+            "pid": pid,
+        })
+    return units, used_pids
+
+
+def deploy_discover(p: dict) -> dict:
+    """Scan the VPS for manually running apps (PM2, Compose, Docker, Systemd, raw processes, Nginx) not yet tracked."""
+    login_user = validate_run_user(p.get("login_user") or "root")
+    existing_apps = p.get("existing_apps") or []
+    existing_names = {str(a.get("service_name") or "").strip() for a in existing_apps if a.get("service_name")}
+    existing_dirs = {posixpath.normpath(str(a.get("target_dir") or "")) for a in existing_apps if a.get("target_dir")}
+    existing_compose = {
+        posixpath.normpath(str(Path(a.get("target_dir") or "/") / (a.get("compose_file") or "compose.yaml")))
+        for a in existing_apps
+        if a.get("runtime_mode") == "docker_compose" and a.get("target_dir")
+    }
+    existing_domains = {str(a.get("nginx_domain") or "").strip().lower() for a in existing_apps if a.get("nginx_domain")}
+
+    port_domains, static_sites = _scan_nginx_vhosts()
+    listen_rows = _scan_listening_pids()
+    pid_port_map: dict[int, int] = {}
+    for lr in listen_rows:
+        if lr.get("pid") and lr["pid"] not in pid_port_map:
+            pid_port_map[lr["pid"]] = lr["port"]
+
+    discovered: list[dict] = []
+    known_pids: set[int] = set()
+    claimed_dirs: set[str] = set(existing_dirs)
+    claimed_ports: set[int] = set()
+
+    def attach_domain(item: dict) -> None:
+        port = item.get("port")
+        if port and port in port_domains and not item.get("nginx_domain"):
+            doms = port_domains[port]
+            item["nginx_domain"] = doms[0]
+            item["nginx_names"] = doms[1:]
+
+    # 1. PM2 processes across users
+    pm2_map = _scan_pm2_all(_pm2_users_to_scan(login_user, existing_apps))
+    for pm_name, pm in pm2_map.items():
+        if pm.get("pid"):
+            known_pids.add(int(pm["pid"]))
+        cwd = pm.get("cwd") or ""
+        if not cwd and pm.get("exec_path"):
+            cwd = posixpath.dirname(pm["exec_path"])
+        norm_cwd = posixpath.normpath(cwd) if cwd.startswith("/") else ""
+        if pm_name in existing_names or (norm_cwd and norm_cwd in existing_dirs and any(a.get("runtime_mode") == "pm2" and posixpath.normpath(str(a.get("target_dir") or "")) == norm_cwd for a in existing_apps)):
+            continue
+        if not SERVICE_NAME_RE.fullmatch(pm_name):
+            continue
+        target_dir = norm_cwd if norm_cwd and norm_cwd not in PROTECTED_EXACT else "/opt"
+        sug = _safe_detect_dir(target_dir) or {}
+        pid = pm.get("pid")
+        desc_port = _find_descendant_port(int(pid) if pid else None, pid_port_map) or pm.get("pm_port")
+        port = desc_port or sug.get("port") or 3000
+        if desc_port:
+            claimed_ports.add(int(desc_port))
+        if target_dir != "/opt":
+            claimed_dirs.add(target_dir)
+        item = {
+            "discovery_id": f"pm2:{pm_name}",
+            "discovery_source": "pm2",
+            "name": pm_name[:80],
+            "service_name": pm_name,
+            "target_dir": target_dir,
+            "source_type": "existing",
+            "project_type": sug.get("project_type") or "node_ssr",
+            "package_manager": sug.get("package_manager") or "npm",
+            "runtime_mode": "pm2",
+            "install_cmd": sug.get("install_cmd") or "",
+            "build_cmd": sug.get("build_cmd") or "",
+            "start_cmd": "",
+            "output_dir": sug.get("output_dir") or ".",
+            "port": int(port),
+            "run_user": pm.get("user") or login_user,
+            "nginx_domain": "",
+            "nginx_names": [],
+            "live": {
+                "state": "running" if pm.get("status") == "online" else ("stopped" if pm.get("status") == "stopped" else "error"),
+                "detail": f"PM2 ({pm_name}) · {pm.get('status')} (restarts: {pm.get('restarts', 0)})",
+                "port_listening": bool(pid and pid in pid_port_map),
+            },
+        }
+        attach_domain(item)
+        discovered.append(item)
+
+    # 2. Docker Compose projects
+    for cfg_path, cp in _scan_compose_projects().items():
+        norm_cfg = posixpath.normpath(cfg_path)
+        if norm_cfg in existing_compose:
+            continue
+        tdir = posixpath.dirname(norm_cfg)
+        cfile = posixpath.basename(norm_cfg)
+        proj_name = (cp.get("name") or posixpath.basename(tdir) or "compose-app")[:80]
+        sname = re.sub(r"[^a-zA-Z0-9_.@-]+", "-", proj_name).strip("-")[:60] or "compose-app"
+        if sname in existing_names:
+            continue
+        low_st = (cp.get("status") or "").lower()
+        claimed_dirs.add(tdir)
+        item = {
+            "discovery_id": f"compose:{norm_cfg}",
+            "discovery_source": "docker_compose",
+            "name": proj_name,
+            "service_name": sname,
+            "target_dir": tdir,
+            "compose_file": cfile,
+            "source_type": "existing",
+            "project_type": "docker_compose",
+            "package_manager": "none",
+            "runtime_mode": "docker_compose",
+            "install_cmd": "",
+            "build_cmd": "",
+            "start_cmd": "",
+            "output_dir": ".",
+            "port": 3000,
+            "run_user": "root",
+            "nginx_domain": "",
+            "nginx_names": [],
+            "live": {
+                "state": "running" if "running" in low_st or "up" in low_st else "stopped",
+                "detail": f"Compose · {cp.get('status') or 'unknown'}",
+                "port_listening": False,
+            },
+        }
+        discovered.append(item)
+
+    # 3. Standalone Docker containers
+    for dc in _scan_docker_standalone_containers():
+        cname = dc["name"]
+        if cname in existing_names:
+            continue
+        port = dc.get("port") or 3000
+        if dc.get("port"):
+            claimed_ports.add(int(dc["port"]))
+        item = {
+            "discovery_id": f"docker:{cname}",
+            "discovery_source": "docker",
+            "name": cname[:80],
+            "service_name": cname,
+            "target_dir": "/opt",
+            "source_type": "existing",
+            "project_type": "dockerfile",
+            "package_manager": "none",
+            "runtime_mode": "dockerfile",
+            "install_cmd": "",
+            "build_cmd": "",
+            "start_cmd": "",
+            "output_dir": ".",
+            "port": int(port),
+            "run_user": "root",
+            "nginx_domain": "",
+            "nginx_names": [],
+            "live": {
+                "state": dc["state"],
+                "detail": f"Docker ({dc['image']}) · {dc['status_text']}",
+                "port_listening": bool(dc.get("port")),
+            },
+        }
+        attach_domain(item)
+        discovered.append(item)
+
+    # 4. Custom Systemd services
+    systemd_units, sys_pids = _scan_custom_systemd_units(existing_names, pid_port_map)
+    known_pids.update(sys_pids)
+    for su in systemd_units:
+        tdir = posixpath.normpath(su["target_dir"])
+        sug = _safe_detect_dir(tdir) or {}
+        if tdir != "/opt":
+            claimed_dirs.add(tdir)
+        if su.get("pid") and su["pid"] in pid_port_map:
+            claimed_ports.add(pid_port_map[su["pid"]])
+        item = {
+            "discovery_id": f"systemd:{su['service_name']}",
+            "discovery_source": "systemd",
+            "name": su["name"],
+            "service_name": su["service_name"],
+            "target_dir": tdir,
+            "source_type": "existing",
+            "project_type": sug.get("project_type") or "custom",
+            "package_manager": sug.get("package_manager") or "none",
+            "runtime_mode": "systemd",
+            "install_cmd": sug.get("install_cmd") or "",
+            "build_cmd": sug.get("build_cmd") or "",
+            "start_cmd": su["start_cmd"],
+            "output_dir": sug.get("output_dir") or ".",
+            "port": int(su["port"]),
+            "run_user": su["run_user"],
+            "nginx_domain": "",
+            "nginx_names": [],
+            "live": {
+                "state": su["state"],
+                "detail": su["detail"],
+                "port_listening": bool(su.get("pid") and su["pid"] in pid_port_map),
+            },
+        }
+        attach_domain(item)
+        discovered.append(item)
+
+    # 5. Raw manual listening processes (started via terminal / nohup / screen / tmux)
+    seen_proc_pids: set[int] = set()
+    for lr in listen_rows:
+        pid = lr.get("pid")
+        port = lr["port"]
+        proc_name = (lr.get("process") or "").lower()
+        if not pid or pid in known_pids or pid in seen_proc_pids or port in claimed_ports:
+            continue
+        if any(proc_name == s or proc_name.startswith(s) for s in _DISCOVER_SKIP_PROCS):
+            continue
+        seen_proc_pids.add(pid)
+        try:
+            cgroup = Path(f"/proc/{pid}/cgroup").read_text(errors="replace") if Path(f"/proc/{pid}/cgroup").is_file() else ""
+            if "docker" in cgroup or "containerd" in cgroup:
+                continue
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+            raw_cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
+            cmdline = " ".join(part.decode("utf-8", errors="replace") for part in raw_cmd.split(b"\x00") if part).strip()
+            uid = os.stat(f"/proc/{pid}").st_uid
+            proc_user = pwd.getpwuid(uid).pw_name
+        except (OSError, KeyError):
+            continue
+        norm_cwd = posixpath.normpath(cwd)
+        if not norm_cwd.startswith("/") or norm_cwd in PROTECTED_EXACT or any(norm_cwd.startswith(px) for px in PROTECTED_PREFIXES):
+            continue
+        if norm_cwd in claimed_dirs:
+            continue
+        claimed_dirs.add(norm_cwd)
+        claimed_ports.add(port)
+        sug = _safe_detect_dir(norm_cwd) or {}
+        app_name = posixpath.basename(norm_cwd) or proc_name or f"app-{port}"
+        item = {
+            "discovery_id": f"process:{pid}:{port}",
+            "discovery_source": "process",
+            "manual_pid": pid,
+            "name": app_name[:80],
+            "service_name": "",
+            "target_dir": norm_cwd,
+            "source_type": "existing",
+            "project_type": sug.get("project_type") or "custom",
+            "package_manager": sug.get("package_manager") or "none",
+            "runtime_mode": "pm2",
+            "install_cmd": sug.get("install_cmd") or "",
+            "build_cmd": sug.get("build_cmd") or "",
+            "start_cmd": cmdline[:1000],
+            "output_dir": sug.get("output_dir") or ".",
+            "port": int(port),
+            "run_user": proc_user if USERNAME_RE.fullmatch(proc_user) else login_user,
+            "nginx_domain": "",
+            "nginx_names": [],
+            "live": {
+                "state": "running",
+                "detail": f"Chạy thủ công ({lr.get('process') or 'process'}) · PID {pid} · Port :{port}",
+                "port_listening": True,
+            },
+        }
+        attach_domain(item)
+        discovered.append(item)
+
+    # 6. Unmanaged Nginx static / SPA / PHP sites
+    for site in static_sites:
+        norm_root = posixpath.normpath(site["root"])
+        if site["domain"] in existing_domains or norm_root in claimed_dirs:
+            continue
+        if norm_root in PROTECTED_EXACT or any(norm_root.startswith(px) for px in PROTECTED_PREFIXES):
+            continue
+        discovered.append({
+            "discovery_id": f"nginx:{site['domain']}",
+            "discovery_source": "nginx",
+            "name": site["domain"][:80],
+            "service_name": "",
+            "target_dir": norm_root,
+            "source_type": "existing",
+            "project_type": site["project_type"],
+            "package_manager": "composer" if site["project_type"] == "php" else "none",
+            "runtime_mode": "none",
+            "install_cmd": "",
+            "build_cmd": "",
+            "start_cmd": "",
+            "output_dir": ".",
+            "port": 80,
+            "run_user": login_user,
+            "nginx_domain": site["domain"],
+            "nginx_names": site["names"],
+            "live": {
+                "state": "ready" if Path(norm_root).is_dir() else "missing",
+                "detail": f"Nginx ({site['project_type'].upper()}) · {norm_root}",
+                "port_listening": False,
+            },
+        })
+
+    for item in discovered:
+        tdir_str = item.get("target_dir") or ""
+        if tdir_str and tdir_str != "/opt":
+            try:
+                tdir_path = validate_target_dir(tdir_str)
+            except ValueError:
+                continue
+            if tdir_path.is_dir() and (tdir_path / ".git").exists():
+                git_meta = _probe_git_dir(tdir_path, item.get("run_user") or login_user)
+                if git_meta.get("git_remote"):
+                    item["git_url"] = git_meta["git_remote"]
+                if git_meta.get("git_branch"):
+                    item["git_branch"] = git_meta["git_branch"]
+                if git_meta.get("git_commit"):
+                    item["last_commit"] = git_meta["git_commit"]
+                    item["live"]["git_commit"] = git_meta["git_commit"]
+
+    return {"discovered": discovered, "used_ports": probe_used_ports()}
+
+
 def execute(action: str, p: dict):
     if action == "deploy-inspect":
         return inspect_path(p)
+    if action == "deploy-discover":
+        return deploy_discover(p)
     if action == "deploy-run":
         return deploy_run(p)
     if action == "deploy-status":
