@@ -21,8 +21,8 @@
     <div class="grid-overlay"></div>
   </div>
 
-  <!-- Sticky Glass Navbar -->
-  <header class="navbar" id="top">
+  <!-- Fixed Glass Navbar -->
+  <header class="navbar">
     <div class="container nav-inner">
       <a href="#top" class="brand" aria-label="MongoDB & ZM VPS Manager">
         <span class="brandmark" aria-hidden="true">m</span>
@@ -44,7 +44,7 @@
         <button type="button" class="lang-toggle" id="lang-toggle" aria-label="Switch language">EN</button>
         <div class="auth-cta-group" id="nav-auth-actions">
           <a href="/login" class="btn btn-ghost" data-auth-link="login" data-i18n="btn_login">Đăng nhập</a>
-          <a href="/login?mode=register" class="btn btn-primary" data-auth-link="register" data-i18n="btn_start">Bắt đầu ngay</a>
+          <a href="/login" class="btn btn-primary" data-auth-link="login" data-i18n="btn_start">Bắt đầu ngay</a>
         </div>
         <button type="button" class="mobile-toggle" id="mobile-toggle" aria-expanded="false" aria-controls="mobile-drawer" aria-label="Mở menu">
           <span></span><span></span><span></span>
@@ -60,12 +60,12 @@
       <a href="#security" data-i18n="nav_security">Bảo mật</a>
       <div class="mobile-drawer-actions" id="mobile-auth-actions">
         <a href="/login" class="btn btn-ghost" data-auth-link="login" data-i18n="btn_login">Đăng nhập</a>
-        <a href="/login?mode=register" class="btn btn-primary" data-auth-link="register" data-i18n="btn_start">Bắt đầu ngay</a>
+        <a href="/login" class="btn btn-primary" data-auth-link="login" data-i18n="btn_start">Bắt đầu ngay</a>
       </div>
     </div>
   </header>
 
-  <main>
+  <main id="top">
     <!-- Hero Section -->
     <section class="hero">
       <div class="container">

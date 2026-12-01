@@ -67,7 +67,9 @@ code, pre { font-family: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo
   mask-image: radial-gradient(ellipse 80% 60% at 50% 15%, #000 35%, transparent 100%);
 }
 
-main, header, footer { position: relative; z-index: 1; }
+main, footer { position: relative; z-index: 1; }
+main { padding-top: 74px; }
+.section[id], main[id] { scroll-margin-top: 80px; }
 
 .container {
   width: min(1220px, calc(100% - 40px));
@@ -76,8 +78,11 @@ main, header, footer { position: relative; z-index: 1; }
 
 /* Navbar */
 .navbar {
-  position: sticky;
+  position: fixed;
   top: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
   z-index: 40;
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
