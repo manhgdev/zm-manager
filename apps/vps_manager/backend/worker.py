@@ -513,7 +513,7 @@ def website_file(action, params, root):
             return logs
         if not editable or params.get("revision") != revision:
             raise ValueError("Tệp chỉ đọc hoặc đã thay đổi. Mở lại cấu hình.")
-        candidate = params["source"]
+        candidate = params.get("source", old) if action == "external-certificate" else params["source"]
         snapshot = params.get("snapshot")
         if snapshot:
             if not re.fullmatch(r"\d+\.conf", snapshot):
@@ -529,21 +529,23 @@ def website_file(action, params, root):
             opening = re.search(r"(?m)^[ \t]*server[ \t]*\{",old)
             if not opening:
                 raise ValueError("Cần chọn vị trí listener bằng editor.")
-            cert_name = "zm-" + domain
-            live_dir = LETSENCRYPT_DIR / "live" / cert_name
-            renewal_file = LETSENCRYPT_DIR / "renewal" / (cert_name + ".conf")
-            backup_live = None
-            if live_dir.exists() and not renewal_file.is_file():
-                backup_live = LETSENCRYPT_DIR / "live" / f".{cert_name}.bak-{time.time_ns()}"
-                live_dir.rename(backup_live)
-            try:
-                cert = issue_certificate(domain,params)
-            except Exception:
-                if backup_live and backup_live.exists() and not live_dir.exists():
-                    backup_live.rename(live_dir)
-                raise
-            if backup_live and backup_live.exists():
-                shutil.rmtree(backup_live, ignore_errors=True)
+            cert = _find_matching_cert(domain) if params.get("reuse_existing") else None
+            if cert is None:
+                cert_name = "zm-" + domain
+                live_dir = LETSENCRYPT_DIR / "live" / cert_name
+                renewal_file = LETSENCRYPT_DIR / "renewal" / (cert_name + ".conf")
+                backup_live = None
+                if live_dir.exists() and not renewal_file.is_file():
+                    backup_live = LETSENCRYPT_DIR / "live" / f".{cert_name}.bak-{time.time_ns()}"
+                    live_dir.rename(backup_live)
+                try:
+                    cert = issue_certificate(domain,params)
+                except Exception:
+                    if backup_live and backup_live.exists() and not live_dir.exists():
+                        backup_live.rename(live_dir)
+                    raise
+                if backup_live and backup_live.exists():
+                    shutil.rmtree(backup_live, ignore_errors=True)
             if not rows[0]["https"]:
                 tls = (f"\n    listen 443 ssl;\n    ssl_certificate {cert}/fullchain.pem;"
                        f"\n    ssl_certificate_key {cert}/privkey.pem;")
@@ -977,6 +979,9 @@ def nginx_site(domain, port, operation="save", params=None):
     if not directory.is_dir():
         raise ValueError("Cần cài Nginx trước.")
     path = directory / ("zm-" + domain + ".conf")
+    sa_path = root / "sites-available" / (domain + ".conf")
+    if not path.exists() and not (root / "zm-disabled" / path.name).exists() and sa_path.is_file():
+        path = sa_path
     content = website_config(domain, port, params or {})
     upstream = f"http://127.0.0.1:{port}"
     if operation in {"save", "create", "edit"} and not (params or {}).get("backend") and (params or {}).get("kind", "proxy") == "proxy" and probe(upstream, domain) == "unreachable":
@@ -1034,6 +1039,14 @@ def nginx_site(domain, port, operation="save", params=None):
             "",
             existing,
         )
+        if path.parent.name == "sites-available":
+            other = re.sub(
+                r"(?ms)^# configuration file "
+                + re.escape(str(root / "sites-enabled" / path.name))
+                + r":\n.*?(?=^# configuration file |\Z)",
+                "",
+                other,
+            )
         for names in re.findall(r"(?m)^\s*server_name\s+([^;]+);", other):
             if destination == path and content is not None and set([domain, *((params or {}).get("names",[]) if operation=="create" else [])]).intersection(names.lower().split()):
                 raise ValueError("Domain đã có cấu hình Nginx khác.")

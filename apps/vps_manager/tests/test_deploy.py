@@ -2449,3 +2449,54 @@ def test_self_deploy_and_control_defers_runtime_and_schedules_detach(tmp_path, m
         detach_calls_after = [c for c in worker_calls if c[0] == "deploy-detach"]
         assert len(detach_calls_after) == 2
         assert detach_calls_after[1][1]["inner_action"] == "deploy-control"
+
+
+def test_external_certificate_without_source_reuses_matching_cert(tmp_path, monkeypatch):
+    import hashlib
+    import subprocess as sp
+    from apps.vps_manager.backend import worker as vps_worker
+
+    nginx_root = tmp_path / "nginx"
+    (nginx_root / "conf.d").mkdir(parents=True)
+    (nginx_root / "nginx.conf").write_text("events {}\nhttp {}\n")
+    (nginx_root / "sites-available").mkdir(parents=True)
+    (nginx_root / "sites-enabled").mkdir(parents=True)
+    site_conf = nginx_root / "sites-available" / "vm.zivofly.com.conf"
+    site_text = (
+        "# ZM VPS Manager\n"
+        "server {\n"
+        "    listen 80;\n"
+        "    server_name vm.zivofly.com;\n"
+        "    location / { proxy_pass http://127.0.0.1:8765; }\n"
+        "}\n"
+    )
+    site_conf.write_text(site_text)
+    (nginx_root / "sites-enabled" / "vm.zivofly.com.conf").symlink_to(site_conf)
+    cert_dir = tmp_path / "letsencrypt" / "live" / "zivofly.com"
+    cert_dir.mkdir(parents=True)
+
+    monkeypatch.setattr(vps_worker.shutil, "which", lambda name: "/usr/sbin/nginx" if name == "nginx" else None)
+    monkeypatch.setattr(
+        vps_worker.subprocess,
+        "run",
+        lambda *a, **k: sp.CompletedProcess(a[0], 0, stdout=f"# configuration file {site_conf.resolve()}:\n{site_text}\n", stderr=""),
+    )
+    monkeypatch.setattr(vps_worker, "command", lambda *a, **k: "")
+    monkeypatch.setattr(vps_worker, "_find_matching_cert", lambda dom: cert_dir if dom == "vm.zivofly.com" else None)
+    monkeypatch.setattr(vps_worker, "enable_certbot_renewal", lambda: {"detail": "ok"})
+
+    inv = vps_worker.discover_sites(nginx_root)
+    file_id = inv["sites"][0]["file_id"]
+    rev = hashlib.sha256(site_text.encode()).hexdigest()
+    res = vps_worker.website_file("external-certificate", {
+        "file_id": file_id,
+        "revision": rev,
+        "domain": "vm.zivofly.com",
+        "method": "http",
+        "email": "admin@vm.zivofly.com",
+        "reuse_existing": True,
+    }, nginx_root)
+    assert res["file"] == str(site_conf.resolve())
+    updated = site_conf.read_text()
+    assert "listen 443 ssl;" in updated
+    assert f"ssl_certificate {cert_dir}/fullchain.pem;" in updated
