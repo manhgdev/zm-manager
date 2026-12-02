@@ -156,6 +156,18 @@ async function trackJobBanner(jobId,{prefix='',onDone}={}){
       if(j.status==='succeeded'){
         banner.dataset.state='ok';if(spin)spin.hidden=true;
         msg.textContent='✓ '+prefix+(j.label||vt('Hoàn tất','Done'));
+        if(j.result&&j.result.manager_restart){
+          // The Manager restarts itself a few seconds after a self-deploy; wait until it answers again.
+          if(spin)spin.hidden=false;
+          msg.textContent='✓ '+prefix+(j.label||vt('Hoàn tất','Done'))+' · '+vt('Manager đang khởi động lại…','Manager restarting…');
+          await new Promise(r=>setTimeout(r,6000));
+          for(let k=0;k<90;k++){
+            if(await api('vps/jobs/'+encodeURIComponent(jobId)).catch(()=>null))break;
+            await new Promise(r=>setTimeout(r,1000));
+          }
+          if(spin)spin.hidden=true;
+          msg.textContent='✓ '+prefix+(j.label||vt('Hoàn tất','Done'));
+        }
         setTimeout(()=>banner.remove(),6000);
         vpsGetCache.clear();
         if(onDone)await onDone(j);else await render();

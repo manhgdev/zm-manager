@@ -1085,7 +1085,7 @@ def create_app(data_dir=None):
     def job_status(job_id: str):
         return app.state.store.get("jobs", job_id)
 
-    @app.get("/")
+    @app.api_route("/", methods=["GET", "HEAD"])
     def index(request: Request):
         frontend = ROOT.parent / "frontend"
         shared_frontend = ROOT.parents[2] / "shared" / "manager_core" / "frontend"

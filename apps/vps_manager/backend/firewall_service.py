@@ -268,7 +268,7 @@ def auto_open_ports(machine, store, ident, ports, call, emit):
         if ufw_installed:
             for p_spec in host_missing:
                 try:
-                    res = call("fw-ufw", {"op": "open", "port": p_spec, "protocols": ["tcp"], "source": "any", "ssh_ports": info["ssh_ports"]})
+                    res = call("fw-ufw", {"op": "open", "port": p_spec, "protocols": ["tcp"], "source": "any", "ssh_ports": info.get("ssh_ports") or hint})
                     for item in res.get("results") or []:
                         all_results.append(item)
                         if item.get("status") == "created":
@@ -277,7 +277,7 @@ def auto_open_ports(machine, store, ident, ports, call, emit):
                     emit(f"Cảnh báo mở port {p_spec}/tcp trên UFW: {exc}")
         else:
             try:
-                res = call("fw-host", {"op": "open", "ports": host_missing, "port": host_missing[0], "protocols": ["tcp"], "source": "any", "ssh_ports": info["ssh_ports"]})
+                res = call("fw-host", {"op": "open", "ports": host_missing, "port": host_missing[0], "protocols": ["tcp"], "source": "any", "ssh_ports": info.get("ssh_ports") or hint})
                 for item in res.get("results") or []:
                     all_results.append(item)
                     if item.get("status") == "created":

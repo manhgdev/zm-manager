@@ -1557,13 +1557,72 @@ def deploy_run(p: dict) -> dict:
         emit(f"Đang build: {build_cmd}")
         user_env_cmd(run_user, build_cmd, cwd=target_dir, timeout=1200, stream=True, extra_env=extra_build_env, secrets=secrets)
 
-    rt_meta = start_runtime(p, target_dir, run_user, secrets)
+    runtime = p.get("runtime_mode") or "none"
+    if runtime != "none" and not p.get("_no_defer") and is_manager_install(target_dir):
+        # Restarting the Manager here would kill the job that is running this worker.
+        emit("Ứng dụng này là ZM Manager: khởi động lại tiến trình sau khi tác vụ hoàn tất…")
+        rt_meta = {"runtime": runtime, "service_name": p.get("service_name") or "", "deferred_runtime": True}
+    else:
+        rt_meta = start_runtime(p, target_dir, run_user, secrets)
     return {
         "target_dir": str(target_dir),
         "run_user": run_user,
         **src_meta,
         **rt_meta,
     }
+
+
+def is_manager_install(target_dir: Path) -> bool:
+    """True when target_dir holds a ZM Manager install (the app that runs deploy jobs)."""
+    try:
+        return (target_dir / "gateway" / "app.py").is_file() and (target_dir / "apps" / "vps_manager").is_dir()
+    except OSError:
+        return False
+
+
+def deploy_runtime(p: dict) -> dict:
+    run_user = validate_run_user(p.get("run_user") or p.get("login_user") or "root")
+    target_dir = validate_target_dir(p.get("target_dir") or "")
+    secrets = [val for val in parse_env_text(str(p.get("env_content") or "")).values() if len(val) >= 4]
+    return start_runtime(p, target_dir, run_user, secrets)
+
+
+DETACHED_ACTIONS = {"deploy-runtime", "deploy-control"}
+DETACHED_LOADER = (
+    "import json,sys,time; request=json.load(sys.stdin); time.sleep(float(request.pop('_delay', 3))); "
+    "scope={'__name__':'host_worker'}; exec(compile(request.pop('_worker'),'deploy_worker.py','exec'),scope); "
+    "scope['serve'](request)"
+)
+
+
+def deploy_detach(p: dict) -> dict:
+    """Run a runtime action in a new session after a delay, so it survives the caller restarting."""
+    inner_action = p.get("inner_action") or ""
+    if inner_action not in DETACHED_ACTIONS:
+        raise ValueError("Thao tác chạy nền không hợp lệ.")
+    source = p.get("worker_source") or ""
+    if not source:
+        raise ValueError("Thiếu mã worker để chạy nền.")
+    params = dict(p.get("inner_params") or {}, _no_defer=True)
+    params.setdefault("login_user", p.get("login_user") or "root")
+    delay = min(max(float(p.get("delay") or 3), 0), 30)
+    sname = re.sub(r"[^A-Za-z0-9_.-]", "-", str(params.get("service_name") or "app"))[:64] or "app"
+    log_path = Path(tempfile.gettempdir()) / f"zm-deferred-{sname}.log"
+    with open(log_path, "ab") as log:
+        proc = subprocess.Popen(
+            [sys.executable, "-u", "-c", DETACHED_LOADER],
+            stdin=subprocess.PIPE,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            cwd="/",
+            start_new_session=True,
+            close_fds=True,
+        )
+    assert proc.stdin is not None
+    with proc.stdin:
+        proc.stdin.write(json.dumps({"action": inner_action, "params": params, "_delay": delay, "_worker": source}).encode())
+    emit(f"Đã lên lịch {inner_action} sau {delay:g}s (log: {log_path}).")
+    return {"scheduled": True, "pid": proc.pid, "log": str(log_path)}
 
 
 def _scan_pm2_all(users: list[str]) -> dict[str, dict]:
@@ -1940,6 +1999,9 @@ def deploy_control(p: dict) -> dict:
     target_dir = validate_target_dir(p.get("target_dir") or "")
 
     emit(f"{op.capitalize()} · {sname} ({rt})…")
+    if rt != "none" and not p.get("_no_defer") and is_manager_install(target_dir):
+        emit("Ứng dụng này là ZM Manager: thao tác sẽ chạy sau khi tác vụ hoàn tất…")
+        return {"ok": True, "deferred_control": True}
     if rt == "pm2":
         start_cmd = (p.get("start_cmd") or "").strip()
         port = int(p.get("port") or 3000)
@@ -2783,6 +2845,10 @@ def execute(action: str, p: dict):
         return deploy_discover(p)
     if action == "deploy-run":
         return deploy_run(p)
+    if action == "deploy-runtime":
+        return deploy_runtime(p)
+    if action == "deploy-detach":
+        return deploy_detach(p)
     if action == "deploy-status":
         return deploy_status(p)
     if action == "deploy-control":

@@ -2281,3 +2281,171 @@ server {
         assert imported_app["managed_origin"] == "discovered"
         assert imported_app["source_type"] == "existing"
         assert imported_app["discovery_source"] == "pm2"
+
+
+def test_self_deploy_and_control_defers_runtime_and_schedules_detach(tmp_path, monkeypatch):
+    import getpass
+    from apps.vps_manager.backend import app as module
+
+    user = getpass.getuser()
+    mgr_dir = tmp_path / "setup_mongodb_replica"
+    (mgr_dir / "gateway").mkdir(parents=True)
+    (mgr_dir / "gateway" / "app.py").write_text("app = None\n")
+    (mgr_dir / "apps" / "vps_manager").mkdir(parents=True)
+    normal_dir = tmp_path / "normal-app"
+    normal_dir.mkdir()
+
+    assert deploy_worker.is_manager_install(mgr_dir) is True
+    assert deploy_worker.is_manager_install(normal_dir) is False
+
+    # Worker unit test: deploy_run defers start_runtime on Manager dir, but runs it when _no_defer=True
+    started = []
+    monkeypatch.setattr(deploy_worker, "chown_recursive", lambda *a, **k: None)
+    monkeypatch.setattr(deploy_worker, "start_runtime", lambda p, td, u, sec: (started.append((td, p.get("_no_defer"))) or {"runtime": "pm2", "service_name": p.get("service_name")}))
+
+    res_deferred = deploy_worker.deploy_run({
+        "run_user": user,
+        "target_dir": str(mgr_dir),
+        "source_type": "existing",
+        "runtime_mode": "pm2",
+        "service_name": "mongodb-manager",
+        "port": 8765,
+    })
+    assert res_deferred["deferred_runtime"] is True
+    assert started == []
+
+    res_exec = deploy_worker.deploy_runtime({
+        "run_user": user,
+        "target_dir": str(mgr_dir),
+        "runtime_mode": "pm2",
+        "service_name": "mongodb-manager",
+        "port": 8765,
+        "_no_defer": True,
+    })
+    assert res_exec["runtime"] == "pm2"
+    assert started == [(mgr_dir, True)]
+
+    # deploy_control also defers when targeting the Manager install
+    ctrl_deferred = deploy_worker.deploy_control({
+        "operation": "restart",
+        "runtime_mode": "pm2",
+        "service_name": "mongodb-manager",
+        "target_dir": str(mgr_dir),
+        "run_user": user,
+    })
+    assert ctrl_deferred["deferred_control"] is True
+
+    # deploy_detach rejects unknown inner_action and spawns detached session for allowed actions
+    with pytest.raises(ValueError):
+        deploy_worker.deploy_detach({"inner_action": "deploy-remove", "worker_source": "x"})
+
+    spawned = []
+
+    class FakeStdin:
+        def __init__(self):
+            self.buf = bytearray()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def write(self, data):
+            self.buf.extend(data)
+
+    class FakeProc:
+        pid = 99123
+
+        def __init__(self):
+            self.stdin = FakeStdin()
+
+    def fake_popen(cmd, **kw):
+        proc = FakeProc()
+        spawned.append((cmd, kw, proc))
+        return proc
+
+    monkeypatch.setattr(deploy_worker.subprocess, "Popen", fake_popen)
+    det = deploy_worker.deploy_detach({
+        "inner_action": "deploy-runtime",
+        "inner_params": {"target_dir": str(mgr_dir), "service_name": "mongodb-manager", "runtime_mode": "pm2"},
+        "worker_source": "def serve(r): pass",
+        "delay": 3,
+    })
+    assert det["scheduled"] is True
+    assert det["pid"] == 99123
+    assert len(spawned) == 1
+    assert spawned[0][1]["start_new_session"] is True
+    payload = json.loads(spawned[0][2].stdin.buf.decode())
+    assert payload["action"] == "deploy-runtime"
+    assert payload["params"]["_no_defer"] is True
+    assert payload["_delay"] == 3.0
+
+    # End-to-end API test: job finishes as succeeded + manager_restart=True, then schedules deploy-detach
+    worker_calls = []
+
+    def fake_app_worker(machine, action, params, emit):
+        worker_calls.append((action, params))
+        if action == "deploy-run":
+            return {"target_dir": str(mgr_dir), "run_user": user, "runtime": "pm2", "service_name": "mongodb-manager", "deferred_runtime": True}
+        if action == "deploy-control":
+            return {"ok": True, "deferred_control": True}
+        if action == "inventory":
+            return {"sites": [{"domain": "vm.zivofly.com", "primary": "vm.zivofly.com", "source": "/etc/nginx/sites-enabled/vm", "managed": True, "https": False, "port": 8765}], "php_sockets": [], "capabilities": {"http2": True}, "ssl_renewal": {}}
+        if action == "deploy-detach":
+            return {"scheduled": True, "pid": 99124}
+        return {"ok": True}
+
+    monkeypatch.setattr(module, "worker", fake_app_worker)
+    monkeypatch.setattr(module.firewall_service, "auto_open_ports", lambda *a, **k: None)
+    with TestClient(create_app(tmp_path / "mgr-self-data"), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        assert client.head("/").status_code == 200
+        assert client.head("/vps/").status_code == 200
+        auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()
+        headers = {"X-CSRF-Token": auth["csrf"]}
+        mid = client.post("/api/vps/machines", json={"name": "Local", "mode": "local"}, headers=headers).json()["id"]
+
+        r = client.post(f"/api/vps/machines/{mid}/apps", json={
+            "name": "mongodb-manager",
+            "source_type": "existing",
+            "target_dir": str(mgr_dir),
+            "runtime_mode": "pm2",
+            "service_name": "mongodb-manager",
+            "port": 8765,
+            "nginx_domain": "vm.zivofly.com",
+            "deploy_now": True,
+        }, headers=headers)
+        assert r.status_code == 202
+        job_id = r.json()["id"]
+
+        for _ in range(40):
+            j = client.get(f"/api/vps/jobs/{job_id}", headers=headers).json()
+            if j["status"] in {"succeeded", "failed", "interrupted"}:
+                break
+            time.sleep(0.05)
+        assert j["status"] == "succeeded"
+        assert j["result"]["manager_restart"] is True
+        detach_calls = [c for c in worker_calls if c[0] == "deploy-detach"]
+        assert len(detach_calls) == 1
+        assert detach_calls[0][1]["inner_action"] == "deploy-runtime"
+        cert_calls = [c for c in worker_calls if c[0] == "site" and c[1].get("operation") == "certificate"]
+        assert len(cert_calls) == 1
+        assert cert_calls[0][1]["domain"] == "vm.zivofly.com"
+        assert cert_calls[0][1]["http2"] is True
+        assert cert_calls[0][1]["reuse_existing"] is True
+
+        apps_list = client.get(f"/api/vps/machines/{mid}/apps", headers=headers).json()["apps"]
+        app_id = apps_list[0]["id"]
+        rc = client.post(f"/api/vps/apps/{app_id}/control", json={"operation": "restart"}, headers=headers)
+        assert rc.status_code == 202
+        ctrl_job_id = rc.json()["id"]
+        for _ in range(40):
+            jc = client.get(f"/api/vps/jobs/{ctrl_job_id}", headers=headers).json()
+            if jc["status"] in {"succeeded", "failed", "interrupted"}:
+                break
+            time.sleep(0.05)
+        assert jc["status"] == "succeeded"
+        assert jc["result"]["manager_restart"] is True
+        detach_calls_after = [c for c in worker_calls if c[0] == "deploy-detach"]
+        assert len(detach_calls_after) == 2
+        assert detach_calls_after[1][1]["inner_action"] == "deploy-control"

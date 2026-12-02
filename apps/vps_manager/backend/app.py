@@ -1293,6 +1293,7 @@ def register(app):
                 job["events"].append({"time": now(), "message": message})
                 store.save("jobs", job, key)
 
+            deferred_step = None
             try:
                 job.update(started_at=now(), status="running")
                 emit(job["label"]+(" · "+actor+" · "+body.expected+" → "+body.hostname if actor else ""))
@@ -1410,6 +1411,31 @@ def register(app):
                                 worker(machine, "site", {"operation": "create", "websites": [site_spec]}, emit)
                             emit("Tự mở port 80, 443/tcp cho Nginx trên Firewall…")
                             firewall_service.auto_open_ports(machine, store, ident, ["80", "443"], fw_call(machine, emit), emit)
+                            if (not existing_site or not existing_site.get("https")) and "ssl_renewal" in inv:
+                                target_dom = (existing_site.get("primary") if existing_site else None) or domain
+                                saved_cf = _saved_cloudflare_token()
+                                ssl_method = "cloudflare" if saved_cf.get("token") else "http"
+                                ssl_params = {
+                                    "domain": target_dom,
+                                    "method": ssl_method,
+                                    "email": f"admin@{target_dom}",
+                                    "token": saved_cf.get("token", ""),
+                                    "http2": bool((inv.get("capabilities") or {}).get("http2")),
+                                    "reuse_existing": True,
+                                }
+                                emit(f"Tự cấp SSL ({ssl_method}) cho {target_dom} để truy cập HTTPS…")
+                                try:
+                                    if existing_site and not existing_site.get("managed"):
+                                        worker(machine, "external-certificate", {
+                                            **ssl_params,
+                                            "file_id": existing_site.get("file_id", ""),
+                                            "revision": existing_site.get("revision", ""),
+                                            "names": app_cfg.get("nginx_names") or [],
+                                        }, emit)
+                                    else:
+                                        worker(machine, "site", {"operation": "certificate", **ssl_params}, emit)
+                                except Exception as ssl_exc:
+                                    emit(f"Cảnh báo: Chưa tự cấp SSL cho {target_dom} ({ssl_exc}).")
                         if app_cfg.get("open_firewall") and app_cfg.get("runtime_mode") != "none":
                             emit(f"Mở port {app_cfg['port']}/tcp trên Firewall…")
                             firewall_service.auto_open_ports(machine, store, ident, [str(app_cfg["port"])], fw_call(machine, emit), emit)
@@ -1426,6 +1452,10 @@ def register(app):
                         )
                         if local_archive is not None:
                             local_archive.unlink(missing_ok=True)
+                        if res.pop("deferred_runtime", False):
+                            deferred_step = ("deploy-runtime", dict(app_cfg))
+                            res["manager_restart"] = True
+                            emit("Hoàn tất. ZM Manager sẽ tự khởi động lại sau vài giây để áp dụng thay đổi.")
                         result = res
                     except Exception:
                         store.update_fields("vps-apps", app_id, {"last_status": "failed", "last_job_id": key})
@@ -1433,6 +1463,10 @@ def register(app):
                 elif action == "deploy-control":
                     params = dict(body if isinstance(body, dict) else body.model_dump())
                     result = worker(machine, "deploy-control", params, emit)
+                    if result.pop("deferred_control", False):
+                        deferred_step = ("deploy-control", params)
+                        result["manager_restart"] = True
+                        emit("ZM Manager sẽ thực hiện thao tác sau vài giây, giao diện có thể mất kết nối tạm thời.")
                 elif action == "deploy-remove":
                     params = dict(body if isinstance(body, dict) else body.model_dump())
                     result = worker(machine, "deploy-remove", params, emit)
@@ -1473,6 +1507,19 @@ def register(app):
                             store.delete("vps-overviews",ident)
                     job["finished_at"] = now()
                     store.save("jobs", job, key)
+                    if deferred_step and job["status"] == "succeeded":
+                        # The job is persisted first: the deferred step may restart this Manager.
+                        try:
+                            worker(machine, "deploy-detach", {
+                                "inner_action": deferred_step[0],
+                                "inner_params": deferred_step[1],
+                                "worker_source": (ROOT / "backend/deploy_worker.py").read_text(encoding="utf-8"),
+                                "delay": 3,
+                            }, lambda _: None)
+                        except Exception as exc:
+                            job.update(status="failed", error=f"Không lên lịch được bước khởi động lại: {exc}")
+                            job.pop("result", None)
+                            store.save("jobs", job, key)
                 finally:
                     app.state.slots.release(key)
 
@@ -1707,7 +1754,7 @@ def register(app):
         except KeyError:
             raise HTTPException(404, "Không tìm thấy tác vụ truyền file.") from None
 
-    @app.get("/vps/")
+    @app.api_route("/vps/", methods=["GET", "HEAD"])
     def index(request: Request):
         frontend = ROOT / "frontend"
         shared_frontend = ROOT.parents[1] / "shared" / "manager_core" / "frontend"
@@ -1758,7 +1805,7 @@ def create_app(data_dir=None):
     register_storage_routes(app)
     register(app)
 
-    @app.get("/")
+    @app.api_route("/", methods=["GET", "HEAD"])
     def home():
         return RedirectResponse("/vps/")
 

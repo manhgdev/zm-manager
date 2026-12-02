@@ -695,6 +695,34 @@ def atomic_write(path, content):
     os.replace(tmp.name, path)
 
 
+def _find_matching_cert(domain):
+    """Return an existing non-expired Let's Encrypt live dir covering `domain` (exact or wildcard), or None."""
+    import ssl
+
+    live_root = LETSENCRYPT_DIR / "live"
+    if not live_root.is_dir():
+        return None
+    target = domain.lower().strip(".")
+    wildcard = ("*." + target.split(".", 1)[1]) if "." in target else ""
+    for entry in sorted(live_root.iterdir()):
+        if entry.name.startswith(".") or not entry.is_dir():
+            continue
+        fullchain = entry / "fullchain.pem"
+        privkey = entry / "privkey.pem"
+        if not (fullchain.is_file() and privkey.is_file()):
+            continue
+        try:
+            cert = ssl._ssl._test_decode_cert(str(fullchain))
+            if ssl.cert_time_to_seconds(cert["notAfter"]) <= time.time():
+                continue
+            sans = {val.lower() for kind, val in cert.get("subjectAltName", ()) if kind == "DNS"}
+        except (ValueError, OSError, ssl.SSLError):
+            continue
+        if target in sans or (wildcard and wildcard in sans):
+            return entry
+    return None
+
+
 def issue_certificate(domain, params, cert_name=None):
     mode = params["method"]
     email = params["email"]
@@ -1012,7 +1040,9 @@ def nginx_site(domain, port, operation="save", params=None):
         if operation == "certificate":
             if "    listen 80;\n" not in content and "ssl_certificate " not in content:
                 raise ValueError("Cấu hình listener này cần thiết lập TLS riêng.")
-            cert = issue_certificate(domain, params)
+            cert = _find_matching_cert(domain) if (params or {}).get("reuse_existing") else None
+            if cert is None:
+                cert = issue_certificate(domain, params)
             if "ssl_certificate " not in content:
                 proto = " http2" if (params or {}).get("http2") else ""
                 tls = (f"    listen 443 ssl{proto};\n    ssl_certificate {cert}/fullchain.pem;\n"
