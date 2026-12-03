@@ -303,9 +303,22 @@ class Auth:
             target = next((u for u in users if u.get('id') == user_id), None)
             if target is None:
                 raise KeyError('Không tìm thấy tài khoản để liên kết.')
-            conflict = next((u for u in users if u.get('id') != user_id and u.get('google_sub') == clean_sub), None)
+            conflict = next(
+                (
+                    u for u in users
+                    if u.get('id') != user_id
+                    and (u.get('google_sub') == clean_sub or (u.get('email') or '').lower() == clean_email)
+                ),
+                None,
+            )
             if conflict is not None:
-                raise ValueError(f"Tài khoản Google {clean_email} đã được liên kết với '{conflict.get('username')}'.")
+                if conflict.get('created_by') == 'google-oauth' and conflict.get('role') == 'user':
+                    for s in self.store.all('sessions'):
+                        if s.get('user_id') == conflict.get('id'):
+                            self.store.delete('sessions', s['id'])
+                    self.store.delete('users', conflict['id'])
+                else:
+                    raise ValueError(f"Tài khoản Google {clean_email} đã được liên kết với '{conflict.get('username')}'.")
             target['google_sub'] = clean_sub
             target['email'] = clean_email
             self.store.save('users', target, target['id'])
@@ -320,6 +333,119 @@ class Auth:
             target['email'] = ''
             self.store.save('users', target, target['id'])
             return public_user(target)
+
+    def smtp_config(self) -> dict:
+        env_host = os.environ.get('SMTP_HOST', '').strip()
+        env_user = os.environ.get('SMTP_USER', '').strip()
+        env_pass = os.environ.get('SMTP_PASSWORD', '').strip()
+        env_port = int(os.environ.get('SMTP_PORT', '587') or '587')
+        env_from = os.environ.get('SMTP_FROM', '').strip()
+        if env_host and env_user and env_pass:
+            return {
+                'enabled': True,
+                'host': env_host,
+                'port': env_port,
+                'user': env_user,
+                'password': env_pass,
+                'from_email': env_from or env_user,
+                'from_env': True,
+            }
+        try:
+            rec = self.store.get('oauth', 'smtp')
+        except KeyError:
+            rec = {}
+        host = str(rec.get('host') or '').strip()
+        port = int(rec.get('port') or 587)
+        user = str(rec.get('user') or '').strip()
+        pwd = str(rec.get('secret') or '').strip()
+        from_email = str(rec.get('from_email') or '').strip() or user
+        return {
+            'enabled': bool(host and user and pwd),
+            'host': host,
+            'port': port,
+            'user': user,
+            'password': pwd,
+            'from_email': from_email,
+            'from_env': False,
+        }
+
+    def set_smtp_config(self, host: str, port: int, user: str, password: str | None = None, from_email: str = '') -> dict:
+        clean_host = (host or '').strip()
+        clean_user = (user or '').strip()
+        clean_port = max(1, min(65535, int(port or 587)))
+        try:
+            existing = self.store.get('oauth', 'smtp')
+        except KeyError:
+            existing = {}
+        secret = (password or '').strip() if password is not None else ''
+        if not secret and clean_host and clean_user:
+            secret = str(existing.get('secret') or '').strip()
+        if not clean_host or not clean_user:
+            secret = ''
+        self.store.save('oauth', {
+            'id': 'smtp',
+            'host': clean_host,
+            'port': clean_port,
+            'user': clean_user,
+            'secret': secret,
+            'from_email': (from_email or '').strip() or clean_user,
+        }, 'smtp')
+        return self.smtp_config()
+
+    def request_email_reset(self, identifier: str) -> tuple[str, dict] | None:
+        ident = (identifier or '').strip().lower()
+        if not ident:
+            return None
+        with self.lock:
+            now = time.time()
+            user = next(
+                (
+                    u for u in self.store.all('users')
+                    if u.get('active', True)
+                    and (u.get('username', '').lower() == ident or u.get('email', '').lower() == ident)
+                ),
+                None,
+            )
+            if user is None or '@' not in (user.get('email') or ''):
+                return None
+            if float(user.get('email_reset_sent') or 0) + 30 > now:
+                raise ValueError('Vui lòng đợi 30 giây trước khi yêu cầu gửi lại mã.')
+            code = f"{secrets.randbelow(1_000_000):06d}"
+            user['email_reset_hash'] = hashlib.sha256(f"{user['id']}:{code}".encode()).hexdigest()
+            user['email_reset_expires'] = now + 15 * 60
+            user['email_reset_sent'] = now
+            self.store.save('users', user, user['id'])
+            return code, dict(user)
+
+    def confirm_email_reset(self, identifier: str, code: str, new_password: str) -> tuple[str, dict]:
+        ident = (identifier or '').strip().lower()
+        clean_code = (code or '').strip()
+        if len(new_password or '') < 6:
+            raise ValueError('Mật khẩu cần tối thiểu 6 ký tự.')
+        with self.lock:
+            now = time.time()
+            user = next(
+                (
+                    u for u in self.store.all('users')
+                    if u.get('active', True)
+                    and (u.get('username', '').lower() == ident or u.get('email', '').lower() == ident)
+                ),
+                None,
+            )
+            if user is None or not user.get('email_reset_hash'):
+                raise PermissionError('Mã xác nhận không đúng hoặc đã hết hạn.')
+            if float(user.get('email_reset_expires') or 0) <= now:
+                raise PermissionError('Mã xác nhận đã hết hạn. Vui lòng gửi lại mã mới.')
+            expected = user['email_reset_hash']
+            actual = hashlib.sha256(f"{user['id']}:{clean_code}".encode()).hexdigest()
+            if not hmac.compare_digest(expected, actual):
+                raise PermissionError('Mã xác nhận không đúng.')
+            user['password_hash'] = password_hash(new_password)
+            user['email_reset_hash'] = ''
+            user['email_reset_expires'] = 0
+            self.store.save('users', user, user['id'])
+            self._prune_sessions()
+            return self._issue_session(user, now)
 
     def user_version(self, user: dict) -> str:
         payload = {
@@ -429,7 +555,7 @@ class Auth:
             self.failures.pop(key, None)
             return self._issue_session(user, now), False
 
-    def create_user(self, username: str, password: str, role: str = 'user', created_by: str = 'system', workspace_id: str | None = None, recovery_pin: str = '') -> tuple[dict, str]:
+    def create_user(self, username: str, password: str, role: str = 'user', created_by: str = 'system', workspace_id: str | None = None, recovery_pin: str = '', email: str = '') -> tuple[dict, str]:
         if not USERNAME_RE.fullmatch(username):
             raise ValueError('Username chỉ gồm chữ, số, dấu chấm, gạch ngang hoặc gạch dưới (1-80 ký tự).')
         if role not in ROLES:
@@ -448,6 +574,7 @@ class Auth:
             user = {
                 'username': username,
                 'username_key': username.strip().lower(),
+                'email': (email or '').strip().lower(),
                 'password_hash': password_hash(password),
                 'recovery_hash': hashlib.sha256(code.encode()).hexdigest(),
                 'pin_hash': password_hash(pin) if pin else '',

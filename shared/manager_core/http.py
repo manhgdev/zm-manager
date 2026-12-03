@@ -1,6 +1,8 @@
 import hmac
 import secrets
+import smtplib
 import time
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlsplit
@@ -29,6 +31,7 @@ class RegisterCredentials(BaseModel):
     username: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,80}$")
     password: str = Field(min_length=6, max_length=1000)
     recovery_pin: str = Field(default="", max_length=128)
+    email: str = Field(default="", max_length=256)
 
 
 class RecoveryCredentials(Login):
@@ -56,6 +59,23 @@ class AuthSettingsRequest(BaseModel):
     google_client_id: str | None = Field(default=None, max_length=256)
     google_client_secret: str | None = Field(default=None, max_length=256)
     google_allowed_emails: str | None = Field(default=None, max_length=2000)
+    smtp_host: str | None = Field(default=None, max_length=256)
+    smtp_port: int | None = Field(default=None, ge=1, le=65535)
+    smtp_user: str | None = Field(default=None, max_length=256)
+    smtp_password: str | None = Field(default=None, max_length=256)
+    smtp_from: str | None = Field(default=None, max_length=256)
+
+
+class ForgotEmailRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    identifier: str = Field(min_length=1, max_length=256)
+
+
+class ResetEmailRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    identifier: str = Field(min_length=1, max_length=256)
+    code: str = Field(min_length=4, max_length=32)
+    password: str = Field(min_length=6, max_length=1000)
 
 
 def import_ssh_key_response(store, filename: str, content: str) -> dict:
@@ -160,7 +180,14 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             if not oauth_browser_get and request.headers.get("x-mongodb-manager") != "1":
                 return denied("Thiếu header ứng dụng.")
             request.state.session = auth.session(request) if auth.enabled else None
-            public = oauth_browser_get or request.url.path in {'/api/auth/status', '/api/auth/login', '/api/auth/register', '/api/auth/recover'}
+            public = oauth_browser_get or request.url.path in {
+                '/api/auth/status',
+                '/api/auth/login',
+                '/api/auth/register',
+                '/api/auth/recover',
+                '/api/auth/forgot-email',
+                '/api/auth/reset-email',
+            }
             first_setup = not auth.enabled and request.url.path == '/api/auth/setup' and request.method == 'POST'
             if not auth.enabled and not public and not first_setup:
                 return denied('Cần tạo tài khoản quản trị đầu tiên.', 401)
@@ -277,6 +304,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             'allow_registration': auth.allow_registration,
             'desktop_mode': is_desktop_mode(),
             'google_enabled': auth.google_config()['enabled'],
+            'email_reset_enabled': auth.smtp_config()['enabled'],
             'can_manage_users': bool(session and session.get('role') in {'admin', 'manager'}),
             'csrf': session['csrf'] if session else '',
             'public_url': auth.origin,
@@ -294,7 +322,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         if not auth.allow_registration:
             raise HTTPException(403, 'Tính năng tự đăng ký hiện đang tắt.')
         try:
-            _, code = auth.create_user(body.username, body.password, role='user', created_by='self', recovery_pin=body.recovery_pin)
+            _, code = auth.create_user(body.username, body.password, role='user', created_by='self', recovery_pin=body.recovery_pin, email=body.email)
         except FileExistsError as exc:
             raise HTTPException(409, str(exc)) from None
         except ValueError as exc:
@@ -544,12 +572,72 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             raise HTTPException(401, 'Cần đăng nhập để tiếp tục.')
         return {'user': app.state.auth.unlink_google_account(session['user_id'])}
 
+    def _send_reset_email(smtp_cfg: dict, to_email: str, username: str, code: str):
+        msg = EmailMessage()
+        msg["Subject"] = "ZM Manager - Mã đặt lại mật khẩu"
+        msg["From"] = smtp_cfg.get("from_email") or smtp_cfg["user"]
+        msg["To"] = to_email
+        msg.set_content(
+            f"Xin chào {username},\n\n"
+            f"Mã xác nhận đặt lại mật khẩu của bạn là: {code}\n"
+            "Mã có hiệu lực trong 15 phút.\n\n"
+            "Nếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này."
+        )
+        port = int(smtp_cfg.get("port") or 587)
+        if port == 465:
+            with smtplib.SMTP_SSL(smtp_cfg["host"], port, timeout=15) as server:
+                server.login(smtp_cfg["user"], smtp_cfg["password"])
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(smtp_cfg["host"], port, timeout=15) as server:
+                server.ehlo()
+                server.starttls()
+                server.login(smtp_cfg["user"], smtp_cfg["password"])
+                server.send_message(msg)
+
+    @app.post('/api/auth/forgot-email')
+    def forgot_email(body: ForgotEmailRequest):
+        smtp_cfg = app.state.auth.smtp_config()
+        if not smtp_cfg['enabled']:
+            raise HTTPException(400, 'Chưa cấu hình máy chủ gửi email (SMTP).')
+        try:
+            res = app.state.auth.request_email_reset(body.identifier)
+        except ValueError as exc:
+            raise HTTPException(429, str(exc)) from None
+        if res is not None:
+            code, user = res
+            try:
+                _send_reset_email(smtp_cfg, user['email'], user['username'], code)
+            except Exception as exc:
+                raise HTTPException(502, f'Không gửi được email: {exc}') from None
+        return {'sent': True}
+
+    @app.post('/api/auth/reset-email')
+    def reset_email(body: ResetEmailRequest):
+        try:
+            token, session = app.state.auth.confirm_email_reset(body.identifier, body.code, body.password)
+        except PermissionError as exc:
+            raise HTTPException(401, str(exc)) from None
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        response = JSONResponse({
+            'authenticated': True,
+            'user_id': session['user_id'],
+            'username': session['username'],
+            'role': session.get('role', 'user'),
+            'workspace_id': session.get('workspace_id', 'default'),
+            'csrf': session['csrf'],
+        })
+        response.set_cookie(app.state.auth.cookie, token, max_age=cookie_max_age(), secure=bool(app.state.auth.origin), httponly=True, samesite='strict', path='/')
+        return response
+
     @app.get('/api/auth/settings')
     def get_auth_settings(request: Request):
         session = request.state.session
         if not session or session.get('role') != 'admin':
             raise HTTPException(403, 'Chỉ Admin mới có quyền xem cấu hình hệ thống.')
         cfg = app.state.auth.google_config()
+        scfg = app.state.auth.smtp_config()
         return {
             'allow_registration': app.state.auth.allow_registration,
             'google': {
@@ -559,6 +647,15 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
                 'has_secret': bool(cfg['client_secret']),
                 'allowed_emails': cfg['allowed_emails'],
                 'from_env': cfg['from_env'],
+            },
+            'smtp': {
+                'enabled': scfg['enabled'],
+                'host': scfg['host'],
+                'port': scfg['port'],
+                'user': scfg['user'],
+                'password': scfg['password'],
+                'from_email': scfg['from_email'],
+                'from_env': scfg['from_env'],
             },
         }
 
@@ -574,7 +671,16 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
                 body.google_client_secret,
                 body.google_allowed_emails or '',
             )
+        if body.smtp_host is not None:
+            app.state.auth.set_smtp_config(
+                body.smtp_host,
+                body.smtp_port or 587,
+                body.smtp_user or '',
+                body.smtp_password,
+                body.smtp_from or '',
+            )
         cfg = app.state.auth.google_config()
+        scfg = app.state.auth.smtp_config()
         return {
             'allow_registration': app.state.auth.allow_registration,
             'google': {
@@ -584,5 +690,14 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
                 'has_secret': bool(cfg['client_secret']),
                 'allowed_emails': cfg['allowed_emails'],
                 'from_env': cfg['from_env'],
+            },
+            'smtp': {
+                'enabled': scfg['enabled'],
+                'host': scfg['host'],
+                'port': scfg['port'],
+                'user': scfg['user'],
+                'password': scfg['password'],
+                'from_email': scfg['from_email'],
+                'from_env': scfg['from_env'],
             },
         }

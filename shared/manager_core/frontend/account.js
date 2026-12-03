@@ -22,6 +22,7 @@ function finish(){
 let csrf = '';
 let allowRegistration = true;
 let googleEnabled = false;
+let emailResetEnabled = false;
 async function api(path, data){
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 12000);
@@ -88,29 +89,23 @@ function showRecoveryHelp(savedMethod='Terminal'){
     if($('#recovery-form'))localStorage.setItem(recoveryViewKey,'form-admin');
   },{once:true});
 }
-function showRecoveryForm(mode='user'){
-  const isAdmin=mode==='admin';
-  localStorage.setItem(recoveryViewKey,isAdmin?'form-admin':'form');
+function showRecoveryForm(){
+  localStorage.setItem(recoveryViewKey,'form-email');
   const t=dataLabel;
-  const tabStyle=active=>'padding:7px 10px;border-radius:7px;border:0;font-size:13px;font-weight:'+(active?'600':'500')+';cursor:pointer;'+(active?'background:#fff;color:#14532d;box-shadow:0 1px 2px rgba(0,0,0,.08);':'background:transparent;color:#52675b;');
-  const tabs=`<div role="tablist" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:#f1f5f2;border:1px solid #dde5e0;border-radius:10px;margin-top:12px">
-    <button type="button" data-act="recovery-mode" data-mode="user" aria-selected="${!isAdmin}" style="${tabStyle(!isAdmin)}">User</button>
-    <button type="button" data-act="recovery-mode" data-mode="admin" aria-selected="${isAdmin}" style="${tabStyle(isAdmin)}">Admin</button>
-  </div>`;
-  const desc=isAdmin
-    ? t('Dùng mã khôi phục của Admin đã lưu khi khởi tạo, hoặc dùng lệnh trên máy chủ nếu mất mã.','Use the Admin recovery code saved during setup, or use the server CLI if lost.')
-    : t('Nhập mã khôi phục hoặc mã PIN bạn đã đặt khi đăng ký để hệ thống tự động đặt lại mật khẩu.','Enter your recovery code or recovery PIN set during registration to reset your password automatically.');
-  const helpBtn=isAdmin
-    ? button(t('Mất mã khôi phục? (Dùng Terminal)','Lost recovery code? (Server CLI)'),'recovery-help','','text-button')
-    : '';
-  $('#login-root').innerHTML=`<form id="recovery-form" class="login-card recovery-card">
+  const notice=emailResetEnabled?'':`<div class="callout" style="margin:8px 0">${t('Chưa cấu hình máy chủ gửi Email (SMTP). Admin cần vào <strong>Hệ thống → Google &amp; Email</strong> để thiết lập trước khi gửi mã.','Email (SMTP) is not configured yet. Admin needs to configure <strong>System → Google &amp; Email</strong> first.')} ${button(t('Hướng dẫn cho Admin','Admin CLI guide'),'recovery-help','','text-button')}</div>`;
+  $('#login-root').innerHTML=`<form id="recovery-form" data-mode="email" class="login-card recovery-card">
     <div class="recovery-heading"><div class="brand"><span class="brandmark">m</span>MongoDB Manager</div>${languagePicker()}</div>
     <header><h1>${t('Đặt lại mật khẩu','Reset password')}</h1>
-    ${tabs}
-    <p>${desc}</p></header>
-    ${field('username',isAdmin?t('Tên đăng nhập Admin','Admin username'):t('Tên đăng nhập','Username'))}
-    <div class="recovery-code-field">${field('recovery_code',isAdmin?t('Mã khôi phục','Recovery code'):t('Mã khôi phục hoặc Mã PIN','Recovery code or PIN'),'','password')}
-    ${helpBtn}</div>
+    <p>${t('Nhập tên đăng nhập hoặc email đã liên kết để nhận mã OTP 6 số (hiệu lực 15 phút).','Enter your username or linked email to receive a 6-digit OTP (valid 15 minutes).')}</p></header>
+    ${notice}
+    <label class="field"><span>${t('Tên đăng nhập hoặc Email','Username or Email')}</span>
+      <div style="display:flex;gap:8px;align-items:stretch">
+        <input name="identifier" autocomplete="username" placeholder="manhg hoặc email@gmail.com" style="flex:1;min-width:0">
+        <button type="button" class="button" data-act="send-email-code" style="flex-shrink:0;white-space:nowrap">${t('Gửi mã','Send code')}</button>
+      </div>
+      <small id="email-code-status" style="color:#186b4b;font-weight:550"></small>
+    </label>
+    <label class="field"><span>${t('Mã xác nhận 6 số','6-digit code')}</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" style="letter-spacing:.2em;font-weight:600"></label>
     <div class="recovery-passwords">${field('password',t('Mật khẩu mới','New password'),'','password',t('Ít nhất 6 ký tự','At least 6 characters'))}${field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password')}</div>
     <div id="login-error" role="alert"></div><button type="submit" class="button primary">${t('Đặt lại mật khẩu','Reset password')}</button>${button(t('Quay lại đăng nhập','Back to sign in'),'back-login','','text-button')}</form>`;
   for(const input of $('#recovery-form').querySelectorAll('input'))input.required=true;
@@ -132,7 +127,7 @@ function showLogin(message='',setup=false,register=false){
   const landingLink=`<a href="/landing-page/index.html" class="text-button" style="justify-content:center;padding-top:4px;border-top:1px solid #edf2ee">← ${t('Xem trang giới thiệu','Explore product overview')}</a>`;
   const googleBtn=googleEnabled?`<a href="/api/auth/google/login?next=${encodeURIComponent(target.pathname)}" class="button" style="justify-content:center;gap:10px;width:100%"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-3l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1C3.3 21.3 7.3 24 12 24z"/><path fill="#FBBC05" d="M5.3 14.2c-.2-.7-.4-1.4-.4-2.2s.1-1.5.4-2.2V6.7H1.3C.5 8.3 0 10.1 0 12s.5 3.7 1.3 5.3l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.4.6 4.6 1.8l3.5-3.5C17.9 1.2 15.2 0 12 0 7.3 0 3.3 2.7 1.3 6.7l4 3.1c.9-2.9 3.6-5 6.7-5z"/></svg><span>${t('Đăng nhập bằng Google','Sign in with Google')}</span></a>`:'';
   const sessionNote=desktopMode?t('Phiên đăng nhập được giữ trên ứng dụng này.','Session stays signed in on this app.'):uiText("Phiên tự hết hạn sau 30 phút không hoạt động.");
-  root.innerHTML=`<form id="login-form" data-setup="${setup}" data-register="${register}" class="login-card">${languagePicker()}<div class="brand"><span class="brandmark">m</span><span>MongoDB Manager</span></div><div class="eyebrow">${uiText("QUẢN TRỊ HỆ THỐNG")}</div><h1>${title}</h1><p>${sub}</p><label class="field"><span>Username</span><input name="username" autocomplete="username" required maxlength="80"></label><label class="field"><span>${uiText("Mật khẩu")}</span>${passwordControl('<input name="password" type="password" autocomplete="'+(isNew?'new-password':'current-password')+'" required maxlength="1000" '+(isNew?'minlength="6"':'')+'>')}</label>${isNew?field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password'):''}${register?field('recovery_pin',t('Mã PIN khôi phục (tùy chọn)','Recovery PIN (optional)'),'','password',t('Tối thiểu 4 ký tự — dùng để tự động đặt lại mật khẩu khi quên.','At least 4 characters — used for automatic password reset.')):''}<div id="login-error" role="alert">${message?esc(message):''}</div><button type="submit" class="button primary">${setup?t('Tạo tài khoản','Create account'):(register?uiText('Đăng ký'):uiText("Đăng nhập"))}</button>${googleBtn}<small>${isNew?t('Mật khẩu từ 6 ký tự.', 'Use at least 6 characters.'):sessionNote}</small>${switchLinks}${landingLink}</form>`;
+  root.innerHTML=`<form id="login-form" data-setup="${setup}" data-register="${register}" class="login-card">${languagePicker()}<div class="brand"><span class="brandmark">m</span><span>MongoDB Manager</span></div><div class="eyebrow">${uiText("QUẢN TRỊ HỆ THỐNG")}</div><h1>${title}</h1><p>${sub}</p><label class="field"><span>Username</span><input name="username" autocomplete="username" required maxlength="80"></label><label class="field"><span>${uiText("Mật khẩu")}</span>${passwordControl('<input name="password" type="password" autocomplete="'+(isNew?'new-password':'current-password')+'" required maxlength="1000" '+(isNew?'minlength="6"':'')+'>')}</label>${isNew?field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password'):''}${register?field('email',t('Email (tùy chọn — để khôi phục mật khẩu)','Email (optional — for password reset)'),'','email'):''}<div id="login-error" role="alert">${message?esc(message):''}</div><button type="submit" class="button primary">${setup?t('Tạo tài khoản','Create account'):(register?uiText('Đăng ký'):uiText("Đăng nhập"))}</button>${googleBtn}<small>${isNew?t('Mật khẩu từ 6 ký tự.', 'Use at least 6 characters.'):sessionNote}</small>${switchLinks}${landingLink}</form>`;
 }
 async function openConnectModal(backToApp=false){
   const t=dataLabel;
@@ -203,8 +198,27 @@ document.addEventListener('click',async event=>{
     return;
   }
   if(act==='recovery-help'){showRecoveryHelp();return;}
-  if(act==='recovery-mode'){showRecoveryForm(target.dataset.mode||'user');return;}
-  if(act==='forgot-password'){showRecoveryForm('user');return;}
+  if(act==='forgot-password'){showRecoveryForm();return;}
+  if(act==='send-email-code'){
+    const form=$('#recovery-form'),ident=(form?.elements?.identifier?.value||'').trim();
+    const err=$('#login-error'),st=$('#email-code-status');
+    if(err)err.textContent='';if(st)st.textContent='';
+    if(!ident){if(err)err.textContent=dataLabel('Vui lòng nhập tên đăng nhập hoặc email.','Please enter username or email.');return;}
+    target.disabled=true;
+    try{
+      await api('/auth/forgot-email',{identifier:ident});
+      if(st)st.textContent=dataLabel('Đã gửi mã OTP 6 số nếu tài khoản có email liên kết.','6-digit OTP sent if account has a linked email.');
+      let sec=30;
+      const base=dataLabel('Gửi mã','Send code');
+      target.textContent=`${sec}s`;
+      const iv=setInterval(()=>{
+        sec-=1;
+        if(!document.body.contains(target)||sec<=0){clearInterval(iv);target.disabled=false;target.textContent=base;}
+        else target.textContent=`${sec}s`;
+      },1000);
+    }catch(e){if(err)err.textContent=e.message;target.disabled=false;}
+    return;
+  }
   if(act==='show-register'){showLogin('',false,true);return;}
   if(act==='back-login'){showLogin();return;}
   if(act==='connect-remote'){openConnectModal();return;}
@@ -247,15 +261,14 @@ document.addEventListener('submit',async event=>{
     const recovering=form.id==='recovery-form';
     if((setup||register||recovering)&&credentials.password!==repeat)throw new Error(dataLabel('Hai mật khẩu chưa khớp.','Passwords do not match.'));
     if(recovering){
-      const result=await api('/auth/recover',credentials);
-      showLogin(dataLabel('Đã đặt lại mật khẩu. Hãy đăng nhập.','Password reset. Please sign in.'));
-      showRecoveryCode(result.recovery_code);return;
+      await api('/auth/reset-email',credentials);
+      finish();return;
     }
     const endpoint=setup?'/auth/setup':(register?'/auth/register':'/auth/login');
-    const result=await api(endpoint, credentials);
+    await api(endpoint, credentials);
     sessionStorage.removeItem('zm_workspace_user');
     form.elements.password.value='';
-    if(result.recovery_code){showRecoveryCode(result.recovery_code);$('#modal').addEventListener('close',finish,{once:true});}else finish();
+    finish();
   }
   catch(error){const output=$('#login-error');if(output)output.textContent=error.message;}
   finally{submit.disabled=false;}
@@ -266,6 +279,7 @@ async function boot(){
   allowRegistration=auth.allow_registration!==false;
   desktopMode=desktopMode||Boolean(auth.desktop_mode);
   googleEnabled=Boolean(auth.google_enabled);
+  emailResetEnabled=Boolean(auth.email_reset_enabled);
   if(params.get('connect')==='1'){
     if(auth.authenticated)$('#login-root').replaceChildren();
     else showLogin('',!auth.enabled,false);

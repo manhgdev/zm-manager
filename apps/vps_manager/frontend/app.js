@@ -48,7 +48,7 @@ async function api(path,data,method){
   return await doFetch();
 }
 const MODAL_KEY='vps-open-modal',MODAL_FORM_KEY='vps-modal-form';
-let _restoringModal=false,_lastTriggerId='',_lastTriggerAt=0;
+let _restoringModal=false,_modalRestoreDone=false,_lastTriggerId='',_lastTriggerAt=0;
 window.vpsModalPersist={
   save(data){sessionStorage.setItem(MODAL_KEY,JSON.stringify({hash:location.hash||('#overview'),...data}));},
   clear(){sessionStorage.removeItem(MODAL_KEY);sessionStorage.removeItem(MODAL_FORM_KEY);sessionStorage.removeItem('vps-copy-src');},
@@ -96,9 +96,11 @@ function modal(title,html,submit){
     restoreModalFormState();
   }
 }
-$('#cancel').onclick=$('#modal-x').onclick=()=>$('dialog').close();
+$('#cancel').onclick=$('#modal-x').onclick=()=>{window.vpsModalPersist.clear();_restoringModal=false;_modalRestoreDone=true;$('dialog').close();};
 $('dialog')?.addEventListener('close',()=>{
-  if(!_restoringModal)window.vpsModalPersist.clear();
+  window.vpsModalPersist.clear();
+  _restoringModal=false;
+  _modalRestoreDone=true;
   for(const b of $('#popup .modal-footer')?.querySelectorAll('.dp-wiz-btn')||[])b.remove();
   const submitBtn=$('#popup [type=submit]');if(submitBtn)submitBtn.hidden=false;
   const cancelBtn=$('#cancel');if(cancelBtn)cancelBtn.textContent=vt('Hủy','Cancel');
@@ -113,7 +115,7 @@ $('#popup').onsubmit=async e=>{
   catch(err){let p=$('#fields [role=alert]');if(!p){p=document.createElement('p');p.setAttribute('role','alert');$('#fields').append(p);}p.textContent=err.message;}
   finally{if(button){button.disabled=false;button.innerHTML=origHtml;}}
 };
-const titles={servers:'Máy chủ',git:'Git & SSH Key',overview:'Tổng quan VPS',software:'Software Center',docker:'Docker & Compose',deploy:'Deploy & Web Apps',firewall:'Firewall',terminal:'SSH Terminal',sftp:'SFTP',sysadmin:'User & Ổ đĩa',domains:'Nginx & tên miền',jobs:'Lịch sử tác vụ',settings:'Cài đặt',users:'Người dùng'};
+const titles={servers:'Máy chủ',git:'Git & SSH Key',overview:'Tổng quan VPS',software:'Software Center',docker:'Docker & Compose',deploy:'Deploy & Web Apps',firewall:'Firewall',terminal:'SSH Terminal',sftp:'SFTP',sysadmin:'User & Ổ đĩa',domains:'Nginx & tên miền',jobs:'Lịch sử tác vụ',integrations:'Google & Email',settings:'Cài đặt',users:'Người dùng'};
 function certificateWarning(days){
   const threshold=[0,7,14,30].find(limit=>days<=limit);
   if(threshold===undefined||days===null)return '';
@@ -295,24 +297,26 @@ async function batchHistory(view,rev){
 }
 const legacySnapshots=new Set();
 function tryRestoreModal(attempt=0){
+  if(_modalRestoreDone)return;
   const saved=window.vpsModalPersist.read();
   const curHash=location.hash||'#overview';
-  if(!saved||$('dialog')?.open||(saved.hash&&saved.hash!==curHash))return;
+  if(!saved||$('dialog')?.open||(saved.hash&&saved.hash!==curHash)){_modalRestoreDone=true;return;}
   if(saved.key==='nginx-copy')return;
   if(saved.key==='site-action'&&typeof window._vpsRestoreSiteAction==='function'){
-    _restoringModal=true;window._vpsRestoreSiteAction(saved.payload);setTimeout(()=>{_restoringModal=false;},600);return;
+    _modalRestoreDone=true;_restoringModal=true;window._vpsRestoreSiteAction(saved.payload);setTimeout(()=>{_restoringModal=false;},600);return;
   }
   if(saved.key==='sftp-edit'&&typeof window._vpsRestoreSftpEdit==='function'){
-    _restoringModal=true;window._vpsRestoreSftpEdit(saved.payload);setTimeout(()=>{_restoringModal=false;},800);return;
+    _modalRestoreDone=true;_restoringModal=true;window._vpsRestoreSftpEdit(saved.payload);setTimeout(()=>{_restoringModal=false;},800);return;
   }
   if(saved.triggerId){
     const el=document.getElementById(saved.triggerId);
-    if(el){_restoringModal=true;el.click();setTimeout(()=>{_restoringModal=false;},600);return;}
+    if(el){_modalRestoreDone=true;_restoringModal=true;el.click();setTimeout(()=>{_restoringModal=false;},600);return;}
     if(attempt<5){setTimeout(()=>tryRestoreModal(attempt+1),250);return;}
   }
   if(saved.title&&saved.html){
-    _restoringModal=true;modal(saved.title,saved.html,async()=>{});setTimeout(()=>{_restoringModal=false;},300);
+    _modalRestoreDone=true;_restoringModal=true;modal(saved.title,saved.html,async()=>{});setTimeout(()=>{_restoringModal=false;},300);
   }
+  _modalRestoreDone=true;
 }
 const VPS_NAV_STACK_KEY='vps-nav-stack';
 let _vpsNavigatingBack=false,_vpsResetNavStack=false;
@@ -451,6 +455,7 @@ async function render(){
     sysadmin:['Tạo user Linux, phân quyền sudo/nhóm/SSH keys và chia ổ, mount, phân quyền thư mục.','Create Linux users, manage sudo/groups/SSH keys, partitions, mounts and folder permissions.'],
     domains:['Quản lý cấu hình website, định tuyến và chứng chỉ SSL trên VPS.','Manage website configurations, routes and SSL certificates on this server.'],
     jobs:['Theo dõi tiến độ và mở nhật ký để xem kết quả của từng tác vụ.','Track progress and open the logs to inspect each job’s result.'],
+    integrations:['Cấu hình đăng nhập Google (OAuth 2.0) và máy chủ gửi Email (SMTP).','Configure Google OAuth 2.0 sign-in and Email (SMTP) server.'],
     settings:['Quản lý nơi lưu trữ dữ liệu (SQLite / MongoDB) và tài khoản quản trị ứng dụng.','Manage app data storage (SQLite / MongoDB) and administrator account settings.'],
     users:['Quản lý tài khoản đăng nhập, vai trò và workspace của người dùng.','Manage web login accounts, roles and user workspaces.']
   };
@@ -461,6 +466,7 @@ async function render(){
   document.title=$('#title').textContent+' — ZM VPS Manager';
   for(const link of document.querySelectorAll('nav a')){const active=link.hash==='#'+section;link.setAttribute('aria-current',active?'page':'false');link.classList.toggle('active',active);}
   if(section==='settings'){await settingsPageVps(view,rev);return;}
+  if(section==='integrations'){await window.zmIntegrationsPage({container:view,csrfToken:csrf,auth:currentAuth,en:vpsEnglish});return;}
   if(section==='users'){await window.zmUsersPage({container:view,csrfToken:csrf,auth:currentAuth,en:vpsEnglish});return;}
   if(!$('#hosts').value){
     view.innerHTML='<section class="vps-box vps-empty"><h2>'+vt('Chưa có máy chủ','No servers yet')+'</h2><button class="button primary" id="first-machine">+ '+vt('Thêm VPS','Add server')+'</button></section>';

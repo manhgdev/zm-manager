@@ -31,6 +31,7 @@ const nav = [
   ['overview',uiText("Tổng quan"),'grid',uiText("QUẢN LÝ")],['clusters',uiText("Các cụm MongoDB"),'cluster'],['machines',uiText("Máy chủ"),'server'],['replica','Replica Set','replica'],['users',uiText("User & phân quyền"),'users'],
   ['backup','Backup & restore','backup',uiText("VẬN HÀNH")],['data',uiText("Dữ liệu"),'db'],['diagnostics',uiText("Chẩn đoán & nâng cấp"),'pulse'],['jobs',uiText("Lịch sử tác vụ"),'clock'],
   ['settings',uiText("Cài đặt"),'settings',uiText("HỆ THỐNG")],
+  ['integrations',uiText("Google & Email"),'shield'],
 ];
 let state = {profiles:[],machines:[],jobs:[]};
 let demo = localStorage.getItem('mongo-manager-demo') === 'true';
@@ -753,6 +754,11 @@ async function render(){
   if(currentRoute==='accounts'){
     $('#content').innerHTML=heading(uiText('Người dùng'),uiText('Quản lý tài khoản đăng nhập, vai trò và workspace của người dùng.'))+'<div id="zm-users-page"></div>';
     await window.zmUsersPage({container:$('#zm-users-page'),csrfToken,auth:currentAuth,en:uiLanguage==='en'});
+    return;
+  }
+  if(currentRoute==='integrations'){
+    $('#content').innerHTML=heading(uiText('Google & Email'),uiText('Cấu hình đăng nhập Google (OAuth 2.0) và máy chủ gửi Email (SMTP).'))+'<div id="zm-integrations-page"></div>';
+    await window.zmIntegrationsPage({container:$('#zm-integrations-page'),csrfToken,auth:currentAuth,en:uiLanguage==='en'});
     return;
   }
   if(currentRoute==='backup'){await loadArchiveCatalog(id);return;}

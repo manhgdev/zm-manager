@@ -146,3 +146,42 @@ window.zmStorageModal=async function({csrfToken,openModal,closeModal,onSwitched,
     catch(e){out.textContent='✗ '+e.message;}
   };
 };
+
+window.zmSmtpModal=async function({csrfToken,openModal,closeModal,onSaved,en=false}){
+  const t=(vi,e)=>en?e:vi;
+  const req=async(url,body)=>{
+    const res=await fetch(url,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-MongoDB-Manager':'1','X-CSRF-Token':csrfToken||''},body:body?JSON.stringify(body):undefined});
+    if(res.status===401){managerLogin();throw new Error('HTTP 401');}
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(typeof data.detail==='string'?data.detail:'HTTP '+res.status);
+    return data;
+  };
+  const cfg=await req('/api/auth/settings');
+  const s=cfg.smtp||{};
+  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const bodyHtml=`<div class="callout" style="margin-bottom:12px">
+    ${t('Nếu dùng Gmail, điền Host <code>smtp.gmail.com</code>, Port <code>587</code> và tạo <strong>App Password</strong> tại:','For Gmail, use Host <code>smtp.gmail.com</code>, Port <code>587</code> and create an <strong>App Password</strong> at:')}
+    <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer" style="color:var(--green);font-weight:650;text-decoration:underline">${t('Google App Passwords ↗','Google App Passwords ↗')}</a>
+  </div>
+  ${s.from_env?`<p class="callout warn" style="margin-bottom:12px">${t('Đang dùng biến môi trường SMTP_HOST / SMTP_USER / SMTP_PASSWORD.','Currently overridden by SMTP_* env vars.')}</p>`:''}
+  <div class="form-grid">
+    <label class="field"><span>SMTP Host</span><input name="host" value="${esc(s.host||'smtp.gmail.com')}" placeholder="smtp.gmail.com"></label>
+    <label class="field"><span>SMTP Port</span><input name="port" type="number" min="1" max="65535" value="${esc(s.port||587)}"></label>
+    <label class="field"><span>${t('Email đăng nhập SMTP','SMTP Username')}</span><input name="user" value="${esc(s.user||'')}" placeholder="yourname@gmail.com"></label>
+    <label class="field"><span>${t('Mật khẩu / App Password','Password / App Password')}</span><input name="password" type="text" autocomplete="off" value="${esc(s.password||'')}" placeholder="xxxx xxxx xxxx xxxx"></label>
+    <label class="field wide"><span>${t('Email hiển thị (From)','From Email')}</span><input name="from_email" value="${esc(s.from_email||'')}" placeholder="ZM Manager <yourname@gmail.com>"></label>
+  </div>`;
+  openModal(t('Cấu hình gửi Email (SMTP)','Email Settings (SMTP)'),bodyHtml,async formEl=>{
+    const fd=formEl instanceof FormData?formEl:new FormData(formEl);
+    await req('/api/auth/settings',{
+      allow_registration:cfg.allow_registration!==false,
+      smtp_host:(fd.get('host')||'').trim(),
+      smtp_port:Number(fd.get('port')||587),
+      smtp_user:(fd.get('user')||'').trim(),
+      smtp_password:(fd.get('password')||'').trim(),
+      smtp_from:(fd.get('from_email')||'').trim(),
+    });
+    closeModal();
+    if(onSaved)onSaved();
+  });
+};
