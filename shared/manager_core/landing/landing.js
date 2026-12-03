@@ -547,8 +547,10 @@
 
   function localizedPreviewSrc(src) {
     if (!src) return src;
-    const base = src.replace(/-en(?=\.webp(?:[?#]|$))/i, '');
-    return lang === 'en' ? base.replace(/\.webp(?=[?#]|$)/i, '-en.webp') : base;
+    const base = src.replace(/\?v=\d+$/i, '').replace(/-en(?=\.webp(?:[?#]|$))/i, '');
+    return lang === 'en'
+      ? base.replace(/\.webp(?=[?#]|$)/i, '-en.webp?v=2')
+      : base.replace(/\.webp(?=[?#]|$)/i, '.webp?v=2');
   }
 
   function applyLanguage() {
