@@ -36,12 +36,15 @@ jobs:
           cp -R previews _site/previews
           touch _site/.nojekyll
           python3 - <<'PY'
+          import ast
           from pathlib import Path
 
           site = Path("_site")
-          # Export favicon.svg from shared web_assets
-          from shared.manager_core.web_assets import _FAVICON_SVG
-          (site / "favicon.svg").write_text(_FAVICON_SVG, encoding="utf-8")
+          tree = ast.parse(Path("shared/manager_core/web_assets.py").read_text(encoding="utf-8"))
+          for node in tree.body:
+              if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_FAVICON_SVG" for t in node.targets):
+                  (site / "favicon.svg").write_text(ast.literal_eval(node.value), encoding="utf-8")
+                  break
 
           for fname in ("index.html", "landing.js"):
               p = site / fname
