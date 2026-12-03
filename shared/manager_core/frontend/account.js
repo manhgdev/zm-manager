@@ -12,6 +12,7 @@ const english = {'Đăng nhập':'Sign in','Đăng ký':'Register','Mật khẩu
 const uiText = text => en ? english[text] || text : text;
 const esc = value => String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const params = new URLSearchParams(location.search);
+let desktopMode = Boolean(window.pywebview?.api);
 let target;
 try{target=new URL(params.get('next') || '/',location.origin);}catch{target=new URL('/',location.origin);}
 function finish(){
@@ -20,6 +21,7 @@ function finish(){
 }
 let csrf = '';
 let allowRegistration = true;
+let googleEnabled = false;
 async function api(path, data){
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 12000);
@@ -122,11 +124,45 @@ function showLogin(message='',setup=false,register=false){
   const isNew=setup||register;
   const title=setup?t('Tạo tài khoản quản trị đầu tiên','Create the first administrator account'):(register?t('Đăng ký tài khoản','Create an account'):uiText("Đăng nhập"));
   const sub=register?t('Mỗi người dùng có không gian lưu trữ và quản lý cụm/VPS riêng.','Each user gets an isolated workspace for clusters and servers.'):uiText("Quản lý các cụm MongoDB và VPS của bạn.");
-  const switchLinks=setup?'':(register
+  const switchLinks=setup
+    ?`<div style="display:flex;flex-direction:column;gap:8px;align-items:center">${button(t('Đã có tài khoản? Kết nối máy chủ Web','Already have an account? Connect Web Server'),'connect-remote','','text-button')}${desktopMode?button(t('Bỏ qua, dùng ngay trên máy này','Skip, use locally on this device'),'quick-local-setup','','text-button'):''}</div>`
+    :(register
     ?button(t('Đã có tài khoản? Đăng nhập','Already have an account? Sign in'),'back-login','','text-button')
     :`<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">${allowRegistration?button(t('Đăng ký tài khoản mới','Create an account'),'show-register','','text-button'):'<span></span>'}${button(t('Quên mật khẩu?','Forgot password?'),'forgot-password','','text-button')}</div>`);
   const landingLink=`<a href="/landing-page/index.html" class="text-button" style="justify-content:center;padding-top:4px;border-top:1px solid #edf2ee">← ${t('Xem trang giới thiệu','Explore product overview')}</a>`;
-  root.innerHTML=`<form id="login-form" data-setup="${setup}" data-register="${register}" class="login-card">${languagePicker()}<div class="brand"><span class="brandmark">m</span><span>MongoDB Manager</span></div><div class="eyebrow">${uiText("QUẢN TRỊ HỆ THỐNG")}</div><h1>${title}</h1><p>${sub}</p><label class="field"><span>Username</span><input name="username" autocomplete="username" required maxlength="80"></label><label class="field"><span>${uiText("Mật khẩu")}</span>${passwordControl('<input name="password" type="password" autocomplete="'+(isNew?'new-password':'current-password')+'" required maxlength="1000" '+(isNew?'minlength="6"':'')+'>')}</label>${isNew?field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password'):''}${register?field('recovery_pin',t('Mã PIN khôi phục (tùy chọn)','Recovery PIN (optional)'),'','password',t('Tối thiểu 4 ký tự — dùng để tự động đặt lại mật khẩu khi quên.','At least 4 characters — used for automatic password reset.')):''}<div id="login-error" role="alert">${message?esc(message):''}</div><button type="submit" class="button primary">${setup?t('Tạo tài khoản','Create account'):(register?uiText('Đăng ký'):uiText("Đăng nhập"))}</button><small>${isNew?t('Mật khẩu từ 6 ký tự.','Use at least 6 characters.'):uiText("Phiên tự hết hạn sau 30 phút không hoạt động.")}</small>${switchLinks}${landingLink}</form>`;
+  const googleBtn=googleEnabled?`<a href="/api/auth/google/login?next=${encodeURIComponent(target.pathname)}" class="button" style="justify-content:center;gap:10px;width:100%"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-3l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1C3.3 21.3 7.3 24 12 24z"/><path fill="#FBBC05" d="M5.3 14.2c-.2-.7-.4-1.4-.4-2.2s.1-1.5.4-2.2V6.7H1.3C.5 8.3 0 10.1 0 12s.5 3.7 1.3 5.3l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.4.6 4.6 1.8l3.5-3.5C17.9 1.2 15.2 0 12 0 7.3 0 3.3 2.7 1.3 6.7l4 3.1c.9-2.9 3.6-5 6.7-5z"/></svg><span>${t('Đăng nhập bằng Google','Sign in with Google')}</span></a>`:'';
+  const sessionNote=desktopMode?t('Phiên đăng nhập được giữ trên ứng dụng này.','Session stays signed in on this app.'):uiText("Phiên tự hết hạn sau 30 phút không hoạt động.");
+  root.innerHTML=`<form id="login-form" data-setup="${setup}" data-register="${register}" class="login-card">${languagePicker()}<div class="brand"><span class="brandmark">m</span><span>MongoDB Manager</span></div><div class="eyebrow">${uiText("QUẢN TRỊ HỆ THỐNG")}</div><h1>${title}</h1><p>${sub}</p><label class="field"><span>Username</span><input name="username" autocomplete="username" required maxlength="80"></label><label class="field"><span>${uiText("Mật khẩu")}</span>${passwordControl('<input name="password" type="password" autocomplete="'+(isNew?'new-password':'current-password')+'" required maxlength="1000" '+(isNew?'minlength="6"':'')+'>')}</label>${isNew?field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password'):''}${register?field('recovery_pin',t('Mã PIN khôi phục (tùy chọn)','Recovery PIN (optional)'),'','password',t('Tối thiểu 4 ký tự — dùng để tự động đặt lại mật khẩu khi quên.','At least 4 characters — used for automatic password reset.')):''}<div id="login-error" role="alert">${message?esc(message):''}</div><button type="submit" class="button primary">${setup?t('Tạo tài khoản','Create account'):(register?uiText('Đăng ký'):uiText("Đăng nhập"))}</button>${googleBtn}<small>${isNew?t('Mật khẩu từ 6 ký tự.', 'Use at least 6 characters.'):sessionNote}</small>${switchLinks}${landingLink}</form>`;
+}
+async function openConnectModal(backToApp=false){
+  const t=dataLabel;
+  let current='';
+  try{if(window.pywebview?.api?.get_server_url)current=await window.pywebview.api.get_server_url();}catch{}
+  const savedUrl=current||localStorage.getItem('zm-remote-server-url')||'https://vm.zivofly.com';
+  const localBtn=window.pywebview?.api?.use_local_server?button(t('Dùng máy chủ cục bộ','Use Local Server'),'use-local-server'):'';
+  modal(t('Kết nối máy chủ Web','Connect to Web Server'),`<form id="connect-remote-form"><div class="modal-body">
+    <p style="margin:0 0 12px;font-size:12px;color:var(--muted)">${t('Nhập địa chỉ ZM Manager đã triển khai trên web (ví dụ: https://vm.zivofly.com) để đăng nhập bằng tài khoản sẵn có và đồng bộ dữ liệu trên mọi thiết bị.','Enter your deployed ZM Manager web URL (e.g. https://vm.zivofly.com) to sign in with an existing account and sync your database across devices.')}</p>
+    <div class="form-grid"><label class="field wide"><span>${t('Địa chỉ máy chủ (URL)','Server URL')}</span><input name="server_url" type="url" required placeholder="https://vm.zivofly.com" value="${esc(savedUrl)}"></label></div>
+    <p role="alert" class="form-error"></p></div>
+    <div class="modal-footer">${localBtn}${button(uiText('Hủy'),'modal-close')}<button class="button primary" type="submit">${t('Kết nối & Đăng nhập','Connect & Sign in')}</button></div></form>`);
+  const form=$('#connect-remote-form');
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const errEl=form.querySelector('.form-error');if(errEl)errEl.textContent='';
+    let raw=(form.elements.server_url.value||'').trim().replace(/\/+$/,'');
+    if(raw&&!/^https?:\/\//i.test(raw))raw='https://'+raw;
+    try{
+      const u=new URL(raw);
+      if(!['http:','https:'].includes(u.protocol))throw new Error();
+      const clean=u.origin;
+      localStorage.setItem('zm-remote-server-url',clean);
+      if(window.pywebview?.api?.set_server_url)await window.pywebview.api.set_server_url(clean);
+      location.href=clean+'/login';
+    }catch{
+      if(errEl)errEl.textContent=t('URL không hợp lệ. Ví dụ: https://vm.zivofly.com','Invalid URL. Example: https://vm.zivofly.com');
+    }
+  };
+  if(backToApp)$('#modal').addEventListener('close',()=>{if(!$('#login-form'))finish();},{once:true});
 }
 function editAccount(auth){
   const t=dataLabel;
@@ -171,6 +207,21 @@ document.addEventListener('click',async event=>{
   if(act==='forgot-password'){showRecoveryForm('user');return;}
   if(act==='show-register'){showLogin('',false,true);return;}
   if(act==='back-login'){showLogin();return;}
+  if(act==='connect-remote'){openConnectModal();return;}
+  if(act==='use-local-server'){
+    if(window.pywebview?.api?.use_local_server){const res=await window.pywebview.api.use_local_server();location.href=res.url;}
+    return;
+  }
+  if(act==='quick-local-setup'){
+    target.disabled=true;
+    try{
+      const rand=Array.from(crypto.getRandomValues(new Uint8Array(18)),b=>b.toString(36).padStart(2,'0')).join('').slice(0,24);
+      await api('/auth/setup',{method:'POST',body:JSON.stringify({username:'local',password:rand})});
+      finish();
+    }catch(err){const output=$('#login-error');if(output)output.textContent=err.message;}
+    finally{target.disabled=false;}
+    return;
+  }
 });
 document.addEventListener('submit',async event=>{
   if(event.target.id==='manager-admin-form'){
@@ -213,6 +264,14 @@ async function boot(){
   const auth=await api('/auth/status');
   csrf=auth.csrf;
   allowRegistration=auth.allow_registration!==false;
+  desktopMode=desktopMode||Boolean(auth.desktop_mode);
+  googleEnabled=Boolean(auth.google_enabled);
+  if(params.get('connect')==='1'){
+    if(auth.authenticated)$('#login-root').replaceChildren();
+    else showLogin('',!auth.enabled,false);
+    openConnectModal(Boolean(auth.authenticated));
+    return;
+  }
   if(auth.authenticated){
     if(params.get('account')==='1'){
       $('#login-root').replaceChildren();editAccount(auth);
@@ -222,7 +281,7 @@ async function boot(){
   }
   const saved=localStorage.getItem(recoveryViewKey);
   const wantRegister=params.get('mode')==='register'&&auth.enabled&&allowRegistration;
-  showLogin('',!auth.enabled,wantRegister);
+  showLogin(params.get('error')||'',!auth.enabled,wantRegister);
   if(saved&&auth.enabled){
     if(saved==='form')showRecoveryForm('user');
     else if(saved==='form-admin')showRecoveryForm('admin');

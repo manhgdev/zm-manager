@@ -1,0 +1,221 @@
+"""Cross-platform desktop launcher (macOS & Windows) for MongoDB Manager & ZM VPS Manager."""
+
+from __future__ import annotations
+
+import json
+import os
+import runpy
+import socket
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+
+
+def _handle_frozen_worker() -> None:
+    """Allow transport.py local mode (`sys.executable -u <worker.py>`) to work in a frozen bundle."""
+    if getattr(sys, "frozen", False) and len(sys.argv) >= 3 and sys.argv[1] == "-u":
+        worker_path = sys.argv[2]
+        sys.argv = [worker_path, *sys.argv[3:]]
+        runpy.run_path(worker_path, run_name="__main__")
+        sys.exit(0)
+
+
+def resolve_data_dir() -> Path:
+    env_dir = os.environ.get("MONGO_MANAGER_DATA", "").strip()
+    if env_dir:
+        path = Path(env_dir).expanduser()
+    elif sys.platform == "darwin":
+        path = Path.home() / "Library" / "Application Support" / "ZM Manager"
+    elif sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+        path = base / "ZM Manager"
+    else:
+        path = Path.home() / ".local" / "share" / "zm-manager"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def pick_port(preferred: int = 8765) -> int:
+    for candidate in (preferred, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind(("127.0.0.1", candidate))
+                return int(sock.getsockname()[1])
+            except OSError:
+                continue
+    raise RuntimeError("Không tìm được cổng trống trên 127.0.0.1.")
+
+
+def wait_for_server(host: str, port: int, timeout: float = 15.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=0.3):
+                return
+        except OSError:
+            time.sleep(0.05)
+    raise RuntimeError(f"Server nội bộ không khởi động kịp trên {host}:{port}.")
+
+
+def _config_path(data_dir: Path) -> Path:
+    return data_dir / "desktop-config.json"
+
+
+def load_desktop_config(data_dir: Path) -> dict:
+    path = _config_path(data_dir)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_desktop_config(data_dir: Path, config: dict) -> None:
+    path = _config_path(data_dir)
+    path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def normalize_server_url(raw: str) -> str:
+    value = (raw or "").strip().rstrip("/")
+    if value and not value.startswith(("http://", "https://")):
+        value = "https://" + value
+    parsed = urlparse(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("URL máy chủ không hợp lệ (ví dụ: https://vm.zivofly.com).")
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+class DesktopAPI:
+    def __init__(self, data_dir: Path, local_url: str) -> None:
+        self.data_dir = data_dir
+        self.local_url = local_url
+
+    def is_desktop(self) -> bool:
+        return True
+
+    def get_server_url(self) -> str:
+        return str(load_desktop_config(self.data_dir).get("server_url") or "")
+
+    def set_server_url(self, url: str) -> dict:
+        clean = normalize_server_url(url)
+        cfg = load_desktop_config(self.data_dir)
+        cfg["server_url"] = clean
+        save_desktop_config(self.data_dir, cfg)
+        return {"ok": True, "url": clean}
+
+    def use_local_server(self) -> dict:
+        cfg = load_desktop_config(self.data_dir)
+        cfg.pop("server_url", None)
+        save_desktop_config(self.data_dir, cfg)
+        return {"ok": True, "url": self.local_url}
+
+
+def main() -> None:
+    _handle_frozen_worker()
+
+    repo_root = Path(__file__).resolve().parents[1]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+
+    data_dir = resolve_data_dir()
+    os.environ["MONGO_MANAGER_DATA"] = str(data_dir)
+    os.environ.setdefault("ZM_DESKTOP_MODE", "1")
+
+    import uvicorn
+    import webview
+    import webview.menu as wm
+    from gateway.app import create_app
+
+    preferred_port = int(os.environ.get("ZM_DESKTOP_PORT", "8765"))
+    port = pick_port(preferred_port)
+    fastapi_app = create_app(data_dir=data_dir)
+
+    config = uvicorn.Config(
+        fastapi_app,
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        timeout_graceful_shutdown=3,
+    )
+    server = uvicorn.Server(config)
+    server_thread = threading.Thread(target=server.run, daemon=True)
+    server_thread.start()
+
+    wait_for_server("127.0.0.1", port)
+
+    local_url = f"http://127.0.0.1:{port}/"
+    api = DesktopAPI(data_dir, local_url)
+    initial_url = api.get_server_url() or local_url
+
+    webview.settings["ALLOW_DOWNLOADS"] = True
+    window = webview.create_window(
+        "ZM Manager — MongoDB & VPS",
+        initial_url,
+        js_api=api,
+        width=1440,
+        height=920,
+        min_size=(960, 640),
+    )
+
+    def open_connect():
+        window.load_url(f"http://127.0.0.1:{port}/login?connect=1")
+
+    def switch_local():
+        api.use_local_server()
+        window.load_url(local_url)
+
+    webkit_fix_css = (
+        ":where(select:not([multiple])){background-color:#fff;line-height:1.35;cursor:pointer}"
+        "select:not([multiple]){-webkit-appearance:none!important;appearance:none!important;"
+        "background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%234b6053' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")!important;"
+        "background-repeat:no-repeat!important;background-position:right 7px center!important;background-size:10px 10px!important;"
+        "padding-right:22px!important}"
+        "select:not([multiple])::picker-icon{display:none!important}"
+        ".cluster-picker select{background-color:transparent!important;background-position:right 2px center!important;padding-right:18px!important}"
+        ".language-picker{padding:0 22px 0 8px;height:28px;line-height:normal;font-size:11px}"
+        ".term-tpl-select{background-color:#21262d!important;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%23c9d1d9' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")!important;background-position:right 6px center!important;padding-right:20px!important}"
+        "input[type=search]{-webkit-appearance:none;appearance:none}"
+    )
+
+    def inject_webkit_fix():
+        try:
+            window.evaluate_js(
+                "(function(){if(document.getElementById('zm-desktop-webkit-fix'))return;"
+                "var s=document.createElement('style');s.id='zm-desktop-webkit-fix';"
+                f"s.textContent={json.dumps(webkit_fix_css)};document.head.appendChild(s);}})();"
+            )
+        except Exception:
+            pass
+
+    window.events.loaded += inject_webkit_fix
+
+    menu_items = [
+        wm.Menu(
+            "Máy chủ",
+            [
+                wm.MenuAction("Kết nối máy chủ Web (URL)…", open_connect),
+                wm.MenuAction("Dùng máy chủ cục bộ (Local)", switch_local),
+                wm.MenuSeparator(),
+                wm.MenuAction("Tải lại trang", lambda: window.evaluate_js("location.reload()")),
+            ],
+        )
+    ]
+    ua = (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        if sys.platform == "darwin"
+        else None
+    )
+    try:
+        webview.start(menu=menu_items, private_mode=False, user_agent=ua)
+    finally:
+        server.should_exit = True
+        server_thread.join(timeout=5)
+
+
+if __name__ == "__main__":
+    main()

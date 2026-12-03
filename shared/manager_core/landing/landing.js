@@ -76,7 +76,7 @@
       const ctx = document.createElement('canvas').getContext('2d');
       if (!ctx) return;
       ctx.font = getComputedStyle(sel).font;
-      sel.style.width = Math.ceil(ctx.measureText(txt).width + 32) + 'px';
+      sel.style.width = Math.ceil(ctx.measureText(txt).width + 40) + 'px';
     };
 
     const refreshLabels = () => {

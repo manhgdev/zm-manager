@@ -81,7 +81,7 @@ window.zmUsersPage = async function ({ container, csrfToken, auth, en = false })
       <div class="panel-head">
         <div><h2>${t('Danh sách người dùng', 'Users')} (${state.users.length})</h2><p>${t('Mỗi tài khoản có workspace cụm MongoDB và VPS riêng.', 'Each account has its own MongoDB and VPS workspace.')}</p></div>
         <div class="actions" style="align-items:center">
-          ${isAdmin ? `<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink);cursor:pointer;padding:0 6px"><input type="checkbox" id="zm-allow-reg" ${state.allow_registration ? 'checked' : ''}><span>${t('Cho phép tự đăng ký', 'Self-registration')}</span></label>` : ''}
+          ${isAdmin ? `<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink);cursor:pointer;padding:0 6px"><input type="checkbox" id="zm-allow-reg" ${state.allow_registration ? 'checked' : ''}><span>${t('Cho phép tự đăng ký', 'Self-registration')}</span></label><button type="button" class="button small" id="zm-google-oauth-btn">${t('Google OAuth', 'Google OAuth')}</button>` : ''}
           <button type="button" class="button primary small" data-tone="create" id="zm-toggle-create">${showCreate ? t('Đóng', 'Close') : '+ ' + t('Tạo tài khoản', 'Create user')}</button>
         </div>
       </div>
@@ -118,6 +118,53 @@ window.zmUsersPage = async function ({ container, csrfToken, auth, en = false })
           state.allow_registration = r.allow_registration;
           draw(t('Đã cập nhật cấu hình tự đăng ký.', 'Updated self-registration setting.'));
         } catch (e) { draw('', e.message); }
+      };
+    }
+
+    const googleBtn = container.querySelector('#zm-google-oauth-btn');
+    if (googleBtn) {
+      googleBtn.onclick = async () => {
+        try {
+          const cfg = await req('/api/auth/settings');
+          const g = cfg.google || {};
+          const callbackUrl = location.origin + '/api/auth/google/callback';
+          const dlg = document.querySelector('#modal');
+          const box = document.querySelector('#modal-content');
+          if (!dlg || !box) return;
+          box.innerHTML = `<div class="modal-header"><div><h2>${t('Cấu hình đăng nhập Google (OAuth 2.0)', 'Google OAuth 2.0 Settings')}</h2><p>${t('Cho phép đăng nhập bằng tài khoản Google trên web và ứng dụng desktop.', 'Allow signing in with Google on web and desktop app.')}</p></div><button type="button" class="icon-button" data-close>✕</button></div>
+            <form id="zm-google-oauth-form"><div class="modal-body">
+              <div class="callout" style="margin-bottom:14px">${t('Authorized Redirect URI cần khai báo trên Google Cloud Console:', 'Authorized Redirect URI for Google Cloud Console:')}<div class="code-line" style="margin-top:8px"><code>${esc(callbackUrl)}</code><button type="button" class="button small" id="zm-copy-gcb">${t('Sao chép', 'Copy')}</button></div></div>
+              ${g.from_env ? `<p class="callout warn" style="margin-bottom:12px">${t('Đang dùng biến môi trường GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET.', 'Currently overridden by GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET env vars.')}</p>` : ''}
+              <div class="form-grid">
+                <label class="field wide"><span>Google Client ID</span><input name="client_id" value="${esc(g.client_id || '')}" placeholder="1234567890-xxxx.apps.googleusercontent.com"></label>
+                <label class="field wide"><span>Google Client Secret</span><input name="client_secret" type="password" autocomplete="off" placeholder="${g.has_secret ? t('Đã lưu — để trống để giữ nguyên', 'Saved — leave blank to keep') : 'GOCSPX-...'}"></label>
+                <label class="field wide"><span>${t('Email hoặc @domain được phép (tùy chọn)', 'Allowed emails or @domain (optional)')}</span><input name="allowed_emails" value="${esc(g.allowed_emails || '')}" placeholder="admin@zivofly.com, @company.com"><small>${t('Để trống nếu dùng theo cài đặt Cho phép tự đăng ký.', 'Leave blank to follow Self-registration setting.')}</small></label>
+              </div>
+              <p class="form-error" role="alert"></p>
+            </div><div class="modal-footer"><button type="button" class="button" data-close>${t('Đóng', 'Close')}</button><button type="submit" class="button primary">${t('Lưu cấu hình', 'Save')}</button></div></form>`;
+          box.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => dlg.close(); });
+          const copyBtn = box.querySelector('#zm-copy-gcb');
+          if (copyBtn) copyBtn.onclick = () => { navigator.clipboard?.writeText(callbackUrl); draw(t('Đã sao chép Redirect URI.', 'Copied Redirect URI.')); };
+          const form = box.querySelector('#zm-google-oauth-form');
+          form.onsubmit = async ev => {
+            ev.preventDefault();
+            const errEl = form.querySelector('.form-error');
+            if (errEl) errEl.textContent = '';
+            try {
+              await req('/api/auth/settings', 'POST', {
+                allow_registration: state.allow_registration,
+                google_client_id: form.elements.client_id.value.trim(),
+                google_client_secret: form.elements.client_secret.value.trim() || null,
+                google_allowed_emails: form.elements.allowed_emails.value.trim(),
+              });
+              dlg.close();
+              draw(t('Đã lưu cấu hình Google OAuth.', 'Saved Google OAuth settings.'));
+            } catch (err) {
+              if (errEl) errEl.textContent = err.message;
+            }
+          };
+          dlg.showModal();
+        } catch (err) { draw('', err.message); }
       };
     }
 

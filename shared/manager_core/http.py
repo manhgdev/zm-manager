@@ -1,11 +1,11 @@
 import hmac
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
-from .auth import Auth, SESSION_AGE, public_user
+from .auth import Auth, cookie_max_age, is_desktop_mode, public_user
 from .web_assets import register_seo_routes, render_html_page
 from .workspaces import current_store, reset_active_store, set_active_store
 
@@ -51,6 +51,9 @@ class UserUpdateRequest(BaseModel):
 class AuthSettingsRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     allow_registration: bool
+    google_client_id: str | None = Field(default=None, max_length=256)
+    google_client_secret: str | None = Field(default=None, max_length=256)
+    google_allowed_emails: str | None = Field(default=None, max_length=2000)
 
 
 def import_ssh_key_response(store, filename: str, content: str) -> dict:
@@ -145,13 +148,17 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         if not auth.allowed_request(request):
             return denied("Host hoặc giao thức không được phép. Dùng localhost hoặc domain HTTPS đã cấu hình.")
         if request.url.path.startswith("/api/"):
+            oauth_browser_get = request.method == "GET" and request.url.path in {
+                "/api/auth/google/login",
+                "/api/auth/google/callback",
+            }
             origin = request.headers.get("origin")
             if origin and urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower():
                 return denied("Origin không hợp lệ.")
-            if request.headers.get("x-mongodb-manager") != "1":
+            if not oauth_browser_get and request.headers.get("x-mongodb-manager") != "1":
                 return denied("Thiếu header ứng dụng.")
             request.state.session = auth.session(request) if auth.enabled else None
-            public = request.url.path in {'/api/auth/status', '/api/auth/login', '/api/auth/register', '/api/auth/recover'}
+            public = oauth_browser_get or request.url.path in {'/api/auth/status', '/api/auth/login', '/api/auth/register', '/api/auth/recover'}
             first_setup = not auth.enabled and request.url.path == '/api/auth/setup' and request.method == 'POST'
             if not auth.enabled and not public and not first_setup:
                 return denied('Cần tạo tài khoản quản trị đầu tiên.', 401)
@@ -242,7 +249,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             'csrf': session['csrf'],
             **({'recovery_code': recovery_code} if recovery_code else {}),
         })
-        response.set_cookie(auth.cookie, token, max_age=SESSION_AGE, secure=bool(auth.origin), httponly=True, samesite='strict', path='/')
+        response.set_cookie(auth.cookie, token, max_age=cookie_max_age(), secure=bool(auth.origin), httponly=True, samesite='strict', path='/')
         return response
 
     @app.get('/api/auth/status')
@@ -258,6 +265,8 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             'workspace_id': getattr(request.state, 'workspace_id', session.get('workspace_id', 'default') if session else ''),
             'workspace_owner': getattr(request.state, 'workspace_owner', None),
             'allow_registration': auth.allow_registration,
+            'desktop_mode': is_desktop_mode(),
+            'google_enabled': auth.google_config()['enabled'],
             'can_manage_users': bool(session and session.get('role') in {'admin', 'manager'}),
             'csrf': session['csrf'] if session else '',
             'public_url': auth.origin,
@@ -402,12 +411,118 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             app.state.workspaces.delete_workspace(deleted.get('workspace_id', ''))
         return {'deleted': True, 'id': user_id}
 
+    google_states: dict[str, dict] = {}
+
+    def _google_redirect_uri(request: Request) -> str:
+        auth = app.state.auth
+        if auth.origin:
+            return f"{auth.origin}/api/auth/google/callback"
+        proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+        host = request.headers.get("host", request.url.netloc)
+        return f"{proto}://{host}/api/auth/google/callback"
+
+    def _safe_next_path(raw: str | None) -> str:
+        value = (raw or "").strip()
+        return value if value in {"/", "/vps/"} else "/"
+
+    @app.get('/api/auth/google/login')
+    def google_login_start(request: Request, next: str = "/"):
+        cfg = app.state.auth.google_config()
+        if not cfg['enabled']:
+            return RedirectResponse(f"/login?error={quote('Đăng nhập Google chưa được cấu hình.')}", status_code=302)
+        now = time.time()
+        for k in [k for k, v in google_states.items() if v['created'] + 600 < now]:
+            google_states.pop(k, None)
+        state = secrets.token_urlsafe(32)
+        google_states[state] = {'created': now, 'next': _safe_next_path(next)}
+        redirect_uri = _google_redirect_uri(request)
+        auth_url = (
+            "https://accounts.google.com/o/oauth2/v2/auth"
+            f"?client_id={quote(cfg['client_id'])}"
+            f"&redirect_uri={quote(redirect_uri, safe='')}"
+            "&response_type=code"
+            "&scope=openid%20email%20profile"
+            f"&state={quote(state)}"
+            "&prompt=select_account"
+        )
+        response = RedirectResponse(auth_url, status_code=302)
+        response.set_cookie('zm_oauth_state', state, max_age=600, secure=bool(app.state.auth.origin), httponly=True, samesite='lax', path='/')
+        return response
+
+    @app.get('/api/auth/google/callback')
+    def google_login_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+        def fail(msg: str):
+            resp = RedirectResponse(f"/login?error={quote(msg)}", status_code=302)
+            resp.delete_cookie('zm_oauth_state', path='/')
+            return resp
+
+        if error:
+            return fail(f"Google từ chối đăng nhập ({error}).")
+        cookie_state = request.cookies.get('zm_oauth_state', '')
+        entry = google_states.pop(state, None)
+        if not state or not entry or not cookie_state or not hmac.compare_digest(state.encode(), cookie_state.encode()):
+            return fail("Phiên xác thực Google không hợp lệ hoặc đã hết hạn.")
+        if entry['created'] + 600 < time.time():
+            return fail("Phiên xác thực Google đã hết hạn. Vui lòng thử lại.")
+        cfg = app.state.auth.google_config()
+        if not cfg['enabled']:
+            return fail("Đăng nhập Google chưa được cấu hình.")
+        import httpx
+        try:
+            tok_resp = httpx.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "code": code,
+                    "client_id": cfg['client_id'],
+                    "client_secret": cfg['client_secret'],
+                    "redirect_uri": _google_redirect_uri(request),
+                    "grant_type": "authorization_code",
+                },
+                timeout=15.0,
+            )
+            tok_data = tok_resp.json() if tok_resp.status_code == 200 else {}
+            access_token = tok_data.get("access_token", "")
+            if not access_token:
+                return fail("Không đổi được mã xác thực từ Google.")
+            info_resp = httpx.get(
+                "https://openidconnect.googleapis.com/v1/userinfo",
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=15.0,
+            )
+            info = info_resp.json() if info_resp.status_code == 200 else {}
+        except httpx.HTTPError:
+            return fail("Lỗi kết nối tới máy chủ Google OAuth.")
+        if not info.get("email") or not info.get("email_verified"):
+            return fail("Tài khoản Google chưa xác minh email.")
+        try:
+            token, _session = app.state.auth.login_with_google(
+                info.get("sub", ""),
+                info.get("email", ""),
+                info.get("name", ""),
+            )
+        except (PermissionError, ValueError) as exc:
+            return fail(str(exc))
+        resp = RedirectResponse(entry['next'], status_code=302)
+        resp.delete_cookie('zm_oauth_state', path='/')
+        resp.set_cookie(app.state.auth.cookie, token, max_age=cookie_max_age(), secure=bool(app.state.auth.origin), httponly=True, samesite='lax', path='/')
+        return resp
+
     @app.get('/api/auth/settings')
     def get_auth_settings(request: Request):
         session = request.state.session
         if not session or session.get('role') != 'admin':
             raise HTTPException(403, 'Chỉ Admin mới có quyền xem cấu hình hệ thống.')
-        return {'allow_registration': app.state.auth.allow_registration}
+        cfg = app.state.auth.google_config()
+        return {
+            'allow_registration': app.state.auth.allow_registration,
+            'google': {
+                'enabled': cfg['enabled'],
+                'client_id': cfg['client_id'],
+                'has_secret': bool(cfg['client_secret']),
+                'allowed_emails': cfg['allowed_emails'],
+                'from_env': cfg['from_env'],
+            },
+        }
 
     @app.post('/api/auth/settings')
     def save_auth_settings(body: AuthSettingsRequest, request: Request):
@@ -415,4 +530,20 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         if not session or session.get('role') != 'admin':
             raise HTTPException(403, 'Chỉ Admin mới có quyền thay đổi cấu hình hệ thống.')
         app.state.auth.set_allow_registration(body.allow_registration)
-        return {'allow_registration': app.state.auth.allow_registration}
+        if body.google_client_id is not None:
+            app.state.auth.set_google_config(
+                body.google_client_id,
+                body.google_client_secret,
+                body.google_allowed_emails or '',
+            )
+        cfg = app.state.auth.google_config()
+        return {
+            'allow_registration': app.state.auth.allow_registration,
+            'google': {
+                'enabled': cfg['enabled'],
+                'client_id': cfg['client_id'],
+                'has_secret': bool(cfg['client_secret']),
+                'allowed_emails': cfg['allowed_emails'],
+                'from_env': cfg['from_env'],
+            },
+        }

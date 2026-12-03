@@ -6,6 +6,7 @@ __pycache__/
 .pytest_cache/
 *.pyc
 dist/
+build/
 .DS_Store
 *.bk1
 *.bk2

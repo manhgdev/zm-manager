@@ -15,9 +15,24 @@ from uuid import uuid4
 
 SESSION_AGE = 8 * 3600
 IDLE_AGE = 30 * 60
+DESKTOP_SESSION_AGE = 10 * 365 * 24 * 3600
 ROLES = ("admin", "manager", "user")
 ROLE_LEVEL = {"user": 1, "manager": 2, "admin": 3}
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
+
+
+def is_desktop_mode() -> bool:
+    return os.environ.get("ZM_DESKTOP_MODE") == "1"
+
+
+def cookie_max_age() -> int:
+    return DESKTOP_SESSION_AGE if is_desktop_mode() else SESSION_AGE
+
+
+def _session_expired(session: dict, now: float) -> bool:
+    if is_desktop_mode():
+        return False
+    return session['expires'] <= now or session['seen'] + IDLE_AGE <= now
 
 
 def _now_iso() -> str:
@@ -139,8 +154,7 @@ class Auth:
         for session in self.store.all('sessions'):
             user = users_by_id.get(session.get('user_id'))
             if (
-                session['expires'] <= now
-                or session['seen'] + IDLE_AGE <= now
+                _session_expired(session, now)
                 or user is None
                 or not user.get('active', True)
                 or session.get('version') != self.user_version(user)
@@ -167,6 +181,115 @@ class Auth:
 
     def set_allow_registration(self, allow: bool):
         private_json(self.settings_path, {'allow_registration': bool(allow)})
+
+    def google_config(self) -> dict:
+        env_id = os.environ.get('GOOGLE_CLIENT_ID', '').strip()
+        env_secret = os.environ.get('GOOGLE_CLIENT_SECRET', '').strip()
+        env_allowed = os.environ.get('GOOGLE_ALLOWED_EMAILS', '').strip()
+        if env_id and env_secret:
+            return {
+                'enabled': True,
+                'client_id': env_id,
+                'client_secret': env_secret,
+                'allowed_emails': env_allowed,
+                'from_env': True,
+            }
+        try:
+            rec = self.store.get('oauth', 'google')
+        except KeyError:
+            rec = {}
+        cid = str(rec.get('client_id') or '').strip()
+        csec = str(rec.get('secret') or '').strip()
+        allowed = str(rec.get('allowed_emails') or '').strip()
+        return {
+            'enabled': bool(cid and csec),
+            'client_id': cid,
+            'client_secret': csec,
+            'allowed_emails': allowed,
+            'from_env': False,
+        }
+
+    def set_google_config(self, client_id: str, client_secret: str | None = None, allowed_emails: str = '') -> dict:
+        cid = (client_id or '').strip()
+        try:
+            existing = self.store.get('oauth', 'google')
+        except KeyError:
+            existing = {}
+        secret = (client_secret or '').strip() if client_secret is not None else ''
+        if not secret and cid:
+            secret = str(existing.get('secret') or '').strip()
+        if not cid:
+            secret = ''
+        rec = {
+            'id': 'google',
+            'client_id': cid,
+            'secret': secret,
+            'allowed_emails': (allowed_emails or '').strip(),
+        }
+        self.store.save('oauth', rec, 'google')
+        return self.google_config()
+
+    def login_with_google(self, sub: str, email: str, name: str = '') -> tuple[str, dict]:
+        clean_email = (email or '').strip().lower()
+        clean_sub = (sub or '').strip()
+        if not clean_email or not clean_sub:
+            raise ValueError('Thiếu thông tin email hoặc định danh Google.')
+        cfg = self.google_config()
+        allowed_raw = cfg.get('allowed_emails', '')
+        allowed_items = [item.strip().lower() for item in re.split(r'[,\s;]+', allowed_raw) if item.strip()]
+        if allowed_items:
+            domain = '@' + clean_email.split('@', 1)[1] if '@' in clean_email else ''
+            if clean_email not in allowed_items and domain not in allowed_items:
+                raise PermissionError('Email Google này không nằm trong danh sách được phép đăng nhập.')
+        with self.lock:
+            now = time.time()
+            users = self.store.all('users')
+            user = next(
+                (
+                    u for u in users
+                    if (u.get('google_sub') and u.get('google_sub') == clean_sub)
+                    or (u.get('email') and u.get('email', '').lower() == clean_email)
+                    or u.get('username', '').lower() == clean_email
+                ),
+                None,
+            )
+            if user is not None:
+                if not user.get('active', True):
+                    raise PermissionError('Tài khoản đã bị vô hiệu hóa.')
+                changed = False
+                if user.get('google_sub') != clean_sub:
+                    user['google_sub'] = clean_sub
+                    changed = True
+                if user.get('email') != clean_email:
+                    user['email'] = clean_email
+                    changed = True
+                if changed:
+                    self.store.save('users', user, user['id'])
+            else:
+                first_admin = not self.enabled
+                if not first_admin and not self.allow_registration and not allowed_items:
+                    raise PermissionError('Tài khoản Google này chưa được cấp quyền truy cập.')
+                role = 'admin' if first_admin else 'user'
+                workspace_id = 'default' if role == 'admin' else f'u_{uuid4().hex[:12]}'
+                username = clean_email[:80]
+                if any(u.get('username', '').lower() == username.lower() for u in users):
+                    username = f"{clean_email.split('@', 1)[0][:60]}-{uuid4().hex[:6]}"
+                user = {
+                    'id': str(uuid4()),
+                    'username': username,
+                    'email': clean_email,
+                    'google_sub': clean_sub,
+                    'display_name': (name or '').strip()[:80],
+                    'role': role,
+                    'workspace_id': workspace_id,
+                    'created_at': _now_iso(),
+                    'created_by': 'google-oauth',
+                    'password_hash': password_hash(secrets.token_urlsafe(32)),
+                    'recovery_hash': '',
+                    'active': True,
+                }
+                self.store.save('users', user, user['id'])
+            return self._issue_session(user, now)
 
     def user_version(self, user: dict) -> str:
         payload = {
@@ -217,8 +340,7 @@ class Auth:
         now = time.time()
         user = self.get_user(value.get('user_id', ''))
         if (
-            value['expires'] <= now
-            or value['seen'] + IDLE_AGE <= now
+            _session_expired(value, now)
             or user is None
             or not user.get('active', True)
             or value.get('version') != self.user_version(user)
@@ -233,7 +355,7 @@ class Auth:
     def _issue_session(self, user: dict, now: float) -> tuple[str, dict]:
         user_sessions = []
         for old in self.store.all('sessions'):
-            if old['expires'] <= now or old['seen'] + IDLE_AGE <= now:
+            if _session_expired(old, now):
                 self.store.delete('sessions', old['id'])
             elif old.get('user_id') == user['id']:
                 user_sessions.append(old)
@@ -247,7 +369,7 @@ class Auth:
             'role': user.get('role', 'user'),
             'workspace_id': user.get('workspace_id', 'default'),
             'csrf': secrets.token_urlsafe(32),
-            'expires': now + SESSION_AGE,
+            'expires': now + cookie_max_age(),
             'seen': now,
             'version': self.user_version(user),
         }

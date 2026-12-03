@@ -215,7 +215,7 @@ function enhanceHostSelect(sel,opts={}){
     const txt=sel.selectedOptions?.[0]?.textContent||'100%';
     const ctx=document.createElement('canvas').getContext('2d');
     ctx.font=getComputedStyle(sel).font;
-    sel.style.width=Math.ceil(ctx.measureText(txt).width+34)+'px';
+    sel.style.width=Math.ceil(ctx.measureText(txt).width+32)+'px';
   };
   sel.onchange=()=>{
     try{localStorage.setItem(key,sel.value);}catch{}
