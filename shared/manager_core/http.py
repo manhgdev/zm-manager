@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlsplit
 from fastapi import HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 from .auth import Auth, cookie_max_age, is_desktop_mode, public_user
 from .web_assets import register_seo_routes, render_html_page
@@ -187,6 +187,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
                 '/api/auth/recover',
                 '/api/auth/forgot-email',
                 '/api/auth/reset-email',
+                '/api/auth/google/desktop-poll',
             }
             first_setup = not auth.enabled and request.url.path == '/api/auth/setup' and request.method == 'POST'
             if not auth.enabled and not public and not first_setup:
@@ -450,6 +451,31 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         return {'deleted': True, 'id': user_id}
 
     google_states: dict[str, dict] = {}
+    desktop_handoffs: dict[str, dict] = {}
+    desktop_link_tickets: dict[str, dict] = {}
+
+    def _prune_oauth_maps(now: float):
+        for k in [k for k, v in google_states.items() if v['created'] + 600 < now]:
+            google_states.pop(k, None)
+        for k in [k for k, v in desktop_handoffs.items() if v['created'] + 300 < now]:
+            desktop_handoffs.pop(k, None)
+        for k in [k for k, v in desktop_link_tickets.items() if v['created'] + 180 < now]:
+            desktop_link_tickets.pop(k, None)
+
+    def _desktop_oauth_html(title: str, detail: str, ok: bool = True) -> HTMLResponse:
+        color = "#186b4b" if ok else "#b42318"
+        bg = "#eef7f2" if ok else "#fef3f2"
+        html = (
+            "<!doctype html><html lang='vi'><head><meta charset='utf-8'>"
+            f"<title>{title}</title></head>"
+            "<body style='font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#f6f8f7;color:#14241c'>"
+            f"<div style='max-width:420px;padding:28px;border-radius:14px;background:#fff;border:1px solid #d7e2db;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.06)'>"
+            f"<div style='display:inline-block;padding:6px 12px;border-radius:99px;background:{bg};color:{color};font-weight:700;font-size:13px;margin-bottom:12px'>{title}</div>"
+            f"<p style='margin:0 0 14px;line-height:1.5;font-size:14px'>{detail}</p>"
+            "<p style='margin:0;color:#5a6e63;font-size:12px'>Bạn có thể đóng tab trình duyệt này và quay lại ứng dụng ZM Manager.</p>"
+            "</div></body></html>"
+        )
+        return HTMLResponse(html, status_code=200 if ok else 400)
 
     def _google_redirect_uri(request: Request) -> str:
         auth = app.state.auth
@@ -465,22 +491,72 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             return value
         return "/"
 
+    @app.post('/api/auth/google/desktop-ticket')
+    def google_desktop_ticket(request: Request):
+        session = request.state.session
+        if not session:
+            raise HTTPException(401, 'Cần đăng nhập để tiếp tục.')
+        _prune_oauth_maps(time.time())
+        ticket = secrets.token_urlsafe(24)
+        desktop_link_tickets[ticket] = {'created': time.time(), 'user_id': session['user_id']}
+        return {'ticket': ticket}
+
+    @app.get('/api/auth/google/desktop-poll')
+    def google_desktop_poll(nonce: str = ""):
+        clean = (nonce or "").strip()
+        if not clean:
+            raise HTTPException(400, 'Thiếu mã phiên.')
+        _prune_oauth_maps(time.time())
+        item = desktop_handoffs.get(clean)
+        if not item:
+            return {'status': 'pending'}
+        desktop_handoffs.pop(clean, None)
+        if item.get('error'):
+            return JSONResponse({'status': 'error', 'detail': item['error']}, status_code=400)
+        resp = JSONResponse({'status': 'ok', 'linked': bool(item.get('linked'))})
+        if item.get('token'):
+            resp.set_cookie(
+                app.state.auth.cookie,
+                item['token'],
+                max_age=cookie_max_age(),
+                secure=bool(app.state.auth.origin),
+                httponly=True,
+                samesite='lax',
+                path='/',
+            )
+        return resp
+
     @app.get('/api/auth/google/login')
-    def google_login_start(request: Request, next: str = "/", link: bool = False):
+    def google_login_start(request: Request, next: str = "/", link: bool = False, desktop_nonce: str = "", link_ticket: str = ""):
         cfg = app.state.auth.google_config()
         if not cfg['enabled']:
+            if desktop_nonce:
+                return _desktop_oauth_html('Chưa cấu hình Google', 'Đăng nhập Google chưa được cấu hình.', ok=False)
             return RedirectResponse(f"/login?error={quote('Đăng nhập Google chưa được cấu hình.')}", status_code=302)
+        now = time.time()
+        _prune_oauth_maps(now)
         link_user_id = ""
-        if link:
+        if link_ticket:
+            t_entry = desktop_link_tickets.pop(link_ticket.strip(), None)
+            if not t_entry or t_entry['created'] + 180 < now:
+                msg = "Phiên liên kết Google đã hết hạn. Vui lòng thử lại từ ứng dụng."
+                if desktop_nonce:
+                    desktop_handoffs[desktop_nonce.strip()] = {'created': now, 'error': msg}
+                    return _desktop_oauth_html('Liên kết thất bại', msg, ok=False)
+                return RedirectResponse(f"/login?error={quote(msg)}", status_code=302)
+            link_user_id = t_entry['user_id']
+        elif link:
             session = app.state.auth.session(request) if app.state.auth.enabled else None
             if not session:
                 return RedirectResponse("/login?error=" + quote("Cần đăng nhập trước khi liên kết Google."), status_code=302)
             link_user_id = session['user_id']
-        now = time.time()
-        for k in [k for k, v in google_states.items() if v['created'] + 600 < now]:
-            google_states.pop(k, None)
         state = secrets.token_urlsafe(32)
-        google_states[state] = {'created': now, 'next': _safe_next_path(next), 'link_user_id': link_user_id}
+        google_states[state] = {
+            'created': now,
+            'next': _safe_next_path(next),
+            'link_user_id': link_user_id,
+            'desktop_nonce': (desktop_nonce or "").strip()[:120],
+        }
         redirect_uri = _google_redirect_uri(request)
         auth_url = (
             "https://accounts.google.com/o/oauth2/v2/auth"
@@ -497,15 +573,22 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
 
     @app.get('/api/auth/google/callback')
     def google_login_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+        cookie_state = request.cookies.get('zm_oauth_state', '')
+        entry = google_states.pop(state, None)
+        desktop_nonce = entry.get('desktop_nonce', '') if entry else ''
+
         def fail(msg: str):
+            if desktop_nonce:
+                desktop_handoffs[desktop_nonce] = {'created': time.time(), 'error': msg}
+                resp = _desktop_oauth_html('Đăng nhập Google thất bại', msg, ok=False)
+                resp.delete_cookie('zm_oauth_state', path='/')
+                return resp
             resp = RedirectResponse(f"/login?error={quote(msg)}", status_code=302)
             resp.delete_cookie('zm_oauth_state', path='/')
             return resp
 
         if error:
             return fail(f"Google từ chối đăng nhập ({error}).")
-        cookie_state = request.cookies.get('zm_oauth_state', '')
-        entry = google_states.pop(state, None)
         if not state or not entry or not cookie_state or not hmac.compare_digest(state.encode(), cookie_state.encode()):
             return fail("Phiên xác thực Google không hợp lệ hoặc đã hết hạn.")
         if entry['created'] + 600 < time.time():
@@ -549,6 +632,11 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
                 )
             except (KeyError, ValueError) as exc:
                 return fail(str(exc))
+            if desktop_nonce:
+                desktop_handoffs[desktop_nonce] = {'created': time.time(), 'linked': True, 'error': ''}
+                resp = _desktop_oauth_html('Đã liên kết Google', f"Tài khoản đã được liên kết với {info.get('email', '')}.")
+                resp.delete_cookie('zm_oauth_state', path='/')
+                return resp
             resp = RedirectResponse(entry['next'], status_code=302)
             resp.delete_cookie('zm_oauth_state', path='/')
             return resp
@@ -560,6 +648,11 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             )
         except (PermissionError, ValueError) as exc:
             return fail(str(exc))
+        if desktop_nonce:
+            desktop_handoffs[desktop_nonce] = {'created': time.time(), 'token': token, 'error': ''}
+            resp = _desktop_oauth_html('Đăng nhập Google thành công', f"Đã đăng nhập với {info.get('email', '')}.")
+            resp.delete_cookie('zm_oauth_state', path='/')
+            return resp
         resp = RedirectResponse(entry['next'], status_code=302)
         resp.delete_cookie('zm_oauth_state', path='/')
         resp.set_cookie(app.state.auth.cookie, token, max_age=cookie_max_age(), secure=bool(app.state.auth.origin), httponly=True, samesite='lax', path='/')

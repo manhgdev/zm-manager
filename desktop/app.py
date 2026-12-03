@@ -114,6 +114,16 @@ class DesktopAPI:
         save_desktop_config(self.data_dir, cfg)
         return {"ok": True, "url": self.local_url}
 
+    def open_external(self, url: str) -> dict:
+        import webbrowser
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(str(url or "").strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("URL không hợp lệ.")
+        webbrowser.open(parsed.geturl())
+        return {"ok": True}
+
 
 def main() -> None:
     _handle_frozen_worker()

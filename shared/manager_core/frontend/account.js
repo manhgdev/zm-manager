@@ -125,7 +125,7 @@ function showLogin(message='',setup=false,register=false){
     ?button(t('Đã có tài khoản? Đăng nhập','Already have an account? Sign in'),'back-login','','text-button')
     :`<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">${allowRegistration?button(t('Đăng ký tài khoản mới','Create an account'),'show-register','','text-button'):'<span></span>'}${button(t('Quên mật khẩu?','Forgot password?'),'forgot-password','','text-button')}</div>`);
   const landingLink=`<a href="/landing-page/index.html" class="text-button" style="justify-content:center;padding-top:4px;border-top:1px solid #edf2ee">← ${t('Xem trang giới thiệu','Explore product overview')}</a>`;
-  const googleBtn=googleEnabled?`<a href="/api/auth/google/login?next=${encodeURIComponent(target.pathname)}" class="button" style="justify-content:center;gap:10px;width:100%"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-3l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1C3.3 21.3 7.3 24 12 24z"/><path fill="#FBBC05" d="M5.3 14.2c-.2-.7-.4-1.4-.4-2.2s.1-1.5.4-2.2V6.7H1.3C.5 8.3 0 10.1 0 12s.5 3.7 1.3 5.3l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.4.6 4.6 1.8l3.5-3.5C17.9 1.2 15.2 0 12 0 7.3 0 3.3 2.7 1.3 6.7l4 3.1c.9-2.9 3.6-5 6.7-5z"/></svg><span>${t('Đăng nhập bằng Google','Sign in with Google')}</span></a>`:'';
+  const googleBtn=googleEnabled?`<a id="google-login-btn" href="/api/auth/google/login?next=${encodeURIComponent(target.pathname)}" class="button" style="justify-content:center;gap:10px;width:100%"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-3l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1C3.3 21.3 7.3 24 12 24z"/><path fill="#FBBC05" d="M5.3 14.2c-.2-.7-.4-1.4-.4-2.2s.1-1.5.4-2.2V6.7H1.3C.5 8.3 0 10.1 0 12s.5 3.7 1.3 5.3l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.4.6 4.6 1.8l3.5-3.5C17.9 1.2 15.2 0 12 0 7.3 0 3.3 2.7 1.3 6.7l4 3.1c.9-2.9 3.6-5 6.7-5z"/></svg><span>${t('Đăng nhập bằng Google','Sign in with Google')}</span></a>`:'';
   const sessionNote=desktopMode?t('Phiên đăng nhập được giữ trên ứng dụng này.','Session stays signed in on this app.'):uiText("Phiên tự hết hạn sau 30 phút không hoạt động.");
   root.innerHTML=`<form id="login-form" data-setup="${setup}" data-register="${register}" class="login-card">${languagePicker()}<div class="brand"><span class="brandmark">m</span><span>MongoDB Manager</span></div><div class="eyebrow">${uiText("QUẢN TRỊ HỆ THỐNG")}</div><h1>${title}</h1><p>${sub}</p><label class="field"><span>Username</span><input name="username" autocomplete="username" required maxlength="80"></label><label class="field"><span>${uiText("Mật khẩu")}</span>${passwordControl('<input name="password" type="password" autocomplete="'+(isNew?'new-password':'current-password')+'" required maxlength="1000" '+(isNew?'minlength="6"':'')+'>')}</label>${isNew?field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password'):''}${register?field('email',t('Email (tùy chọn — để khôi phục mật khẩu)','Email (optional — for password reset)'),'','email'):''}<div id="login-error" role="alert">${message?esc(message):''}</div><button type="submit" class="button primary">${setup?t('Tạo tài khoản','Create account'):(register?uiText('Đăng ký'):uiText("Đăng nhập"))}</button>${googleBtn}<small>${isNew?t('Mật khẩu từ 6 ký tự.', 'Use at least 6 characters.'):sessionNote}</small>${switchLinks}${landingLink}</form>`;
 }
@@ -195,6 +195,29 @@ document.addEventListener('click',async event=>{
       const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
       target.textContent=dataLabel('Nhấn Ctrl+C hoặc ⌘C','Press Ctrl+C or ⌘C');
     }
+    return;
+  }
+  if(target.closest('#google-login-btn')&&window.pywebview?.api?.open_external){
+    event.preventDefault();
+    const err=$('#login-error');
+    const nonce=(crypto.randomUUID?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now());
+    const authUrl=location.origin+'/api/auth/google/login?desktop_nonce='+encodeURIComponent(nonce)+'&next='+encodeURIComponent(location.pathname);
+    if(err){err.style.color='#186b4b';err.textContent=dataLabel('Đang mở trình duyệt để đăng nhập Google… Hoàn tất trên trình duyệt rồi quay lại ứng dụng.','Opening browser for Google sign-in… Finish in your browser and return to the app.');}
+    try{
+      await window.pywebview.api.open_external(authUrl);
+      const started=Date.now();
+      const poll=async()=>{
+        if(Date.now()-started>180000){if(err){err.style.color='';err.textContent=dataLabel('Hết thời gian chờ đăng nhập Google.','Google sign-in timed out.');}return;}
+        try{
+          const res=await fetch('/api/auth/google/desktop-poll?nonce='+encodeURIComponent(nonce),{headers:{'X-MongoDB-Manager':'1'}});
+          const data=await res.json().catch(()=>({}));
+          if(data.status==='ok'){sessionStorage.removeItem('zm_workspace_user');finish();return;}
+          if(data.status==='error'||!res.ok){if(err){err.style.color='';err.textContent=data.detail||dataLabel('Đăng nhập Google thất bại.','Google sign-in failed.');}return;}
+        }catch{}
+        setTimeout(poll,1200);
+      };
+      setTimeout(poll,1200);
+    }catch(e){if(err){err.style.color='';err.textContent=e.message;}}
     return;
   }
   if(act==='recovery-help'){showRecoveryHelp();return;}

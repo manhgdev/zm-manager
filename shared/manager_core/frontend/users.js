@@ -264,7 +264,7 @@ window.zmIntegrationsPage = async function ({ container, csrfToken, auth, en = f
     const me = (usersState.users || []).find(u => u.id === auth?.user_id);
     const linkAction = me && me.google_linked
       ? `<span class="badge ok">${t('Đã liên kết: ', 'Linked: ')}${esc(me.email)}</span>`
-      : (g.enabled ? `<a href="/api/auth/google/login?link=1&next=${encodeURIComponent(location.pathname + location.hash)}" class="button small">${t('Liên kết tài khoản hiện tại với Google', 'Link current account with Google')}</a>` : '');
+      : (g.enabled ? `<a id="zm-google-link-btn" href="/api/auth/google/login?link=1&next=${encodeURIComponent(location.pathname + location.hash)}" class="button small">${t('Liên kết tài khoản hiện tại với Google', 'Link current account with Google')}</a>` : '');
 
     container.innerHTML = `
       ${error ? `<div class="callout error" style="margin-bottom:12px">${esc(error)}</div>` : ''}
@@ -347,6 +347,42 @@ window.zmIntegrationsPage = async function ({ container, csrfToken, auth, en = f
       navigator.clipboard?.writeText(callbackUrl);
       flashCopy(copyCbBtn, t('Đã chép ✓', 'Copied ✓'));
     };
+
+    const linkBtn = container.querySelector('#zm-google-link-btn');
+    if (linkBtn && window.pywebview?.api?.open_external) {
+      linkBtn.onclick = async ev => {
+        ev.preventDefault();
+        try {
+          const { ticket } = await req('/api/auth/google/desktop-ticket', 'POST', {});
+          const nonce = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now());
+          const url = location.origin + '/api/auth/google/login?link_ticket=' + encodeURIComponent(ticket) + '&desktop_nonce=' + encodeURIComponent(nonce);
+          await window.pywebview.api.open_external(url);
+          draw(t('Đang mở trình duyệt để liên kết Google…', 'Opening browser to link Google…'), '');
+          const started = Date.now();
+          const poll = async () => {
+            if (Date.now() - started > 180000) {
+              draw('', '', t('Hết thời gian chờ liên kết Google.', 'Google link timed out.'));
+              return;
+            }
+            const res = await fetch('/api/auth/google/desktop-poll?nonce=' + encodeURIComponent(nonce), { headers: { 'X-MongoDB-Manager': '1' } });
+            const data = await res.json().catch(() => ({}));
+            if (data.status === 'ok') {
+              usersState = await req('/api/users').catch(() => ({ users: [] }));
+              draw(t('Đã liên kết tài khoản Google.', 'Google account linked.'), '');
+              return;
+            }
+            if (data.status === 'error' || !res.ok) {
+              draw('', '', data.detail || t('Liên kết Google thất bại.', 'Google link failed.'));
+              return;
+            }
+            setTimeout(poll, 1200);
+          };
+          setTimeout(poll, 1200);
+        } catch (err) {
+          draw('', '', err.message);
+        }
+      };
+    }
 
     const gForm = container.querySelector('#zm-google-oauth-form');
     gForm.onsubmit = async ev => {
