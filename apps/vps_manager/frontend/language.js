@@ -188,6 +188,7 @@ function enhanceHostSelect(sel,opts={}){
   const levels=['auto','90','100','110','125','140','150','175','200','300','350'];
   const autoPct=()=>{
     const w=window.innerWidth||0;
+    if(w>=4400)return '350';
     if(w>=3840)return '300';
     if(w>=3000)return '200';
     if(w>=2400)return '175';

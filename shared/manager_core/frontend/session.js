@@ -78,15 +78,25 @@ window.zmStorageModal=async function({csrfToken,openModal,closeModal,onSwitched,
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const presets=info.presets||[];
   const presetHtml=presets.length?`<label class="field wide">${t('Chọn nhanh từ cụm MongoDB đã lưu','Quick pick from saved MongoDB cluster')}<select id="zm-st-preset"><option value="" selected>— ${t('Nhập chuỗi URI thủ công','Enter custom URI')} —</option>${presets.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.uri_masked)})</option>`).join('')}</select></label>`:'';
-  const activeLabel=info.backend==='mongodb'?'Cloud MongoDB ('+esc(info.database)+')':t('Cục bộ (chưa bật Cloud)','Local (Cloud not connected)');
+  const isAdmin=info.is_admin!==false;
+  const isCustom=Boolean(info.custom_storage);
+  const currentMode=isAdmin?(info.backend==='sqlite'?'sqlite':'mongodb'):(info.backend==='sqlite'?'sqlite':(isCustom?'custom':'system'));
+  const activeLabel=info.backend==='mongodb'
+    ?(isAdmin||isCustom?('Cloud MongoDB ('+esc(info.database)+')'):t('Cloud hệ thống (Mặc định)','System Cloud (Default)'))
+    :t('Cục bộ (SQLite)','Local (SQLite)');
+  const modeOptions=isAdmin
+    ?`<option value="mongodb" ${currentMode==='mongodb'?'selected':''}>${t('Cloud (MongoDB)','Cloud (MongoDB)')}</option>
+      <option value="sqlite" ${currentMode==='sqlite'?'selected':''}>${t('Cục bộ (SQLite)','Local (SQLite)')}</option>`
+    :`<option value="system" ${currentMode==='system'?'selected':''}>${t('Dữ liệu chung hệ thống (Cloud)','System Cloud (Default)')}</option>
+      <option value="custom" ${currentMode==='custom'?'selected':''}>${t('Tự dùng dữ liệu riêng (MongoDB Cloud)','Custom MongoDB Cloud')}</option>
+      <option value="sqlite" ${currentMode==='sqlite'?'selected':''}>${t('Cục bộ (SQLite)','Local (SQLite)')}</option>`;
   const bodyHtml=`<div class="callout neutral" style="margin-bottom:12px">
     <strong>${t('Đang dùng: ','Active: ')}${activeLabel}</strong><br>
     <small>Local: ${info.sqlite_count} ${t('bản ghi','records')}${info.mongo_count!=null?' · Cloud MongoDB: '+info.mongo_count+' '+t('bản ghi','records'):''}</small>
   </div>
   <div class="form-grid" id="zm-storage-fields">
-    <label class="field">${t('Chế độ lưu trữ','Storage mode')}<select name="backend" id="zm-st-backend">
-      <option value="mongodb" selected>${t('Cloud (MongoDB)','Cloud (MongoDB)')}</option>
-      <option value="sqlite">${t('Cục bộ (SQLite)','Local (SQLite)')}</option>
+    <label class="field">${t('Chế độ lưu trữ','Storage mode')}<select name="mode" id="zm-st-backend">
+      ${modeOptions}
     </select></label>
     <label class="field">${t('Áp dụng cho','Apply to')}<select name="scope" id="zm-st-scope">
       <option value="both" selected>${t('Cả 2 bên (MongoDB & VPS Manager)','Both apps (MongoDB & VPS Manager)')}</option>
@@ -97,7 +107,7 @@ window.zmStorageModal=async function({csrfToken,openModal,closeModal,onSwitched,
     <div class="form-grid" style="margin-top:12px">
       ${presetHtml}
       <label class="field wide">${t('Chuỗi kết nối MongoDB Cloud (URI)','Cloud MongoDB Connection URI')}<input name="uri" autocomplete="off" value="${esc(info.has_uri?(info.uri_masked||''):'')}" placeholder="mongodb://user:pass@host:27017/?authSource=admin"></label>
-      <label class="field wide">${t('Tên Database riêng','Database name')}<input name="database" value="${esc(info.database||'zm_manager')}" placeholder="zm_manager"><small>${t('MongoDB tự tạo database này (ví dụ zm_manager) tách biệt hoàn toàn với dữ liệu app của bạn.','MongoDB creates this database separately from your app databases.')}</small></label>
+      <label class="field wide">${t('Tên Database riêng','Database name')}<input name="database" value="${esc(info.database||(isAdmin?'zm_manager':''))}" placeholder="zm_manager"><small>${t('MongoDB tự tạo database này (ví dụ zm_manager) tách biệt hoàn toàn với dữ liệu app của bạn.','MongoDB creates this database separately from your app databases.')}</small></label>
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">
       <button type="button" class="button small" data-tone="info" id="zm-st-test">${t('Kiểm tra kết nối','Test connection')}</button>
@@ -112,13 +122,17 @@ window.zmStorageModal=async function({csrfToken,openModal,closeModal,onSwitched,
     const pid=rootEl.querySelector('#zm-st-preset')?.value||'';
     const rawUri=(fd.get('uri')||'').trim();
     const effectiveUri=(info.has_uri&&rawUri===(info.uri_masked||'').trim())?'':rawUri;
-    await req('/api/storage/switch',{backend:fd.get('backend'),scope:fd.get('scope')||'both',uri:effectiveUri,database:(fd.get('database')||'zm_manager').trim(),profile_id:pid,auto_sync:true});
+    const chosen=String(fd.get('mode')||currentMode);
+    const payload=isAdmin
+      ?{backend:chosen,scope:fd.get('scope')||'both',uri:effectiveUri,database:(fd.get('database')||'zm_manager').trim(),profile_id:pid,auto_sync:true}
+      :{mode:chosen,backend:chosen==='sqlite'?'sqlite':'mongodb',scope:fd.get('scope')||'both',uri:effectiveUri,database:(fd.get('database')||'zm_manager').trim(),profile_id:pid,auto_sync:true};
+    await req('/api/storage/switch',payload);
     closeModal();
     if(onSwitched)onSwitched();
   });
   const root=document.getElementById('modal');
   const out=root.querySelector('#zm-st-out'),uriInput=root.querySelector('[name=uri]'),presetSel=root.querySelector('#zm-st-preset'),backendSel=root.querySelector('#zm-st-backend'),mongoBox=root.querySelector('#zm-mongo-only');
-  const syncMongoBox=()=>{if(mongoBox)mongoBox.hidden=backendSel.value!=='mongodb';};
+  const syncMongoBox=()=>{if(mongoBox)mongoBox.hidden=!['mongodb','custom'].includes(backendSel.value);};
   backendSel.onchange=syncMongoBox;syncMongoBox();
   if(presetSel){
     const byId=new Map(presets.map(p=>[p.id,p]));

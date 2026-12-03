@@ -85,7 +85,8 @@ function enableCollectionResize(layout){
 
 function currentExplorerPosition(){
   const position=history.state?.dataExplorer;
-  return position?.profileId===profile()?.id && position.demo===demo ? position : null;
+  const pid=profile()?.id;
+  return position && pid && position.profileId===pid && position.demo===demo ? position : null;
 }
 
 async function openDataExplorer(database,position=null){

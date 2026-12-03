@@ -62,7 +62,22 @@ class WorkspaceRegistry:
         with self._lock:
             store = self._stores.get(key)
             if store is None:
-                store = Store(self.workspace_dir(key), app_name=self.app_name)
+                ws_dir = self.workspace_dir(key)
+                needs_cloud_default = key != "default" and not (ws_dir / "storage_config.json").exists()
+                root_store = self._stores.get("default") if needs_cloud_default else None
+                store = Store(ws_dir, app_name=self.app_name, workspace_id=key)
+                if needs_cloud_default:
+                    try:
+                        if root_store is None:
+                            root_store = Store(self.root_dir, app_name=self.app_name, workspace_id="default")
+                            self._stores["default"] = root_store
+                        eff = root_store._effective_cfg(root_store._read_config())
+                        uri = root_store._decrypt_uri(eff)
+                        if eff.get("backend") == "mongodb" and uri:
+                            base_db = (eff.get("database") or "zm_manager").strip() or "zm_manager"
+                            store.save_storage_config("mongodb", uri, base_db, scope="both")
+                    except Exception:
+                        pass
                 self._stores[key] = store
             return store
 

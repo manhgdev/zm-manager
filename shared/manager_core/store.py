@@ -147,12 +147,13 @@ class _SqliteBackend:
 class _MongoBackend:
     """Mongoose-style MongoDB document backend storing each `kind` as its own collection."""
 
-    def __init__(self, uri: str, database: str, cipher: Fernet, client=None, local_key_bytes: bytes = b""):
+    def __init__(self, uri: str, database: str, cipher: Fernet, client=None, local_key_bytes: bytes = b"", workspace_id: str = "default"):
         from pymongo import MongoClient
 
         self.uri = uri
         self.database_name = (database or "zm_manager").strip() or "zm_manager"
         self.cipher = cipher
+        self.workspace_id = workspace_id or "default"
         self._local_key_bytes = local_key_bytes
         self._cipher_synced = False
         self.client = client or MongoClient(uri, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000)
@@ -196,6 +197,18 @@ class _MongoBackend:
         except Exception:
             pass
 
+    def _scoped(self) -> bool:
+        return bool(self.workspace_id and self.workspace_id != "default")
+
+    def _doc_id(self, record_id: str) -> str:
+        return f"{self.workspace_id}:{record_id}" if self._scoped() else record_id
+
+    def _ws_filter(self, extra: dict | None = None) -> dict:
+        flt = {"_ws": self.workspace_id} if self._scoped() else {"_ws": {"$exists": False}}
+        if extra:
+            flt.update(extra)
+        return flt
+
     def _col(self, kind: str):
         return self.db[_collection_name(kind)]
 
@@ -203,36 +216,41 @@ class _MongoBackend:
         self._ensure_cipher()
         clean = json.loads(json.dumps(dict(value, id=record_id), ensure_ascii=False, default=str))
         encrypted = _encrypt_secrets(clean, self.cipher)
-        encrypted["_id"] = record_id
+        encrypted["_id"] = self._doc_id(record_id)
         encrypted["_kind"] = kind
+        if self._scoped():
+            encrypted["_ws"] = self.workspace_id
         return encrypted
 
     def _decode_doc(self, doc: dict) -> dict:
         self._ensure_cipher()
-        out = {k: v for k, v in doc.items() if k not in ("_id", "_kind")}
+        out = {k: v for k, v in doc.items() if k not in ("_id", "_kind", "_ws")}
         return _decrypt_secrets(out, self.cipher)
 
     def list_kinds(self):
         kinds = []
+        flt = self._ws_filter()
         for name in self.db.list_collection_names():
             if name.startswith("system.") or name in {"_zm_probe", "_zm_meta"}:
                 continue
-            sample = self.db[name].find_one({}, {"_kind": 1})
-            kinds.append(sample["_kind"] if sample and "_kind" in sample else name)
+            sample = self.db[name].find_one(flt, {"_kind": 1})
+            if sample:
+                kinds.append(sample["_kind"] if "_kind" in sample else name)
         return kinds
 
     def count_all(self):
         total = 0
+        flt = self._ws_filter()
         for name in self.db.list_collection_names():
             if name.startswith("system.") or name in {"_zm_probe", "_zm_meta"}:
                 continue
-            total += self.db[name].count_documents({})
+            total += self.db[name].count_documents(flt)
         return total
 
     def save(self, kind, value, record_id=None):
         record_id = record_id or uuid4().hex
         doc = self._prepare_doc(kind, value, record_id)
-        self._col(kind).replace_one({"_id": record_id}, doc, upsert=True)
+        self._col(kind).replace_one({"_id": self._doc_id(record_id)}, doc, upsert=True)
         self._invalidate(kind)
         return dict(value, id=record_id)
 
@@ -242,7 +260,7 @@ class _MongoBackend:
             cached = self._all_cache.get(kind)
             if cached and cached[0] > now:
                 return [dict(item) for item in cached[1]]
-        docs = [self._decode_doc(d) for d in self._col(kind).find({})]
+        docs = [self._decode_doc(d) for d in self._col(kind).find(self._ws_filter())]
         with self._cache_lock:
             self._all_cache[kind] = (time.monotonic() + 8.0, docs)
             for item in docs:
@@ -258,7 +276,7 @@ class _MongoBackend:
         for kind, value, record_id in records:
             record_id = record_id or uuid4().hex
             doc = self._prepare_doc(kind, value, record_id)
-            grouped.setdefault(kind, []).append(ReplaceOne({"_id": record_id}, doc, upsert=True))
+            grouped.setdefault(kind, []).append(ReplaceOne({"_id": self._doc_id(record_id)}, doc, upsert=True))
             saved.append(dict(value, id=record_id))
         for kind, ops in grouped.items():
             if ops:
@@ -272,7 +290,7 @@ class _MongoBackend:
             cached = self._item_cache.get((kind, record_id))
             if cached and cached[0] > now:
                 return dict(cached[1])
-        doc = self._col(kind).find_one({"_id": record_id})
+        doc = self._col(kind).find_one(self._ws_filter({"_id": self._doc_id(record_id)}))
         if not doc:
             raise KeyError("Không tìm thấy hồ sơ hoặc tác vụ.")
         decoded = self._decode_doc(doc)
@@ -281,11 +299,12 @@ class _MongoBackend:
         return dict(decoded)
 
     def delete(self, kind, record_id, expected=None):
+        flt = self._ws_filter({"_id": self._doc_id(record_id)})
         if expected is not None:
-            doc = self._col(kind).find_one({"_id": record_id})
+            doc = self._col(kind).find_one(flt)
             if not doc or self._decode_doc(doc) != expected:
                 return False
-        res = self._col(kind).delete_one({"_id": record_id})
+        res = self._col(kind).delete_one(flt)
         self._invalidate(kind)
         if kind == "profiles":
             self.db[_collection_name("user-passwords:" + record_id)].drop()
@@ -422,8 +441,9 @@ def migrate_store(source, target) -> dict:
 
 
 class Store:
-    def __init__(self, directory, app_name: str = "shared"):
+    def __init__(self, directory, app_name: str = "shared", workspace_id: str = "default"):
         self.app_name = app_name
+        self.workspace_id = workspace_id or "default"
         self.directory = Path(directory).expanduser().resolve()
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(self.directory, 0o700)
@@ -484,7 +504,7 @@ class Store:
                 self._mongo = None
             uri = self._decrypt_uri(cfg)
             if cfg.get("backend") == "mongodb" and uri:
-                self._mongo = _MongoBackend(uri, cfg.get("database") or "zm_manager", self.cipher, local_key_bytes=self.key_bytes)
+                self._mongo = _MongoBackend(uri, cfg.get("database") or "zm_manager", self.cipher, local_key_bytes=self.key_bytes, workspace_id=self.workspace_id)
                 self._active = self._mongo
                 self._backend_name = "mongodb"
             else:

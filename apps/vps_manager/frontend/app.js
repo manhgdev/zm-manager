@@ -1084,7 +1084,14 @@ function resetTopNavClick(href){
   }
 }
 function toggleMenu(open){document.body.classList.toggle('nav-open',open);$('#menu').setAttribute('aria-expanded',String(open));}
-$('#menu').onclick=()=>toggleMenu(true);
+$('#menu').onclick=()=>{
+  if(desktopMenu.matches){
+    localStorage.setItem('vps-sidebar-collapsed',document.body.classList.contains('sidebar-hidden')?'0':'1');
+    syncSidebar();
+    return;
+  }
+  toggleMenu(true);
+};
 $('#navigation').onclick=e=>{
   const a=e.target.closest('a');
   if(!a)return;
@@ -1102,10 +1109,17 @@ function syncSidebar(){
   const collapsed=desktopMenu.matches&&localStorage.getItem('vps-sidebar-collapsed')==='1';
   document.body.classList.toggle('sidebar-hidden',collapsed);
   const toggle=$('#close-menu');
+  const menuBtn=$('#menu');
   toggle.textContent=collapsed?'»':'«';
   toggle.setAttribute('aria-expanded',String(!collapsed));
   const label=desktopMenu.matches?(collapsed?(vpsEnglish?'Expand menu':'Mở rộng menu'):(vpsEnglish?'Collapse menu':'Thu gọn menu')):(vpsEnglish?'Close menu':'Đóng menu');
   toggle.title=label;toggle.setAttribute('aria-label',label);
+  if(menuBtn){
+    menuBtn.textContent=desktopMenu.matches?(collapsed?'»':'«'):'☰';
+    menuBtn.setAttribute('aria-expanded',String(desktopMenu.matches?!collapsed:document.body.classList.contains('nav-open')));
+    menuBtn.title=desktopMenu.matches?label:(vpsEnglish?'Open menu':'Mở menu');
+    menuBtn.setAttribute('aria-label',menuBtn.title);
+  }
   for(const link of $('#navigation').querySelectorAll('a')){
     const text=link.querySelector('span').textContent;
     link.title=vpsEnglish?(englishLabels[text]||text):text;
@@ -1163,7 +1177,7 @@ async function start(){
  banner.textContent=vpsEnglish?'Sample data · VPS actions are simulated.':'Dữ liệu minh họa · Các thao tác xem thử không thay đổi VPS.';
  const linksPromise=api('manager-links').catch(()=>({mongo:'/mongodb/'}));
  await loadHosts(new URLSearchParams(location.search).get('machine'));
- linksPromise.then(links=>{const url=new URL(links.mongo||'/mongodb/',location.href);url.hash=sessionStorage.getItem('zm-mongo-route')||'';$('#mongo').href=$('#mobile-mongo').href=url;});
+ linksPromise.then(links=>{const url=new URL(links.mongo||'/mongodb/',location.href);url.hash=sessionStorage.getItem('zm-mongo-route')||'';if($('#mongo'))$('#mongo').href=url;});
  resumeActiveJobs();
 }
 $('#language').value=vpsEnglish?'en':'vi';
@@ -1379,7 +1393,7 @@ async function settingsPageVps(view,rev){
   const vpsPanel=hasHost?('<article class="vps-box" id="settings-vps-box" style="margin-bottom:12px"><header class="vps-machine"><div><h2>'+escapeHTML(hostName)+'</h2><p>'+escapeHTML(hostMeta)+'</p></div><button type="button" class="button small" data-tone="configure" id="settings-account">'+ico('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>')+' '+vt('Tài khoản & SSH','Account & SSH')+'</button></header><form class="hostname-form"><label>'+vt('Hostname mới','New hostname')+'<input name="hostname" required maxlength="63" placeholder="web-01" autocomplete="off" autocapitalize="none" spellcheck="false"></label><button type="submit" class="button small" data-tone="configure">'+ico('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>')+' '+vt('Đổi hostname','Change hostname')+'</button><output class="hostname-status" aria-live="polite"></output></form></article>'):'';
   view.innerHTML=vpsPanel
     +'<section class="panel"><div class="panel-head"><div><h2>'+vt('Lưu trữ dữ liệu ứng dụng (SQLite / MongoDB)','App Data Storage (SQLite / MongoDB)')+'</h2><p>'+vt('Chọn lưu toàn bộ danh sách VPS, tác vụ, tài khoản OCI vào SQLite cục bộ hoặc một database MongoDB riêng biệt.','Choose to store VPS records, jobs and OCI accounts in local SQLite or a dedicated MongoDB database.')+'</p></div><div class="actions"><button type="button" class="button small" data-tone="create" id="vps-open-storage">'+ico('<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/>')+' '+vt('Cấu hình lưu trữ','Configure storage')+'</button></div></div>'
-    +'<div class="panel-body"><div class="key-value"><span>'+vt('Chế độ đang dùng','Active backend')+'</span><strong>'+(info.backend==='mongodb'?'MongoDB ('+escapeHTML(info.database)+')':'SQLite (manager.sqlite3)')+'</strong></div>'
+    +'<div class="panel-body"><div class="key-value"><span>'+vt('Chế độ đang dùng','Active backend')+'</span><strong>'+(info.backend==='mongodb'?(info.database?'MongoDB ('+escapeHTML(info.database)+')':vt('Cloud hệ thống (Mặc định)','System Cloud (Default)')):'SQLite (manager.sqlite3)')+'</strong></div>'
     +'<div class="key-value"><span>'+vt('Số bản ghi SQLite','SQLite records')+'</span><strong>'+info.sqlite_count+'</strong></div>'
     +(info.mongo_count!=null?'<div class="key-value"><span>'+vt('Số bản ghi MongoDB','MongoDB records')+'</span><strong>'+info.mongo_count+'</strong></div>':'')
     +(info.uri_masked?'<div class="key-value"><span>MongoDB URI</span><strong class="mono">'+escapeHTML(info.uri_masked)+'</strong></div>':'')

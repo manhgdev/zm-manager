@@ -218,7 +218,7 @@ def main() -> None:
         "select:not([multiple])::picker-icon{display:none!important}"
         ".cluster-picker select{background-color:transparent!important;background-position:right 2px center!important;padding-right:18px!important}"
         ".language-picker{padding:0 22px 0 8px;height:28px;line-height:normal;font-size:11px}"
-        ".term-tpl-select{background-color:#21262d!important;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%23c9d1d9' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")!important;background-position:right 6px center!important;padding-right:20px!important}"
+        ".term-shell:not([data-theme=light]):not([data-theme=solarized-light]) .term-tpl-select{background-color:#21262d!important;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%23c9d1d9' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")!important;padding-right:20px!important}"
         "input[type=search]{-webkit-appearance:none;appearance:none}"
     )
 

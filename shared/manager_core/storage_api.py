@@ -35,7 +35,8 @@ class StorageTestRequest(BaseModel):
 
 
 class StorageSwitchRequest(BaseModel):
-    backend: Literal["sqlite", "mongodb"]
+    backend: Literal["sqlite", "mongodb"] = "mongodb"
+    mode: Literal["system", "custom", "sqlite"] | None = None
     uri: str = Field(default="", max_length=2048)
     database: str = Field(default="zm_manager", max_length=128)
     profile_id: str = Field(default="", max_length=64)
@@ -63,6 +64,11 @@ def register_storage_routes(app):
     def get_storage_config(request: Request):
         store = current_store(request)
         info = store.storage_info()
+        session = getattr(request.state, "session", None)
+        is_admin = (not app.state.auth.enabled) or bool(session and session.get("role") == "admin")
+        raw_cfg = store._read_config()
+        eff_cfg = store._effective_cfg(raw_cfg)
+        custom_storage = bool(eff_cfg.get("custom", False))
         presets = []
         for p in store.all("profiles"):
             try:
@@ -76,6 +82,12 @@ def register_storage_routes(app):
             except Exception:
                 continue
         info["presets"] = presets
+        info["is_admin"] = is_admin
+        info["custom_storage"] = custom_storage
+        if not is_admin and not custom_storage:
+            info["database"] = ""
+            info["uri_masked"] = ""
+            info["has_uri"] = False
         return info
 
     @app.post("/api/storage/test")
@@ -112,7 +124,24 @@ def register_storage_routes(app):
     @app.post("/api/storage/switch")
     def switch_storage(body: StorageSwitchRequest, request: Request):
         store = current_store(request)
-        if body.backend == "mongodb":
+        session = getattr(request.state, "session", None)
+        is_admin = (not app.state.auth.enabled) or bool(session and session.get("role") == "admin")
+        if body.mode == "system":
+            if store.config_path.exists():
+                store.config_path.unlink()
+            root_store = app.state.store.get_store("default") if hasattr(app.state.store, "get_store") else None
+            if root_store is not None and root_store is not store:
+                eff = root_store._effective_cfg(root_store._read_config())
+                uri = root_store._decrypt_uri(eff)
+                if eff.get("backend") == "mongodb" and uri:
+                    base_db = (eff.get("database") or "zm_manager").strip() or "zm_manager"
+                    store.save_storage_config("mongodb", uri, base_db, scope="both")
+                    return get_storage_config(request)
+            store.reload()
+            return get_storage_config(request)
+
+        backend = "sqlite" if body.mode == "sqlite" else ("mongodb" if body.mode == "custom" else body.backend)
+        if backend == "mongodb":
             try:
                 uri = resolve_uri(store, body.uri, body.profile_id)
                 mb = store.get_mongo_backend(uri, body.database)
@@ -123,6 +152,13 @@ def register_storage_routes(app):
                 finally:
                     mb.close()
                 store.save_storage_config("mongodb", mb.uri, body.database, scope=body.scope)
+                if not is_admin or body.mode == "custom":
+                    cfg = store._read_config()
+                    cfg["custom"] = True
+                    for app_cfg in (cfg.get("apps") or {}).values():
+                        if isinstance(app_cfg, dict):
+                            app_cfg["custom"] = True
+                    store._write_config(cfg)
             except Exception as exc:
                 raise HTTPException(422, str(exc)) from None
         else:
@@ -136,4 +172,4 @@ def register_storage_routes(app):
                 except Exception:
                     pass
             store.save_storage_config("sqlite", "", body.database, scope=body.scope)
-        return store.storage_info()
+        return get_storage_config(request)

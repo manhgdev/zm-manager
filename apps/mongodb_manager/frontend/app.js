@@ -226,7 +226,7 @@ document.body.classList.toggle('sidebar-hidden',localStorage.getItem('mongo-side
 function syncSidebarToggle(){
   const open=narrowSidebar.matches?document.body.classList.contains('nav-open'):!document.body.classList.contains('sidebar-hidden');
   for(const toggle of document.querySelectorAll('[data-act="sidebar"]')){
-    toggle.textContent=open?'«':toggle.classList.contains('panel-bottom-toggle')?'»':'☰';
+    toggle.textContent=open?'«':(!narrowSidebar.matches||toggle.classList.contains('panel-bottom-toggle'))?'»':'☰';
     toggle.setAttribute('aria-expanded',String(open));
     toggle.title=toggle.ariaLabel=open?uiText("Thu gọn menu"):uiText("Mở menu");
   }

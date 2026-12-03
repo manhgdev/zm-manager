@@ -55,6 +55,7 @@
 
     const autoPct = () => {
       const w = window.innerWidth || 0;
+      if (w >= 4400) return '350';
       if (w >= 3840) return '300';
       if (w >= 3000) return '200';
       if (w >= 2400) return '175';
