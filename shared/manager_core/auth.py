@@ -90,6 +90,8 @@ def public_user(user: dict) -> dict:
         "workspace_id": user.get("workspace_id", "default"),
         "created_at": user.get("created_at", ""),
         "created_by": user.get("created_by", ""),
+        "email": user.get("email", ""),
+        "google_linked": bool(user.get("google_sub")),
     }
 
 
@@ -290,6 +292,34 @@ class Auth:
                 }
                 self.store.save('users', user, user['id'])
             return self._issue_session(user, now)
+
+    def link_google_account(self, user_id: str, sub: str, email: str) -> dict:
+        clean_sub = (sub or '').strip()
+        clean_email = (email or '').strip().lower()
+        if not clean_sub or not clean_email:
+            raise ValueError('Thiếu thông tin email hoặc định danh Google.')
+        with self.lock:
+            users = self.store.all('users')
+            target = next((u for u in users if u.get('id') == user_id), None)
+            if target is None:
+                raise KeyError('Không tìm thấy tài khoản để liên kết.')
+            conflict = next((u for u in users if u.get('id') != user_id and u.get('google_sub') == clean_sub), None)
+            if conflict is not None:
+                raise ValueError(f"Tài khoản Google {clean_email} đã được liên kết với '{conflict.get('username')}'.")
+            target['google_sub'] = clean_sub
+            target['email'] = clean_email
+            self.store.save('users', target, target['id'])
+            return public_user(target)
+
+    def unlink_google_account(self, user_id: str) -> dict:
+        with self.lock:
+            target = self.get_user(user_id)
+            if target is None:
+                raise KeyError('Không tìm thấy tài khoản.')
+            target['google_sub'] = ''
+            target['email'] = ''
+            self.store.save('users', target, target['id'])
+            return public_user(target)
 
     def user_version(self, user: dict) -> str:
         payload = {

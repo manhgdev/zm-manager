@@ -1,4 +1,6 @@
 import hmac
+import secrets
+import time
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlsplit
@@ -209,7 +211,15 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
                 "/landing-page/previews/",
             )
         ) or path in {"/landing-page/landing.css", "/landing-page/landing.js"}
-        is_seo_or_meta = path in {"/robots.txt", "/sitemap.xml", "/manifest.webmanifest", "/vps/manifest.webmanifest", "/favicon.ico"}
+        is_seo_or_meta = path in {
+            "/robots.txt",
+            "/sitemap.xml",
+            "/manifest.webmanifest",
+            "/vps/manifest.webmanifest",
+            "/favicon.ico",
+            "/favicon.svg",
+            "/vps/favicon.svg",
+        }
         is_html_page = path in {"/", "/vps", "/vps/", "/login", "/landing-page/index.html"}
         if is_static:
             if request.query_params.get("v") or path.startswith("/vps/static/vendor/"):
@@ -357,7 +367,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         for u in auth.users():
             if role == 'admin' or u.get('role') == 'user' or u['id'] == session['user_id']:
                 visible.append(public_user(u))
-        return {'users': visible, 'allow_registration': auth.allow_registration}
+        return {'users': visible, 'allow_registration': auth.allow_registration, 'google_enabled': auth.google_config()['enabled']}
 
     @app.post('/api/users')
     def create_user_route(body: UserCreateRequest, request: Request):
@@ -423,18 +433,26 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
 
     def _safe_next_path(raw: str | None) -> str:
         value = (raw or "").strip()
-        return value if value in {"/", "/vps/"} else "/"
+        if value == "/" or value.startswith("/#") or value == "/vps/" or value.startswith("/vps/#"):
+            return value
+        return "/"
 
     @app.get('/api/auth/google/login')
-    def google_login_start(request: Request, next: str = "/"):
+    def google_login_start(request: Request, next: str = "/", link: bool = False):
         cfg = app.state.auth.google_config()
         if not cfg['enabled']:
             return RedirectResponse(f"/login?error={quote('Đăng nhập Google chưa được cấu hình.')}", status_code=302)
+        link_user_id = ""
+        if link:
+            session = app.state.auth.session(request) if app.state.auth.enabled else None
+            if not session:
+                return RedirectResponse("/login?error=" + quote("Cần đăng nhập trước khi liên kết Google."), status_code=302)
+            link_user_id = session['user_id']
         now = time.time()
         for k in [k for k, v in google_states.items() if v['created'] + 600 < now]:
             google_states.pop(k, None)
         state = secrets.token_urlsafe(32)
-        google_states[state] = {'created': now, 'next': _safe_next_path(next)}
+        google_states[state] = {'created': now, 'next': _safe_next_path(next), 'link_user_id': link_user_id}
         redirect_uri = _google_redirect_uri(request)
         auth_url = (
             "https://accounts.google.com/o/oauth2/v2/auth"
@@ -494,6 +512,18 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             return fail("Lỗi kết nối tới máy chủ Google OAuth.")
         if not info.get("email") or not info.get("email_verified"):
             return fail("Tài khoản Google chưa xác minh email.")
+        if entry.get('link_user_id'):
+            try:
+                app.state.auth.link_google_account(
+                    entry['link_user_id'],
+                    info.get("sub", ""),
+                    info.get("email", ""),
+                )
+            except (KeyError, ValueError) as exc:
+                return fail(str(exc))
+            resp = RedirectResponse(entry['next'], status_code=302)
+            resp.delete_cookie('zm_oauth_state', path='/')
+            return resp
         try:
             token, _session = app.state.auth.login_with_google(
                 info.get("sub", ""),
@@ -507,6 +537,13 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         resp.set_cookie(app.state.auth.cookie, token, max_age=cookie_max_age(), secure=bool(app.state.auth.origin), httponly=True, samesite='lax', path='/')
         return resp
 
+    @app.post('/api/auth/google/unlink')
+    def google_unlink(request: Request):
+        session = request.state.session
+        if not session:
+            raise HTTPException(401, 'Cần đăng nhập để tiếp tục.')
+        return {'user': app.state.auth.unlink_google_account(session['user_id'])}
+
     @app.get('/api/auth/settings')
     def get_auth_settings(request: Request):
         session = request.state.session
@@ -518,6 +555,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             'google': {
                 'enabled': cfg['enabled'],
                 'client_id': cfg['client_id'],
+                'client_secret': cfg['client_secret'],
                 'has_secret': bool(cfg['client_secret']),
                 'allowed_emails': cfg['allowed_emails'],
                 'from_env': cfg['from_env'],
@@ -542,6 +580,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             'google': {
                 'enabled': cfg['enabled'],
                 'client_id': cfg['client_id'],
+                'client_secret': cfg['client_secret'],
                 'has_secret': bool(cfg['client_secret']),
                 'allowed_emails': cfg['allowed_emails'],
                 'from_env': cfg['from_env'],

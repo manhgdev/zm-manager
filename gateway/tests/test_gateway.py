@@ -93,7 +93,13 @@ def test_seo_metadata_and_fast_cache_headers(tmp_path):
             assert m.json()["start_url"] in {"/", "/vps/"}
             assert m.headers["cache-control"] == "public, max-age=3600"
 
-        assert client.get("/favicon.ico").status_code == 200
+        for icon_path in ("/favicon.ico", "/favicon.svg", "/vps/favicon.svg"):
+            icon = client.get(icon_path)
+            assert icon.status_code == 200
+            assert "image/svg+xml" in icon.headers["content-type"]
+            assert icon.headers["cache-control"] == "public, max-age=3600"
+            assert "<svg" in icon.text
+            assert "%23" not in icon.text
 
         mongo_html = client.get("/")
         assert mongo_html.status_code == 200

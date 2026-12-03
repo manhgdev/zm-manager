@@ -14,9 +14,31 @@ _HTML_CACHE: dict[Path, tuple[int, str]] = {}
 _VERSION_CACHE: dict[tuple[Path, ...], tuple[int, str]] = {}
 
 _FAVICON_SVG = (
-    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'>"
-    "<rect width='40' height='40' rx='12' fill='%23166045'/>"
-    "<path d='M20 7C8 18 13 29 20 32C28 27 31 18 20 7Z' fill='%23c9f97e'/>"
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
+    "<defs>"
+    "<linearGradient id='bg' x1='0' y1='0' x2='1' y2='1'>"
+    "<stop offset='0%' stop-color='#0b3d2b'/>"
+    "<stop offset='100%' stop-color='#186b4b'/>"
+    "</linearGradient>"
+    "</defs>"
+    "<rect x='2' y='2' width='60' height='60' rx='16' fill='url(#bg)' stroke='#34a87a' stroke-opacity='0.35' stroke-width='2'/>"
+    "<path d='M32 11C21 21 18 33 24 43C27 47 30 49 32 50C34 49 37 47 40 43C46 33 43 21 32 11Z' fill='#a8ef7a'/>"
+    "<path d='M32 11C21 21 18 33 24 43C27 47 30 49 32 50V11Z' fill='#e6f9c8'/>"
+    "<path d='M32 22V53' stroke='#0d4430' stroke-width='3.2' stroke-linecap='round'/>"
+    "</svg>"
+)
+
+_VPS_FAVICON_SVG = (
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
+    "<defs>"
+    "<linearGradient id='bg' x1='0' y1='0' x2='1' y2='1'>"
+    "<stop offset='0%' stop-color='#0b3d2b'/>"
+    "<stop offset='100%' stop-color='#186b4b'/>"
+    "</linearGradient>"
+    "</defs>"
+    "<rect x='2' y='2' width='60' height='60' rx='16' fill='url(#bg)' stroke='#34a87a' stroke-opacity='0.35' stroke-width='2'/>"
+    "<path d='M18 22L29 32L18 42' fill='none' stroke='#e6f9c8' stroke-width='5.5' stroke-linecap='round' stroke-linejoin='round'/>"
+    "<path d='M34 42H46' fill='none' stroke='#7ee787' stroke-width='5.5' stroke-linecap='round'/>"
     "</svg>"
 )
 
@@ -143,6 +165,7 @@ def register_seo_routes(app) -> None:
                 "background_color": "#f6f8f7",
                 "theme_color": "#166045",
                 "lang": "vi",
+                "icons": [{"src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml"}],
             },
             media_type="application/manifest+json",
         )
@@ -160,10 +183,16 @@ def register_seo_routes(app) -> None:
                 "background_color": "#f6f8f7",
                 "theme_color": "#186b4b",
                 "lang": "vi",
+                "icons": [{"src": "/vps/favicon.svg", "sizes": "any", "type": "image/svg+xml"}],
             },
             media_type="application/manifest+json",
         )
 
     @app.get("/favicon.ico")
+    @app.get("/favicon.svg")
     def favicon():
         return Response(content=_FAVICON_SVG, media_type="image/svg+xml")
+
+    @app.get("/vps/favicon.svg")
+    def vps_favicon():
+        return Response(content=_VPS_FAVICON_SVG, media_type="image/svg+xml")

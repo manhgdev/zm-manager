@@ -78,35 +78,35 @@ window.zmStorageModal=async function({csrfToken,openModal,closeModal,onSwitched,
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const presets=info.presets||[];
   const presetHtml=presets.length?`<label class="field wide">${t('Chọn nhanh từ cụm MongoDB đã lưu','Quick pick from saved MongoDB cluster')}<select id="zm-st-preset"><option value="" selected>— ${t('Nhập chuỗi URI thủ công','Enter custom URI')} —</option>${presets.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.uri_masked)})</option>`).join('')}</select></label>`:'';
-  const activeLabel=info.backend==='mongodb'?'MongoDB ('+esc(info.database)+')':'SQLite (manager.sqlite3)';
+  const activeLabel=info.backend==='mongodb'?'Cloud MongoDB ('+esc(info.database)+')':t('Cục bộ (chưa bật Cloud)','Local (Cloud not connected)');
   const bodyHtml=`<div class="callout neutral" style="margin-bottom:12px">
     <strong>${t('Đang dùng: ','Active: ')}${activeLabel}</strong><br>
-    <small>SQLite: ${info.sqlite_count} ${t('bản ghi','records')}${info.mongo_count!=null?' · MongoDB: '+info.mongo_count+' '+t('bản ghi','records'):''}</small>
+    <small>Local: ${info.sqlite_count} ${t('bản ghi','records')}${info.mongo_count!=null?' · Cloud MongoDB: '+info.mongo_count+' '+t('bản ghi','records'):''}</small>
   </div>
   <div class="form-grid" id="zm-storage-fields">
-    <label class="field">${t('Chế độ lưu trữ','Storage backend')}<select name="backend" id="zm-st-backend">
-      <option value="sqlite"${info.backend==='sqlite'?' selected':''}>${t('SQLite cục bộ','Local SQLite')}</option>
-      <option value="mongodb"${info.backend==='mongodb'?' selected':''}>${t('MongoDB riêng','Dedicated MongoDB')}</option>
+    <label class="field">${t('Chế độ lưu trữ','Storage mode')}<select name="backend" id="zm-st-backend">
+      <option value="mongodb" selected>${t('Cloud (MongoDB)','Cloud (MongoDB)')}</option>
+      <option value="sqlite">${t('Cục bộ (SQLite)','Local (SQLite)')}</option>
     </select></label>
     <label class="field">${t('Áp dụng cho','Apply to')}<select name="scope" id="zm-st-scope">
       <option value="both" selected>${t('Cả 2 bên (MongoDB & VPS Manager)','Both apps (MongoDB & VPS Manager)')}</option>
       <option value="single">${t('Chỉ trang hiện tại','Current app only')}</option>
     </select></label>
   </div>
-  <div id="zm-mongo-only"${info.backend==='mongodb'?'':' hidden'}>
+  <div id="zm-mongo-only">
     <div class="form-grid" style="margin-top:12px">
       ${presetHtml}
-      <label class="field wide">${t('Chuỗi kết nối MongoDB (URI)','MongoDB Connection URI')}<input name="uri" autocomplete="off" value="${esc(info.has_uri?(info.uri_masked||''):'')}" placeholder="mongodb://user:pass@host:27017/?authSource=admin"></label>
+      <label class="field wide">${t('Chuỗi kết nối MongoDB Cloud (URI)','Cloud MongoDB Connection URI')}<input name="uri" autocomplete="off" value="${esc(info.has_uri?(info.uri_masked||''):'')}" placeholder="mongodb://user:pass@host:27017/?authSource=admin"></label>
       <label class="field wide">${t('Tên Database riêng','Database name')}<input name="database" value="${esc(info.database||'zm_manager')}" placeholder="zm_manager"><small>${t('MongoDB tự tạo database này (ví dụ zm_manager) tách biệt hoàn toàn với dữ liệu app của bạn.','MongoDB creates this database separately from your app databases.')}</small></label>
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">
       <button type="button" class="button small" data-tone="info" id="zm-st-test">${t('Kiểm tra kết nối','Test connection')}</button>
-      <button type="button" class="button small" data-tone="create" id="zm-st-s2m">${t('Đồng bộ SQLite → MongoDB','Sync SQLite → MongoDB')}</button>
-      <button type="button" class="button small" data-tone="configure" id="zm-st-m2s">${t('Đồng bộ MongoDB → SQLite','Sync MongoDB → SQLite')}</button>
+      <button type="button" class="button small" data-tone="create" id="zm-st-s2m">${t('Đồng bộ lên Cloud (MongoDB)','Sync to Cloud (MongoDB)')}</button>
+      <button type="button" class="button small" data-tone="configure" id="zm-st-m2s">${t('Tải từ Cloud về máy','Pull from Cloud to Local')}</button>
     </div>
   </div>
   <output id="zm-st-out" style="display:block;margin-top:10px;font-size:12px"></output>`;
-  openModal(t('Lưu trữ dữ liệu ứng dụng (SQLite / MongoDB)','App Data Storage (SQLite / MongoDB)'),bodyHtml,async formEl=>{
+  openModal(t('Lưu trữ dữ liệu Cloud (MongoDB)','Cloud Data Storage (MongoDB)'),bodyHtml,async formEl=>{
     const fd=formEl instanceof FormData?formEl:new FormData(formEl);
     const rootEl=document.getElementById('modal');
     const pid=rootEl.querySelector('#zm-st-preset')?.value||'';
