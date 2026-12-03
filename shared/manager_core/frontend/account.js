@@ -176,6 +176,31 @@ document.addEventListener('change',e=>{
   if(e.target.matches('[data-language]')){localStorage.setItem('mongo-manager-language',e.target.value);location.reload();}
 });
 document.addEventListener('click',async event=>{
+  const gBtn=event.target.closest('#google-login-btn');
+  if(gBtn&&window.pywebview?.api?.open_external){
+    event.preventDefault();
+    const err=$('#login-error');
+    const nonce=(crypto.randomUUID?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now());
+    const authUrl=location.origin+'/api/auth/google/login?desktop_nonce='+encodeURIComponent(nonce)+'&next='+encodeURIComponent(location.pathname);
+    try{
+      const opened=await window.pywebview.api.open_external(authUrl);
+      if(!opened||opened.ok===false){location.href=gBtn.href;return;}
+      if(err){err.style.color='#186b4b';err.textContent=dataLabel('Đang mở trình duyệt để đăng nhập Google… Hoàn tất trên trình duyệt rồi quay lại ứng dụng.','Opening browser for Google sign-in… Finish in your browser and return to the app.');}
+      const started=Date.now();
+      const poll=async()=>{
+        if(Date.now()-started>180000){if(err){err.style.color='';err.textContent=dataLabel('Hết thời gian chờ đăng nhập Google.','Google sign-in timed out.');}return;}
+        try{
+          const res=await fetch('/api/auth/google/desktop-poll?nonce='+encodeURIComponent(nonce),{headers:{'X-MongoDB-Manager':'1'}});
+          const data=await res.json().catch(()=>({}));
+          if(data.status==='ok'){try{await window.pywebview?.api?.focus_app?.();}catch{}sessionStorage.removeItem('zm_workspace_user');finish();return;}
+          if(data.status==='error'||!res.ok){if(err){err.style.color='';err.textContent=data.detail||dataLabel('Đăng nhập Google thất bại.','Google sign-in failed.');}return;}
+        }catch{}
+        setTimeout(poll,1200);
+      };
+      setTimeout(poll,1200);
+    }catch{location.href=gBtn.href;}
+    return;
+  }
   const target=event.target.closest('[data-act]');
   if(!target)return;
   const act=target.dataset.act;
@@ -195,29 +220,6 @@ document.addEventListener('click',async event=>{
       const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
       target.textContent=dataLabel('Nhấn Ctrl+C hoặc ⌘C','Press Ctrl+C or ⌘C');
     }
-    return;
-  }
-  if(target.closest('#google-login-btn')&&window.pywebview?.api?.open_external){
-    event.preventDefault();
-    const err=$('#login-error');
-    const nonce=(crypto.randomUUID?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now());
-    const authUrl=location.origin+'/api/auth/google/login?desktop_nonce='+encodeURIComponent(nonce)+'&next='+encodeURIComponent(location.pathname);
-    if(err){err.style.color='#186b4b';err.textContent=dataLabel('Đang mở trình duyệt để đăng nhập Google… Hoàn tất trên trình duyệt rồi quay lại ứng dụng.','Opening browser for Google sign-in… Finish in your browser and return to the app.');}
-    try{
-      await window.pywebview.api.open_external(authUrl);
-      const started=Date.now();
-      const poll=async()=>{
-        if(Date.now()-started>180000){if(err){err.style.color='';err.textContent=dataLabel('Hết thời gian chờ đăng nhập Google.','Google sign-in timed out.');}return;}
-        try{
-          const res=await fetch('/api/auth/google/desktop-poll?nonce='+encodeURIComponent(nonce),{headers:{'X-MongoDB-Manager':'1'}});
-          const data=await res.json().catch(()=>({}));
-          if(data.status==='ok'){sessionStorage.removeItem('zm_workspace_user');finish();return;}
-          if(data.status==='error'||!res.ok){if(err){err.style.color='';err.textContent=data.detail||dataLabel('Đăng nhập Google thất bại.','Google sign-in failed.');}return;}
-        }catch{}
-        setTimeout(poll,1200);
-      };
-      setTimeout(poll,1200);
-    }catch(e){if(err){err.style.color='';err.textContent=e.message;}}
     return;
   }
   if(act==='recovery-help'){showRecoveryHelp();return;}

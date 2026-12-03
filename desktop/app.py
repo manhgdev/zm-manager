@@ -115,14 +115,44 @@ class DesktopAPI:
         return {"ok": True, "url": self.local_url}
 
     def open_external(self, url: str) -> dict:
+        import subprocess
         import webbrowser
         from urllib.parse import urlsplit
 
         parsed = urlsplit(str(url or "").strip())
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise ValueError("URL không hợp lệ.")
-        webbrowser.open(parsed.geturl())
-        return {"ok": True}
+        target = parsed.geturl()
+        try:
+            if sys.platform == "darwin":
+                proc = subprocess.run(
+                    ["/usr/bin/open", target],
+                    check=False,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                opened = proc.returncode == 0
+            elif sys.platform == "win32":
+                os.startfile(target)  # type: ignore[attr-defined]
+                opened = True
+            else:
+                opened = bool(webbrowser.open(target, new=2))
+        except Exception:
+            opened = False
+        return {"ok": opened}
+
+    def focus_app(self) -> dict:
+        try:
+            if sys.platform == "darwin":
+                from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication
+
+                NSRunningApplication.currentApplication().activateWithOptions_(
+                    NSApplicationActivateIgnoringOtherApps
+                )
+                return {"ok": True}
+        except Exception:
+            pass
+        return {"ok": False}
 
 
 def main() -> None:

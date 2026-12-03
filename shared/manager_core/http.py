@@ -249,12 +249,12 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             "/vps/favicon.svg",
         }
         is_html_page = path in {"/", "/vps", "/vps/", "/login", "/landing-page/index.html"}
-        if is_static:
+        if is_static and not is_desktop_mode():
             if request.query_params.get("v") or path.startswith("/vps/static/vendor/"):
                 response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
             else:
                 response.headers["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=86400"
-        elif is_seo_or_meta:
+        elif is_seo_or_meta and not is_desktop_mode():
             response.headers["Cache-Control"] = "public, max-age=3600"
         elif is_html_page:
             response.headers["Cache-Control"] = "no-cache, must-revalidate"
@@ -265,7 +265,8 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         response.headers['X-Frame-Options'] = 'DENY'
         if auth.origin:
             response.headers['Strict-Transport-Security'] = 'max-age=31536000'
-        response.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        script_src = "script-src 'self' 'unsafe-eval'" if is_desktop_mode() else "script-src 'self'"
+        response.headers["Content-Security-Policy"] = f"default-src 'self'; style-src 'self' 'unsafe-inline'; {script_src}; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         return response
 
     def login_response(username: str, password: str, request: Request, recovery_code: str | None = None):

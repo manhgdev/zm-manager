@@ -3,13 +3,16 @@
 import hashlib
 import html
 import json
+import os
 import re
+import time
 from pathlib import Path
 
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
 _ASSET_VERSION_RE = re.compile(r"\?v=[A-Za-z0-9_-]+")
+_DESKTOP_BOOT_TAG = str(int(time.time()))
 _HTML_CACHE: dict[Path, tuple[int, str]] = {}
 _VERSION_CACHE: dict[tuple[Path, ...], tuple[int, str]] = {}
 
@@ -88,7 +91,7 @@ def render_html_page(
     """Serve HTML with automatic ?v= asset versioning, canonical/og:url, JSON-LD, and ETag."""
     raw = _read_template(html_path)
     version = compute_asset_version(*asset_dirs)
-    rendered = _ASSET_VERSION_RE.sub(f"?v={version}", raw)
+    rendered = _ASSET_VERSION_RE.sub(f"?v={version}-{_DESKTOP_BOOT_TAG}" if os.environ.get("ZM_DESKTOP_MODE") == "1" else f"?v={version}", raw)
 
     base = str(request.base_url).rstrip("/")
     canonical_url = f"{base}{canonical_path}"

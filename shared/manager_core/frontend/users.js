@@ -367,6 +367,7 @@ window.zmIntegrationsPage = async function ({ container, csrfToken, auth, en = f
             const res = await fetch('/api/auth/google/desktop-poll?nonce=' + encodeURIComponent(nonce), { headers: { 'X-MongoDB-Manager': '1' } });
             const data = await res.json().catch(() => ({}));
             if (data.status === 'ok') {
+              try { await window.pywebview?.api?.focus_app?.(); } catch {}
               usersState = await req('/api/users').catch(() => ({ users: [] }));
               draw(t('Đã liên kết tài khoản Google.', 'Google account linked.'), '');
               return;
