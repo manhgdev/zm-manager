@@ -270,11 +270,24 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         response.headers["Content-Security-Policy"] = f"default-src 'self'; style-src 'self' 'unsafe-inline'; {script_src}; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         return response
 
+    def _is_app_client(request: Request) -> bool:
+        if is_desktop_mode():
+            return True
+        if (request.headers.get("x-zm-app") or "").strip().lower() in {"desktop", "android"}:
+            return True
+        return "ZMManagerApp/" in (request.headers.get("user-agent") or "")
+
     def login_response(username: str, password: str, request: Request, recovery_code: str | None = None):
         auth = app.state.auth
         if not auth.enabled:
             raise HTTPException(400, 'Chưa cấu hình tài khoản trên máy này.')
-        result, limited = auth.login(username, password, request.client.host if request.client else 'unknown')
+        persistent = _is_app_client(request)
+        result, limited = auth.login(
+            username,
+            password,
+            request.client.host if request.client else 'unknown',
+            persistent=persistent,
+        )
         if limited:
             raise HTTPException(429, 'Đăng nhập sai nhiều lần. Thử lại sau 15 phút.', headers={'Retry-After': '900'})
         if result is None:
@@ -289,7 +302,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             'csrf': session['csrf'],
             **({'recovery_code': recovery_code} if recovery_code else {}),
         })
-        response.set_cookie(auth.cookie, token, max_age=cookie_max_age(), secure=bool(auth.origin), httponly=True, samesite='strict', path='/')
+        response.set_cookie(auth.cookie, token, max_age=cookie_max_age(persistent), secure=bool(auth.origin), httponly=True, samesite='strict', path='/')
         return response
 
     @app.get('/api/manager-links')
@@ -309,7 +322,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             'workspace_id': getattr(request.state, 'workspace_id', session.get('workspace_id', 'default') if session else ''),
             'workspace_owner': getattr(request.state, 'workspace_owner', None),
             'allow_registration': auth.allow_registration,
-            'desktop_mode': is_desktop_mode(),
+            'desktop_mode': is_desktop_mode() or _is_app_client(request),
             'google_enabled': auth.google_config()['enabled'],
             'email_reset_enabled': auth.smtp_config()['enabled'],
             'can_manage_users': bool(session and session.get('role') in {'admin', 'manager'}),
@@ -529,7 +542,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             resp.set_cookie(
                 app.state.auth.cookie,
                 item['token'],
-                max_age=cookie_max_age(),
+                max_age=cookie_max_age(bool(item.get('persistent', True))),
                 secure=bool(app.state.auth.origin),
                 httponly=True,
                 samesite='lax',
@@ -567,6 +580,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             'next': _safe_next_path(next),
             'link_user_id': link_user_id,
             'desktop_nonce': (desktop_nonce or "").strip()[:120],
+            'persistent': bool(desktop_nonce or _is_app_client(request)),
         }
         redirect_uri = _google_redirect_uri(request)
         auth_url = (
@@ -651,22 +665,24 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             resp = RedirectResponse(entry['next'], status_code=302)
             resp.delete_cookie('zm_oauth_state', path='/')
             return resp
+        persistent = bool(entry.get('persistent'))
         try:
             token, _session = app.state.auth.login_with_google(
                 info.get("sub", ""),
                 info.get("email", ""),
                 info.get("name", ""),
+                persistent=persistent,
             )
         except (PermissionError, ValueError) as exc:
             return fail(str(exc))
         if desktop_nonce:
-            desktop_handoffs[desktop_nonce] = {'created': time.time(), 'token': token, 'error': ''}
+            desktop_handoffs[desktop_nonce] = {'created': time.time(), 'token': token, 'persistent': persistent, 'error': ''}
             resp = _desktop_oauth_html('Đăng nhập Google thành công', f"Đã đăng nhập với {info.get('email', '')}.")
             resp.delete_cookie('zm_oauth_state', path='/')
             return resp
         resp = RedirectResponse(entry['next'], status_code=302)
         resp.delete_cookie('zm_oauth_state', path='/')
-        resp.set_cookie(app.state.auth.cookie, token, max_age=cookie_max_age(), secure=bool(app.state.auth.origin), httponly=True, samesite='lax', path='/')
+        resp.set_cookie(app.state.auth.cookie, token, max_age=cookie_max_age(persistent), secure=bool(app.state.auth.origin), httponly=True, samesite='lax', path='/')
         return resp
 
     @app.post('/api/auth/google/unlink')
@@ -717,7 +733,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         return {'sent': True}
 
     @app.post('/api/auth/reset-email')
-    def reset_email(body: ResetEmailRequest):
+    def reset_email(body: ResetEmailRequest, request: Request):
         try:
             token, session = app.state.auth.confirm_email_reset(body.identifier, body.code, body.password)
         except PermissionError as exc:
@@ -732,7 +748,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             'workspace_id': session.get('workspace_id', 'default'),
             'csrf': session['csrf'],
         })
-        response.set_cookie(app.state.auth.cookie, token, max_age=cookie_max_age(), secure=bool(app.state.auth.origin), httponly=True, samesite='strict', path='/')
+        response.set_cookie(app.state.auth.cookie, token, max_age=cookie_max_age(_is_app_client(request)), secure=bool(app.state.auth.origin), httponly=True, samesite='strict', path='/')
         return response
 
     @app.get('/api/auth/settings')

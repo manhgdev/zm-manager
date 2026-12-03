@@ -76,7 +76,7 @@ class MainActivity : AppCompatActivity() {
             builtInZoomControls = false
             displayZoomControls = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            userAgentString = userAgentString.replace("; wv", "")
+            userAgentString = userAgentString.replace("; wv", "") + " ZMManagerApp/1.0"
         }
 
         webView.addJavascriptInterface(AndroidBridge(), "zmAndroid")
@@ -215,6 +215,19 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun getServerUrl(): String = this@MainActivity.getServerUrl()
+
+        @JavascriptInterface
+        fun openExternal(url: String): Boolean {
+            return try {
+                val uri = Uri.parse(url)
+                val scheme = uri.scheme?.lowercase() ?: ""
+                if (scheme != "http" && scheme != "https") return false
+                startActivity(Intent(Intent.ACTION_VIEW, uri))
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 
     companion object {

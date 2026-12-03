@@ -12,7 +12,8 @@ const english = {'Đăng nhập':'Sign in','Đăng ký':'Register','Mật khẩu
 const uiText = text => en ? english[text] || text : text;
 const esc = value => String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const params = new URLSearchParams(location.search);
-let desktopMode = Boolean(window.pywebview?.api);
+const _zmAppClient = () => window.pywebview?.api ? 'desktop' : (window.zmAndroid ? 'android' : '');
+let desktopMode = Boolean(_zmAppClient());
 let target;
 try{target=new URL(params.get('next') || '/mongodb/',location.origin);}catch{target=new URL('/mongodb/',location.origin);}
 function finish(){
@@ -27,7 +28,10 @@ async function api(path, data){
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 12000);
   try{
-    const response = await fetch('/api'+path,{method:data?'POST':'GET',headers:{'Content-Type':'application/json','X-MongoDB-Manager':'1','X-CSRF-Token':csrf},body:data?JSON.stringify(data):undefined,signal:ctrl.signal});
+    const appKind = _zmAppClient();
+    const hdrs = {'Content-Type':'application/json','X-MongoDB-Manager':'1','X-CSRF-Token':csrf};
+    if (appKind) hdrs['X-ZM-App'] = appKind;
+    const response = await fetch('/api'+path,{method:data?'POST':'GET',headers:hdrs,body:data?JSON.stringify(data):undefined,signal:ctrl.signal});
     const result = await response.json();
     if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail:'HTTP '+response.status);
     return result;
@@ -177,20 +181,23 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('click',async event=>{
   const gBtn=event.target.closest('#google-login-btn');
-  if(gBtn&&window.pywebview?.api?.open_external){
+  const openExt=window.pywebview?.api?.open_external?(u=>window.pywebview.api.open_external(u)):(window.zmAndroid?.openExternal?(u=>({ok:Boolean(window.zmAndroid.openExternal(u))})):null);
+  if(gBtn&&openExt){
     event.preventDefault();
     const err=$('#login-error');
     const nonce=(crypto.randomUUID?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now());
     const authUrl=location.origin+'/api/auth/google/login?desktop_nonce='+encodeURIComponent(nonce)+'&next='+encodeURIComponent(location.pathname);
     try{
-      const opened=await window.pywebview.api.open_external(authUrl);
+      const opened=await openExt(authUrl);
       if(!opened||opened.ok===false){location.href=gBtn.href;return;}
       if(err){err.style.color='#186b4b';err.textContent=dataLabel('Đang mở trình duyệt để đăng nhập Google… Hoàn tất trên trình duyệt rồi quay lại ứng dụng.','Opening browser for Google sign-in… Finish in your browser and return to the app.');}
       const started=Date.now();
       const poll=async()=>{
         if(Date.now()-started>180000){if(err){err.style.color='';err.textContent=dataLabel('Hết thời gian chờ đăng nhập Google.','Google sign-in timed out.');}return;}
         try{
-          const res=await fetch('/api/auth/google/desktop-poll?nonce='+encodeURIComponent(nonce),{headers:{'X-MongoDB-Manager':'1'}});
+          const hdrs={'X-MongoDB-Manager':'1'};
+          const appKind=_zmAppClient();if(appKind)hdrs['X-ZM-App']=appKind;
+          const res=await fetch('/api/auth/google/desktop-poll?nonce='+encodeURIComponent(nonce),{headers:hdrs});
           const data=await res.json().catch(()=>({}));
           if(data.status==='ok'){try{await window.pywebview?.api?.focus_app?.();}catch{}sessionStorage.removeItem('zm_workspace_user');finish();return;}
           if(data.status==='error'||!res.ok){if(err){err.style.color='';err.textContent=data.detail||dataLabel('Đăng nhập Google thất bại.','Google sign-in failed.');}return;}

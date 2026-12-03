@@ -349,14 +349,15 @@ window.zmIntegrationsPage = async function ({ container, csrfToken, auth, en = f
     };
 
     const linkBtn = container.querySelector('#zm-google-link-btn');
-    if (linkBtn && window.pywebview?.api?.open_external) {
+    const openExt = window.pywebview?.api?.open_external ? (u => window.pywebview.api.open_external(u)) : (window.zmAndroid?.openExternal ? (u => window.zmAndroid.openExternal(u)) : null);
+    if (linkBtn && openExt) {
       linkBtn.onclick = async ev => {
         ev.preventDefault();
         try {
           const { ticket } = await req('/api/auth/google/desktop-ticket', 'POST', {});
           const nonce = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now());
           const url = location.origin + '/api/auth/google/login?link_ticket=' + encodeURIComponent(ticket) + '&desktop_nonce=' + encodeURIComponent(nonce);
-          await window.pywebview.api.open_external(url);
+          await openExt(url);
           draw(t('Đang mở trình duyệt để liên kết Google…', 'Opening browser to link Google…'), '');
           const started = Date.now();
           const poll = async () => {

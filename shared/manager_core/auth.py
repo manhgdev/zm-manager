@@ -25,12 +25,12 @@ def is_desktop_mode() -> bool:
     return os.environ.get("ZM_DESKTOP_MODE") == "1"
 
 
-def cookie_max_age() -> int:
-    return DESKTOP_SESSION_AGE if is_desktop_mode() else SESSION_AGE
+def cookie_max_age(persistent: bool = False) -> int:
+    return DESKTOP_SESSION_AGE if (is_desktop_mode() or persistent) else SESSION_AGE
 
 
 def _session_expired(session: dict, now: float) -> bool:
-    if is_desktop_mode():
+    if is_desktop_mode() or session.get('persistent'):
         return False
     return session['expires'] <= now or session['seen'] + IDLE_AGE <= now
 
@@ -231,7 +231,7 @@ class Auth:
         self.store.save('oauth', rec, 'google')
         return self.google_config()
 
-    def login_with_google(self, sub: str, email: str, name: str = '') -> tuple[str, dict]:
+    def login_with_google(self, sub: str, email: str, name: str = '', persistent: bool = False) -> tuple[str, dict]:
         clean_email = (email or '').strip().lower()
         clean_sub = (sub or '').strip()
         if not clean_email or not clean_sub:
@@ -291,7 +291,7 @@ class Auth:
                     'active': True,
                 }
                 self.store.save('users', user, user['id'])
-            return self._issue_session(user, now)
+            return self._issue_session(user, now, persistent=persistent)
 
     def link_google_account(self, user_id: str, sub: str, email: str) -> dict:
         clean_sub = (sub or '').strip()
@@ -445,7 +445,7 @@ class Auth:
             user['email_reset_expires'] = 0
             self.store.save('users', user, user['id'])
             self._prune_sessions()
-            return self._issue_session(user, now)
+            return self._issue_session(user, now, persistent=persistent)
 
     def user_version(self, user: dict) -> str:
         payload = {
@@ -508,7 +508,7 @@ class Auth:
             self.store.save('sessions', value, record_id)
         return value
 
-    def _issue_session(self, user: dict, now: float) -> tuple[str, dict]:
+    def _issue_session(self, user: dict, now: float, persistent: bool = False) -> tuple[str, dict]:
         user_sessions = []
         for old in self.store.all('sessions'):
             if _session_expired(old, now):
@@ -518,6 +518,7 @@ class Auth:
         user_sessions.sort(key=lambda s: s['seen'])
         for old in user_sessions[:-9]:
             self.store.delete('sessions', old['id'])
+        keep_forever = bool(is_desktop_mode() or persistent)
         token = secrets.token_urlsafe(48)
         session = {
             'user_id': user['id'],
@@ -525,14 +526,15 @@ class Auth:
             'role': user.get('role', 'user'),
             'workspace_id': user.get('workspace_id', 'default'),
             'csrf': secrets.token_urlsafe(32),
-            'expires': now + cookie_max_age(),
+            'expires': now + cookie_max_age(keep_forever),
             'seen': now,
+            'persistent': keep_forever,
             'version': self.user_version(user),
         }
         self.store.save('sessions', session, hashlib.sha256(token.encode()).hexdigest())
         return token, session
 
-    def login(self, username, password, client_ip):
+    def login(self, username, password, client_ip, persistent: bool = False):
         with self.lock:
             now = time.time()
             key = (client_ip, (username or '').strip().lower())
@@ -553,7 +555,7 @@ class Auth:
                 self.failures[key] = recent + [now]
                 return None, False
             self.failures.pop(key, None)
-            return self._issue_session(user, now), False
+            return self._issue_session(user, now, persistent=persistent), False
 
     def create_user(self, username: str, password: str, role: str = 'user', created_by: str = 'system', workspace_id: str | None = None, recovery_pin: str = '', email: str = '') -> tuple[dict, str]:
         if not USERNAME_RE.fullmatch(username):
