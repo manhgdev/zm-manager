@@ -11,3 +11,7 @@ build/
 *.bk1
 *.bk2
 *.bk3
+desktop/version.json
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/

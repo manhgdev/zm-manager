@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import runpy
 import socket
 import sys
@@ -11,6 +12,52 @@ import threading
 import time
 from pathlib import Path
 from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
+GITHUB_REPO = "manhgdev/zm-manager"
+
+
+def get_app_version() -> str:
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "desktop" / "version.json")
+    candidates.append(Path(__file__).resolve().parent / "version.json")
+    for path in candidates:
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                ver = str(data.get("version") or "").strip().lstrip("vV")
+                if ver:
+                    return ver
+            except (OSError, ValueError):
+                pass
+    env_ver = (os.environ.get("ZM_APP_VERSION") or "").strip().lstrip("vV")
+    return env_ver or "1.0.0"
+
+
+def parse_semver(version: str) -> tuple[int, ...]:
+    nums = [int(part) for part in re.findall(r"\d+", str(version or ""))]
+    return tuple(nums) if nums else (0,)
+
+
+def select_release_asset(release_data: dict, platform: str | None = None) -> str:
+    plat = platform or sys.platform
+    assets = release_data.get("assets") or []
+    suffixes = (
+        ("-macOS.dmg", ".dmg")
+        if plat == "darwin"
+        else ("-Windows.exe", ".exe", "-Windows.zip", ".zip")
+        if plat == "win32"
+        else ("-Android.apk", ".apk")
+    )
+    for suffix in suffixes:
+        for asset in assets:
+            name = str(asset.get("name") or "")
+            url = str(asset.get("browser_download_url") or "")
+            if name.endswith(suffix) and url:
+                return url
+    return str(release_data.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases/latest")
 
 
 def _handle_frozen_worker() -> None:
@@ -154,6 +201,34 @@ class DesktopAPI:
             pass
         return {"ok": False}
 
+    def get_version(self) -> str:
+        return get_app_version()
+
+    def check_for_updates(self) -> dict:
+        current = get_app_version()
+        api_url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+        req = Request(
+            api_url,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": f"ZM-Manager/{current}",
+            },
+        )
+        with urlopen(req, timeout=8) as resp:
+            release = json.loads(resp.read().decode("utf-8"))
+        latest_tag = str(release.get("tag_name") or "").strip()
+        latest = latest_tag.lstrip("vV")
+        has_update = bool(latest) and parse_semver(latest) > parse_semver(current)
+        download_url = select_release_asset(release)
+        return {
+            "current": current,
+            "latest": latest or current,
+            "latest_tag": latest_tag or f"v{current}",
+            "has_update": has_update,
+            "download_url": download_url,
+            "release_url": str(release.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases/latest"),
+        }
+
 
 def main() -> None:
     _handle_frozen_worker()
@@ -209,6 +284,30 @@ def main() -> None:
         api.use_local_server()
         window.load_url(local_url)
 
+    def check_updates():
+        def _run():
+            try:
+                info = api.check_for_updates()
+                if info["has_update"]:
+                    msg = (
+                        f"Đã có phiên bản mới {info['latest_tag']} (hiện tại v{info['current']}).\n"
+                        "Bạn có muốn mở tải bản cập nhật ngay không?"
+                    )
+                    should_open = window.evaluate_js(f"confirm({json.dumps(msg)})")
+                    if should_open:
+                        api.open_external(info["download_url"])
+                else:
+                    msg = f"Bạn đang dùng phiên bản mới nhất (v{info['current']})."
+                    window.evaluate_js(f"alert({json.dumps(msg)})")
+            except Exception as exc:
+                msg = f"Không kiểm tra được cập nhật: {exc}"
+                try:
+                    window.evaluate_js(f"alert({json.dumps(msg)})")
+                except Exception:
+                    pass
+
+        threading.Thread(target=_run, daemon=True).start()
+
     webkit_fix_css = (
         ":where(select:not([multiple])){background-color:#fff;line-height:1.35;cursor:pointer}"
         "select:not([multiple]){-webkit-appearance:none!important;appearance:none!important;"
@@ -234,6 +333,7 @@ def main() -> None:
 
     window.events.loaded += inject_webkit_fix
 
+    app_version = get_app_version()
     menu_items = [
         wm.Menu(
             "Máy chủ",
@@ -241,6 +341,7 @@ def main() -> None:
                 wm.MenuAction("Kết nối máy chủ Web (URL)…", open_connect),
                 wm.MenuAction("Dùng máy chủ cục bộ (Local)", switch_local),
                 wm.MenuSeparator(),
+                wm.MenuAction(f"Kiểm tra cập nhật (v{app_version})…", check_updates),
                 wm.MenuAction("Tải lại trang", lambda: window.evaluate_js("location.reload()")),
             ],
         )

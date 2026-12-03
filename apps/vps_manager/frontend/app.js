@@ -1052,6 +1052,7 @@ function openHostPickerMenu(){
       };
     }
   };
+  if(menu.parentElement!==document.body)document.body.append(menu);
   menu.innerHTML='';
   draw();
   menu.hidden=false;
@@ -1083,7 +1084,7 @@ function resetTopNavClick(href){
     syncPageBackBtn(navSectionFromHash(href),href);
   }
 }
-function toggleMenu(open){document.body.classList.toggle('nav-open',open);$('#menu').setAttribute('aria-expanded',String(open));}
+function toggleMenu(open){if(!open)closeHostPickerMenu();document.body.classList.toggle('nav-open',open);$('#menu').setAttribute('aria-expanded',String(open));}
 $('#menu').onclick=()=>{
   if(desktopMenu.matches){
     localStorage.setItem('vps-sidebar-collapsed',document.body.classList.contains('sidebar-hidden')?'0':'1');
@@ -1100,8 +1101,8 @@ $('#navigation').onclick=e=>{
 };
 $('#sidebar .brand')?.addEventListener('click',()=>resetTopNavClick('#overview'));
 document.addEventListener('click',e=>{
-  if(!e.target.closest('.cluster-picker'))closeHostPickerMenu();
-  if(document.body.classList.contains('nav-open')&&!e.target.closest('#sidebar,#menu'))toggleMenu(false);
+  if(!e.target.closest('.cluster-picker,#host-picker-menu'))closeHostPickerMenu();
+  if(document.body.classList.contains('nav-open')&&!e.target.closest('#sidebar,#menu,#host-picker-menu'))toggleMenu(false);
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeHostPickerMenu();});
 const desktopMenu=matchMedia('(min-width:681px)');

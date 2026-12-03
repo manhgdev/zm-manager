@@ -1,10 +1,20 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import json
+import os
 import sys
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent
+RAW_VERSION = (os.environ.get("ZM_APP_VERSION") or "1.0.0").strip()
+APP_VERSION = RAW_VERSION.lstrip("vV") or "1.0.0"
+
+version_file = ROOT / "desktop/version.json"
+version_file.write_text(
+    json.dumps({"version": APP_VERSION, "repo": "manhgdev/zm-manager"}, indent=2) + "\n",
+    encoding="utf-8",
+)
 
 
 def add_tree(src_rel: str, dst_rel: str, *, include_suffixes=None):
@@ -37,6 +47,7 @@ datas += add_tree("previews", "previews")
 
 datas.append((str(ROOT / "apps/mongodb_manager/backend/release-catalog.json"), "apps/mongodb_manager/backend"))
 datas.append((str(ROOT / "apps/mongodb_manager/backend/host_worker.py"), "apps/mongodb_manager/backend"))
+datas.append((str(version_file), "desktop"))
 
 for worker_file in (ROOT / "apps/vps_manager/backend").glob("*worker*.py"):
     datas.append((str(worker_file), "apps/vps_manager/backend"))
@@ -84,41 +95,57 @@ a = Analysis(
 
 pyz = PYZ(a.pure)
 
-exe = EXE(
-    pyz,
-    a.scripts,
-    [],
-    exclude_binaries=True,
-    name="ZM Manager",
-    icon=str(ROOT / "desktop/icon.ico") if sys.platform == "win32" else None,
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,
-    console=False,
-)
-
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
-    strip=False,
-    upx=False,
-    upx_exclude=[],
-    name="ZM Manager",
-)
-
-if sys.platform == "darwin":
-    app = BUNDLE(
-        coll,
-        name="ZM Manager.app",
-        icon=str(ROOT / "desktop/icon.icns"),
-        bundle_identifier="com.zm.manager",
-        info_plist={
-            "CFBundleName": "ZM Manager",
-            "CFBundleDisplayName": "ZM Manager",
-            "CFBundleShortVersionString": "1.0.0",
-            "NSHighResolutionCapable": True,
-            "LSUIElement": False,
-        },
+if sys.platform == "win32":
+    exe = EXE(
+        pyz,
+        a.scripts,
+        a.binaries,
+        a.datas,
+        [],
+        name="ZM Manager",
+        icon=str(ROOT / "desktop/icon.ico"),
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        console=False,
     )
+else:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name="ZM Manager",
+        icon=None,
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        console=False,
+    )
+
+    coll = COLLECT(
+        exe,
+        a.binaries,
+        a.datas,
+        strip=False,
+        upx=False,
+        upx_exclude=[],
+        name="ZM Manager",
+    )
+
+    if sys.platform == "darwin":
+        app = BUNDLE(
+            coll,
+            name="ZM Manager.app",
+            icon=str(ROOT / "desktop/icon.icns"),
+            bundle_identifier="com.zm.manager",
+            info_plist={
+                "CFBundleName": "ZM Manager",
+                "CFBundleDisplayName": "ZM Manager",
+                "CFBundleShortVersionString": APP_VERSION,
+                "NSHighResolutionCapable": True,
+                "LSUIElement": False,
+            },
+        )

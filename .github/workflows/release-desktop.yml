@@ -1,4 +1,4 @@
-name: Release Desktop (macOS & Windows)
+name: Release Apps (macOS, Windows & Android)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag (e.g. v1.0.1)"
         required: false
         default: ""
 
@@ -31,6 +31,8 @@ jobs:
           python-version: "3.12"
 
       - name: Build macOS DMG
+        env:
+          ZM_APP_VERSION: ${{ inputs.version || github.ref_name }}
         run: chmod +x desktop/build-macos.sh && ./desktop/build-macos.sh
 
       - name: Upload macOS DMG artifact
@@ -51,23 +53,51 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build Windows app
+      - name: Build Windows single-file EXE
+        env:
+          ZM_APP_VERSION: ${{ inputs.version || github.ref_name }}
         shell: pwsh
         run: ./desktop/build-windows.ps1
 
-      - name: Package Windows ZIP
-        shell: pwsh
-        run: Compress-Archive -Path "dist/ZM Manager/*" -DestinationPath "dist/ZM-Manager-Windows.zip" -Force
-
-      - name: Upload Windows ZIP artifact
+      - name: Upload Windows EXE artifact
         uses: actions/upload-artifact@v4
         with:
           name: zm-manager-windows
-          path: dist/ZM-Manager-Windows.zip
+          path: dist/ZM Manager.exe
+          if-no-files-found: error
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build Android APK
+        working-directory: mobile/android
+        env:
+          ZM_APP_VERSION: ${{ inputs.version || github.ref_name }}
+        run: gradle assembleRelease --no-daemon
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zm-manager-android
+          path: mobile/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
   release:
-    needs: [build-macos, build-windows]
+    needs: [build-macos, build-windows, build-android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -85,6 +115,21 @@ jobs:
           name: zm-manager-windows
           path: release-assets
 
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: zm-manager-android
+          path: release-assets
+
+      - name: Rename assets with version
+        env:
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          mv release-assets/ZM-Manager-macOS.dmg "release-assets/ZM-Manager-${VERSION}-macOS.dmg"
+          mv "release-assets/ZM Manager.exe" "release-assets/ZM-Manager-${VERSION}-Windows.exe"
+          apk_file=$(ls release-assets/*.apk | head -n 1)
+          mv "$apk_file" "release-assets/ZM-Manager-${VERSION}-Android.apk"
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -92,5 +137,6 @@ jobs:
           name: ZM Manager ${{ inputs.version || github.ref_name }}
           generate_release_notes: true
           files: |
-            release-assets/ZM-Manager-macOS.dmg
-            release-assets/ZM-Manager-Windows.zip
+            release-assets/ZM-Manager-*-macOS.dmg
+            release-assets/ZM-Manager-*-Windows.exe
+            release-assets/ZM-Manager-*-Android.apk
