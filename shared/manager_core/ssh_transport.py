@@ -272,3 +272,47 @@ def save_imported_ssh_key(directory: Path, filename: str, content: str) -> str:
     os.chmod(target, 0o600)
     return str(target)
 
+
+def diagnose_ssh_error(exc: Exception, machine: dict | None = None) -> str:
+    """Translate raw Paramiko/socket SSH exceptions into clear Vietnamese diagnostics."""
+    import socket
+    import paramiko
+
+    info = machine or {}
+    host = str(info.get("host") or "").strip()
+    port = info.get("port") or 22
+    target = f"{host}:{port}" if host else f"cổng {port}"
+
+    detail = str(exc) or type(exc).__name__
+    pw = info.get("ssh_password") or ""
+    if pw:
+        detail = detail.replace(pw, "•••")
+    lower = detail.lower()
+
+    if isinstance(exc, (TimeoutError, socket.timeout)) or "timed out" in lower:
+        return (
+            f"Không thể kết nối tới {target} (hết thời gian chờ SSH). "
+            f"Có thể VM đã tắt/ngừng hoạt động, đổi IP hoặc Firewall đang chặn cổng {port}."
+        )
+    if isinstance(exc, ConnectionRefusedError) or "connection refused" in lower:
+        return (
+            f"Máy chủ {target} đang bật nhưng từ chối kết nối "
+            f"(dịch vụ SSH chưa chạy hoặc sai cổng {port})."
+        )
+    if (
+        isinstance(exc, socket.gaierror)
+        or "no route to host" in lower
+        or "network is unreachable" in lower
+        or "name or service not known" in lower
+        or "nodename nor servname" in lower
+    ):
+        return (
+            f"Không tìm thấy hoặc không thể định tuyến tới {target} "
+            "(VM có thể đã tắt, sai IP/hostname hoặc mất kết nối mạng)."
+        )
+    if isinstance(exc, paramiko.AuthenticationException) or "authentication failed" in lower:
+        return f"Xác thực SSH tới {target} thất bại (sai username, mật khẩu hoặc SSH key chưa được cấp quyền)."
+    if isinstance(exc, paramiko.BadHostKeyException):
+        return f"Host key của {target} đã thay đổi — hãy kiểm tra và tin cậy lại fingerprint trong cài đặt máy chủ."
+    return detail
+

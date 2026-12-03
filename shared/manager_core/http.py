@@ -292,6 +292,10 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         response.set_cookie(auth.cookie, token, max_age=cookie_max_age(), secure=bool(auth.origin), httponly=True, samesite='strict', path='/')
         return response
 
+    @app.get('/api/manager-links')
+    def manager_links():
+        return {'mongo': '/mongodb/', 'vps': '/vps/'}
+
     @app.get('/api/auth/status')
     def auth_status(request: Request):
         auth = app.state.auth

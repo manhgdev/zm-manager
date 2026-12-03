@@ -1611,6 +1611,33 @@ def register(app):
         mode: str = Field(min_length=1, max_length=8)
         recursive: bool = False
 
+    class TerminalTemplateBody(BaseModel):
+        id: str = Field(default="", max_length=64)
+        name: str = Field(min_length=1, max_length=60)
+        broadcast: bool = False
+        panes: list[dict] = Field(min_length=1, max_length=16)
+
+    @app.get("/api/vps/terminal-templates")
+    def list_terminal_templates():
+        return {"templates": app.state.store.all("terminal-templates")}
+
+    @app.post("/api/vps/terminal-templates")
+    def save_terminal_template(body: TerminalTemplateBody):
+        tid = (body.id or "").strip() or f"tpl-{uuid4().hex[:12]}"
+        rec = {
+            "id": tid,
+            "name": body.name.strip(),
+            "broadcast": bool(body.broadcast),
+            "panes": body.panes,
+        }
+        app.state.store.save("terminal-templates", rec, tid)
+        return rec
+
+    @app.delete("/api/vps/terminal-templates/{ident}")
+    def delete_terminal_template(ident: str):
+        app.state.store.delete("terminal-templates", ident)
+        return {"deleted": True, "id": ident}
+
     class SftpWriteFileBody(BaseModel):
         path: str = Field(min_length=1, max_length=4096)
         content: str = ""

@@ -19,7 +19,7 @@ from uuid import uuid4
 
 import paramiko
 
-from shared.manager_core.ssh_transport import identity_file
+from shared.manager_core.ssh_transport import diagnose_ssh_error, identity_file
 
 MAX_EDITOR_BYTES = 1_048_576  # 1 MiB
 CHUNK_SIZE = 65_536
@@ -132,7 +132,7 @@ def open_sftp_session(machine: dict, store=None):
         sftp = client.open_sftp()
         yield sftp
     except (OSError, EOFError, paramiko.SSHException) as exc:
-        raise RuntimeError(f"Lỗi SFTP: {_redact_error(exc, machine)}") from exc
+        raise RuntimeError(f"Lỗi SFTP: {diagnose_ssh_error(exc, machine)}") from exc
     finally:
         if sftp is not None:
             try:

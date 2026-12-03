@@ -944,10 +944,19 @@ async function sftpPage(view,path,rev){
     tab.panes.forEach((p,i)=>{p.rect={...rects[i]};});
     renderStage();
   };
-  $('#sftp-fullscreen').onclick=()=>{
-    shell.classList.toggle('is-fullscreen');
+  const SFTP_FS_KEY='vps-sftp-fullscreen';
+  const syncSftpFsBtn=()=>{
     const isFs=shell.classList.contains('is-fullscreen');
     $('#sftp-fullscreen').textContent=isFs?('🗗 '+vt('Thoát toàn màn hình','Exit fullscreen')):('⛶ '+vt('Toàn màn hình','Fullscreen'));
+  };
+  if(sessionStorage.getItem(SFTP_FS_KEY)==='1'){
+    shell.classList.add('is-fullscreen');
+    syncSftpFsBtn();
+  }
+  $('#sftp-fullscreen').onclick=()=>{
+    shell.classList.toggle('is-fullscreen');
+    sessionStorage.setItem(SFTP_FS_KEY,shell.classList.contains('is-fullscreen')?'1':'0');
+    syncSftpFsBtn();
   };
   $('#sftp-xfer-clear').onclick=()=>{
     for(let i=sftpTransfers.length-1;i>=0;i--){

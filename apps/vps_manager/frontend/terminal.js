@@ -30,8 +30,33 @@ function ensureXtermLoaded(){
 }
 const termWorkspaces=[];
 const termPanes=new Map();
-let activeWsId='',wsSeq=0,paneSeq=0,termFontSize=Number(localStorage.getItem('vps-term-font')||13),linkedResize=localStorage.getItem('vps-term-link-resize')!=='0';
+let activeWsId='',wsSeq=0,paneSeq=0,termFontSize=Number(localStorage.getItem('vps-term-font')||13),linkedResize=localStorage.getItem('vps-term-link-resize')!=='0',termThemeId=localStorage.getItem('vps-term-theme')||'light';
+const TERM_THEME_ORDER=['light','dark','termius','solarized-light','dracula'];
+const TERM_THEMES={
+  light:{
+    label:['Sáng','Light'],icon:'☀',
+    xterm:{background:'#ffffff',foreground:'#111827',cursor:'#186b4b',cursorAccent:'#ffffff',selectionBackground:'rgba(24,107,75,0.22)',black:'#1f2937',red:'#dc2626',green:'#15803d',yellow:'#b45309',blue:'#1d4ed8',magenta:'#7e22ce',cyan:'#0e7490',white:'#4b5563',brightBlack:'#6b7280',brightRed:'#ef4444',brightGreen:'#16a34a',brightYellow:'#d97706',brightBlue:'#2563eb',brightMagenta:'#9333ea',brightCyan:'#0891b2',brightWhite:'#111827'}
+  },
+  dark:{
+    label:['Tối','Dark'],icon:'☾',
+    xterm:{background:'#080b10',foreground:'#e6edf3',cursor:'#9da7b3',cursorAccent:'#080b10',selectionBackground:'rgba(56,139,253,0.35)',black:'#484f58',red:'#ff7b72',green:'#3fb950',yellow:'#d29922',blue:'#58a6ff',magenta:'#bc8cff',cyan:'#39c5cf',white:'#b1bac4',brightBlack:'#6e7681',brightRed:'#ffa198',brightGreen:'#56d364',brightYellow:'#e3b341',brightBlue:'#79c0ff',brightMagenta:'#d2a8ff',brightCyan:'#56d4dd',brightWhite:'#f0f6fc'}
+  },
+  termius:{
+    label:['Termius','Termius'],icon:'☾',
+    xterm:{background:'#141724',foreground:'#e8ecf8',cursor:'#3dd68c',cursorAccent:'#141724',selectionBackground:'rgba(61,214,140,0.28)',black:'#343b58',red:'#f7768e',green:'#3dd68c',yellow:'#e0af68',blue:'#7aa2f7',magenta:'#bb9af7',cyan:'#7dcfff',white:'#c0caf5',brightBlack:'#565f89',brightRed:'#ff899d',brightGreen:'#5ce6a0',brightYellow:'#f0c078',brightBlue:'#8db0ff',brightMagenta:'#c9adff',brightCyan:'#94d8ff',brightWhite:'#ffffff'}
+  },
+  'solarized-light':{
+    label:['Solarized','Solarized'],icon:'☀',
+    xterm:{background:'#fdf6e3',foreground:'#1e293b',cursor:'#268bd2',cursorAccent:'#fdf6e3',selectionBackground:'rgba(38,139,210,0.22)',black:'#073642',red:'#dc322f',green:'#657b00',yellow:'#b58900',blue:'#268bd2',magenta:'#d33682',cyan:'#2aa198',white:'#657b83',brightBlack:'#586e75',brightRed:'#cb4b16',brightGreen:'#859900',brightYellow:'#b58900',brightBlue:'#268bd2',brightMagenta:'#6c71c4',brightCyan:'#2aa198',brightWhite:'#002b36'}
+  },
+  dracula:{
+    label:['Dracula','Dracula'],icon:'☾',
+    xterm:{background:'#282a36',foreground:'#f8f8f2',cursor:'#50fa7b',cursorAccent:'#282a36',selectionBackground:'rgba(189,147,249,0.32)',black:'#21222c',red:'#ff5555',green:'#50fa7b',yellow:'#f1fa8c',blue:'#bd93f9',magenta:'#ff79c6',cyan:'#8be9fd',white:'#f8f8f2',brightBlack:'#6272a4',brightRed:'#ff6e6e',brightGreen:'#69ff94',brightYellow:'#ffffa5',brightBlue:'#d6acff',brightMagenta:'#ff92df',brightCyan:'#a4ffff',brightWhite:'#ffffff'}
+  }
+};
+if(!TERM_THEMES[termThemeId])termThemeId='light';
 const TERM_TPL_KEY='vps-term-templates';
+let termTemplatesCache=null;
 
 function termWsUrl(machineId,cols,rows){
   const proto=location.protocol==='https:'?'wss:':'ws:';
@@ -40,9 +65,31 @@ function termWsUrl(machineId,cols,rows){
 }
 
 function loadTermTemplates(){
-  try{const raw=JSON.parse(localStorage.getItem(TERM_TPL_KEY)||'[]');return Array.isArray(raw)?raw:[];}catch{return [];}
+  if(Array.isArray(termTemplatesCache))return termTemplatesCache;
+  try{const raw=JSON.parse(localStorage.getItem(TERM_TPL_KEY)||'[]');termTemplatesCache=Array.isArray(raw)?raw:[];}catch{termTemplatesCache=[];}
+  return termTemplatesCache;
 }
-function saveTermTemplates(list){localStorage.setItem(TERM_TPL_KEY,JSON.stringify(list));}
+function saveTermTemplates(list){
+  termTemplatesCache=Array.isArray(list)?list:[];
+  try{localStorage.setItem(TERM_TPL_KEY,JSON.stringify(termTemplatesCache));}catch{}
+}
+async function syncTermTemplatesFromServer(onUpdated){
+  try{
+    const res=await api('vps/terminal-templates');
+    let remote=Array.isArray(res?.templates)?res.templates:[];
+    const local=loadTermTemplates();
+    if(!remote.length&&local.length){
+      for(const tpl of local){
+        try{
+          const saved=await api('vps/terminal-templates',{id:tpl.id||'',name:tpl.name,broadcast:Boolean(tpl.broadcast),panes:tpl.panes||[]});
+          remote.push(saved);
+        }catch{}
+      }
+    }
+    saveTermTemplates(remote);
+    if(typeof onUpdated==='function')onUpdated();
+  }catch{}
+}
 
 function buildAutoRects(count){
   if(count<=0)return [];
@@ -383,7 +430,7 @@ async function terminalPage(view,path,rev){
     ['sudo -i','sudo -i','sec']
   ];
 
-  view.innerHTML='<section class="term-shell" id="term-shell">'
+  view.innerHTML='<section class="term-shell" id="term-shell" data-theme="'+escapeHTML(termThemeId)+'">'
     +'<div class="term-head">'
       +'<div class="term-tabs" id="term-tabs"></div>'
       +'<div class="term-controls">'
@@ -395,6 +442,7 @@ async function terminalPage(view,path,rev){
         +'<button type="button" class="button small term-bcast-toggle" id="term-broadcast" title="'+vt('Gõ đồng bộ tới tất cả VPS trong tab','Broadcast input to all panes')+'">Broadcast</button>'
         +'<button type="button" class="button small term-icon-btn" id="term-font-dn" title="Thu nhỏ chữ">A-</button>'
         +'<button type="button" class="button small term-icon-btn" id="term-font-up" title="Phóng to chữ">A+</button>'
+        +'<button type="button" class="button small term-icon-btn" id="term-theme" aria-haspopup="listbox" aria-expanded="false" aria-label="Theme"></button>'
         +'<button type="button" class="button small term-icon-btn" id="term-clear" title="'+vt('Xoá màn hình','Clear')+'">⌫</button>'
         +'<button type="button" class="button small term-icon-btn" id="term-reconnect" title="'+vt('Kết nối lại','Reconnect')+'">↻</button>'
         +'<button type="button" class="button small term-icon-btn" id="term-fullscreen" title="'+vt('Toàn màn hình','Fullscreen')+'">⛶</button>'
@@ -526,12 +574,7 @@ async function terminalPage(view,path,rev){
       drawBoldTextInBrightColors:true,
       minimumContrastRatio:1,
       scrollback:5000,
-      theme:{
-        background:'#080b10',foreground:'#e6edf3',cursor:'#9da7b3',cursorAccent:'#080b10',
-        selectionBackground:'rgba(56,139,253,0.35)',
-        black:'#484f58',red:'#ff7b72',green:'#3fb950',yellow:'#d29922',blue:'#58a6ff',magenta:'#bc8cff',cyan:'#39c5cf',white:'#b1bac4',
-        brightBlack:'#6e7681',brightRed:'#ffa198',brightGreen:'#56d364',brightYellow:'#e3b341',brightBlue:'#79c0ff',brightMagenta:'#d2a8ff',brightCyan:'#56d4dd',brightWhite:'#f0f6fc'
-      }
+      theme:TERM_THEMES[termThemeId].xterm
     });
     const fitAddon=new window.FitAddon.FitAddon();
     term.loadAddon(fitAddon);
@@ -847,17 +890,24 @@ async function terminalPage(view,path,rev){
         if(!name)throw new Error(vt('Nhập tên template.','Enter template name.'));
         const panes=ws.paneIds.map(pid=>termPanes.get(pid)).filter(Boolean).map(p=>({machineId:p.machineId,broadcastIncluded:p.broadcastIncluded,rect:{...p.rect}}));
         if(!panes.length)throw new Error(vt('Tab hiện tại không có khung VPS nào.','No panes to save.'));
-        const next=loadTermTemplates();
+        const next=loadTermTemplates().slice();
         const asNew=form.has('as_new');
+        let payload;
         if(existing&&!asNew){
-          const idx=next.findIndex(t=>t.id===existing.id);
-          if(idx>=0)next[idx]={...existing,name,broadcast:ws.broadcast,panes};
-          ws.title=name;
+          payload={id:existing.id,name,broadcast:ws.broadcast,panes};
         }else{
           const id='tpl-'+Date.now();
-          next.push({id,name,broadcast:ws.broadcast,panes});
-          ws.templateId=id;ws.title=name;
+          payload={id,name,broadcast:ws.broadcast,panes};
         }
+        const saved=await api('vps/terminal-templates',payload);
+        if(existing&&!asNew){
+          const idx=next.findIndex(t=>t.id===existing.id);
+          if(idx>=0)next[idx]=saved;else next.push(saved);
+        }else{
+          next.push(saved);
+          ws.templateId=saved.id;
+        }
+        ws.title=saved.name;
         saveTermTemplates(next);
         renderAll();
         syncTemplatesUI();
@@ -869,11 +919,13 @@ async function terminalPage(view,path,rev){
     const list=loadTermTemplates(),tpl=list.find(t=>t.id===tid);
     if(!tpl)return;
     modal(vt('Xoá template','Delete template'),'<p>'+vt('Xoá template ','Delete template ')+'<strong>'+escapeHTML(tpl.name)+'</strong>?</p>',async()=>{
+      await api('vps/terminal-templates/'+encodeURIComponent(tid),{method:'DELETE'});
       saveTermTemplates(loadTermTemplates().filter(t=>t.id!==tid));
       for(const w of termWorkspaces)if(w.templateId===tid)w.templateId='';
       syncTemplatesUI();
     });
   };
+  syncTermTemplatesFromServer(()=>{if(rev===revision){renderAll();syncTemplatesUI();}});
 
   $('#term-link-resize').onclick=e=>{
     linkedResize=!linkedResize;
@@ -912,6 +964,58 @@ async function terminalPage(view,path,rev){
     localStorage.setItem('vps-term-font',String(termFontSize));
     for(const p of termPanes.values()){if(p.term){p.term.options.fontSize=termFontSize;p.fitAddon?.fit();}}
   };
+  const themeBtn=$('#term-theme');
+  let themeMenu=null;
+  const applyTheme=id=>{
+    termThemeId=TERM_THEMES[id]?id:'light';
+    localStorage.setItem('vps-term-theme',termThemeId);
+    shell.dataset.theme=termThemeId;
+    syncThemeBtn();
+    const xtheme=TERM_THEMES[termThemeId].xterm;
+    for(const p of termPanes.values()){
+      if(p.term){p.term.options.theme=xtheme;p.term.refresh(0,p.term.rows-1);}
+    }
+  };
+  const closeThemeMenu=()=>{
+    if(themeMenu){themeMenu.remove();themeMenu=null;}
+    if(themeBtn)themeBtn.setAttribute('aria-expanded','false');
+  };
+  const syncThemeBtn=()=>{
+    if(!themeBtn)return;
+    const def=TERM_THEMES[termThemeId]||TERM_THEMES.light;
+    themeBtn.textContent=def.icon;
+    themeBtn.title=vt('Giao diện: ','Theme: ')+vt(def.label[0],def.label[1]);
+  };
+  if(themeBtn){
+    syncThemeBtn();
+    themeBtn.onclick=ev=>{
+      ev.stopPropagation();
+      if(themeMenu){closeThemeMenu();return;}
+      themeMenu=document.createElement('div');
+      themeMenu.className='term-theme-menu';
+      themeMenu.setAttribute('role','listbox');
+      themeMenu.dataset.light=(termThemeId==='light'||termThemeId==='solarized-light')?'1':'0';
+      for(const id of TERM_THEME_ORDER){
+        const def=TERM_THEMES[id];
+        const item=document.createElement('button');
+        item.type='button';
+        item.className='term-theme-item'+(id===termThemeId?' is-active':'');
+        item.setAttribute('role','option');
+        item.setAttribute('aria-selected',String(id===termThemeId));
+        item.innerHTML=`<span class="term-theme-swatch" style="background:${def.xterm.background};border-color:${def.xterm.foreground}"></span><span>${escapeHTML(vt(def.label[0],def.label[1]))}</span>`;
+        item.onclick=e=>{e.stopPropagation();applyTheme(id);closeThemeMenu();};
+        themeMenu.append(item);
+      }
+      document.body.append(themeMenu);
+      const r=themeBtn.getBoundingClientRect();
+      themeMenu.style.top=(r.bottom+6)+'px';
+      themeMenu.style.left=Math.max(8,Math.min(window.innerWidth-themeMenu.offsetWidth-8,r.right-themeMenu.offsetWidth))+'px';
+      themeBtn.setAttribute('aria-expanded','true');
+    };
+    document.addEventListener('click',ev=>{
+      if(themeMenu&&!themeMenu.contains(ev.target)&&ev.target!==themeBtn)closeThemeMenu();
+    });
+  }
   $('#term-font-dn').onclick=()=>setFont(-1);
   $('#term-font-up').onclick=()=>setFont(1);
   $('#term-clear').onclick=()=>{
@@ -926,8 +1030,14 @@ async function terminalPage(view,path,rev){
     if(ws.broadcast){ws.paneIds.forEach((id,idx)=>setTimeout(()=>connectPane(termPanes.get(id)),idx*70));}
     else{const p=getActivePane();if(p)connectPane(p);}
   };
+  const TERM_FS_KEY='vps-term-fullscreen';
+  if(sessionStorage.getItem(TERM_FS_KEY)==='1'){
+    shell.classList.add('is-fullscreen');
+    setTimeout(()=>fitWorkspacePanes(getActiveWorkspace()),50);
+  }
   $('#term-fullscreen').onclick=()=>{
     shell.classList.toggle('is-fullscreen');
+    sessionStorage.setItem(TERM_FS_KEY,shell.classList.contains('is-fullscreen')?'1':'0');
     setTimeout(()=>fitWorkspacePanes(getActiveWorkspace()),50);
   };
   const getStageDropSide=(ev)=>{

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import paramiko
 from fastapi import WebSocketDisconnect
+from shared.manager_core.ssh_transport import diagnose_ssh_error
 
 
 def _set_winsize(fd: int, rows: int, cols: int):
@@ -137,10 +138,7 @@ async def run_terminal_session(websocket, machine: dict, cols: int = 100, rows: 
         channel = await asyncio.to_thread(client.invoke_shell, term="xterm-256color", width=max(cols, 20), height=max(rows, 5))
         channel.settimeout(0.2)
     except Exception as exc:
-        detail = str(exc)
-        pw = machine.get("ssh_password") or ""
-        if pw:
-            detail = detail.replace(pw, "•••")
+        detail = diagnose_ssh_error(exc, machine)
         await websocket.send_json({"type": "error", "message": f"Không thể mở SSH Terminal: {detail}"})
         client.close()
         return
