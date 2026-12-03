@@ -233,7 +233,7 @@
 
   const HERO_TABS = {
     mongo: {
-      img: '/landing-page/previews/mongodb-manager/guide-overview.jpg',
+      img: '/landing-page/previews/mongodb-manager/guide-overview.webp',
       url: 'https://manager.domain/ — MongoDB Replica Set Topology',
       caption: {
         vi: 'MongoDB Manager — Tổng quan cụm Replica Set, Primary & Secondary',
@@ -241,7 +241,7 @@
       },
     },
     vps: {
-      img: '/landing-page/previews/vps-manager/server-health.jpg',
+      img: '/landing-page/previews/vps-manager/server-health.webp',
       url: 'https://manager.domain/vps/ — ZM VPS Manager Health & Operations',
       caption: {
         vi: 'ZM VPS Manager — Tổng quan tài nguyên CPU, RAM, Disk & chứng chỉ SSL',
@@ -271,8 +271,8 @@
           ],
         },
         shots: [
-          { label: { vi: 'Tổng quan Topology', en: 'Topology Overview' }, src: '/landing-page/previews/mongodb-manager/guide-overview.jpg' },
-          { label: { vi: 'Thành viên Replica Set', en: 'Replica Members' }, src: '/landing-page/previews/mongodb-manager/guide-replica.jpg' },
+          { label: { vi: 'Tổng quan Topology', en: 'Topology Overview' }, src: '/landing-page/previews/mongodb-manager/guide-overview.webp' },
+          { label: { vi: 'Thành viên Replica Set', en: 'Replica Members' }, src: '/landing-page/previews/mongodb-manager/guide-replica.webp' },
         ],
       },
       bootstrap: {
@@ -294,8 +294,8 @@
           ],
         },
         shots: [
-          { label: { vi: 'Các cụm MongoDB', en: 'MongoDB Clusters' }, src: '/landing-page/previews/mongodb-manager/guide-clusters.jpg' },
-          { label: { vi: 'Quản lý Máy chủ', en: 'Server Fleet' }, src: '/landing-page/previews/mongodb-manager/guide-machines.jpg' },
+          { label: { vi: 'Các cụm MongoDB', en: 'MongoDB Clusters' }, src: '/landing-page/previews/mongodb-manager/guide-clusters.webp' },
+          { label: { vi: 'Quản lý Máy chủ', en: 'Server Fleet' }, src: '/landing-page/previews/mongodb-manager/guide-machines.webp' },
         ],
       },
       data: {
@@ -317,8 +317,8 @@
           ],
         },
         shots: [
-          { label: { vi: 'Trình duyệt Dữ liệu', en: 'Data Explorer' }, src: '/landing-page/previews/mongodb-manager/guide-data.jpg' },
-          { label: { vi: 'User & Phân quyền', en: 'Users & Roles' }, src: '/landing-page/previews/mongodb-manager/guide-users.jpg' },
+          { label: { vi: 'Trình duyệt Dữ liệu', en: 'Data Explorer' }, src: '/landing-page/previews/mongodb-manager/guide-data.webp' },
+          { label: { vi: 'User & Phân quyền', en: 'Users & Roles' }, src: '/landing-page/previews/mongodb-manager/guide-users.webp' },
         ],
       },
       backup: {
@@ -340,8 +340,8 @@
           ],
         },
         shots: [
-          { label: { vi: 'Backup & Restore', en: 'Backup & Restore' }, src: '/landing-page/previews/mongodb-manager/guide-backup.jpg' },
-          { label: { vi: 'Cấu hình Workspace', en: 'Workspace Config' }, src: '/landing-page/previews/mongodb-manager/guide-settings.jpg' },
+          { label: { vi: 'Backup & Restore', en: 'Backup & Restore' }, src: '/landing-page/previews/mongodb-manager/guide-backup.webp' },
+          { label: { vi: 'Cấu hình Workspace', en: 'Workspace Config' }, src: '/landing-page/previews/mongodb-manager/guide-settings.webp' },
         ],
       },
       upgrade: {
@@ -363,9 +363,9 @@
           ],
         },
         shots: [
-          { label: { vi: 'Phiên bản & Nâng cấp', en: 'Version & Upgrades' }, src: '/landing-page/previews/mongodb-manager/guide-upgrade.jpg' },
-          { label: { vi: 'Chẩn đoán hệ thống', en: 'Diagnostics' }, src: '/landing-page/previews/mongodb-manager/guide-diagnostics.jpg' },
-          { label: { vi: 'Lịch sử tác vụ', en: 'Job History' }, src: '/landing-page/previews/mongodb-manager/guide-jobs.jpg' },
+          { label: { vi: 'Phiên bản & Nâng cấp', en: 'Version & Upgrades' }, src: '/landing-page/previews/mongodb-manager/guide-upgrade.webp' },
+          { label: { vi: 'Chẩn đoán hệ thống', en: 'Diagnostics' }, src: '/landing-page/previews/mongodb-manager/guide-diagnostics.webp' },
+          { label: { vi: 'Lịch sử tác vụ', en: 'Job History' }, src: '/landing-page/previews/mongodb-manager/guide-jobs.webp' },
         ],
       },
     },
@@ -389,9 +389,9 @@
           ],
         },
         shots: [
-          { label: { vi: 'Tổng quan tài nguyên', en: 'Server Health' }, src: '/landing-page/previews/vps-manager/server-health.jpg' },
-          { label: { vi: 'Tài khoản & SSH', en: 'Accounts & SSH' }, src: '/landing-page/previews/vps-manager/account-ssh.jpg' },
-          { label: { vi: 'Đổi Hostname', en: 'Hostname Rename' }, src: '/landing-page/previews/vps-manager/hostname-confirm.jpg' },
+          { label: { vi: 'Tổng quan tài nguyên', en: 'Server Health' }, src: '/landing-page/previews/vps-manager/server-health.webp' },
+          { label: { vi: 'Tài khoản & SSH', en: 'Accounts & SSH' }, src: '/landing-page/previews/vps-manager/account-ssh.webp' },
+          { label: { vi: 'Đổi Hostname', en: 'Hostname Rename' }, src: '/landing-page/previews/vps-manager/hostname-confirm.webp' },
         ],
       },
       nginx: {
@@ -413,8 +413,8 @@
           ],
         },
         shots: [
-          { label: { vi: 'Quản lý tên miền', en: 'Domain Actions' }, src: '/landing-page/previews/vps-manager/nginx-direct-actions.jpg' },
-          { label: { vi: 'Gia hạn & Tự động SSL', en: 'SSL Renewal' }, src: '/landing-page/previews/vps-manager/nginx-renew.jpg' },
+          { label: { vi: 'Quản lý tên miền', en: 'Domain Actions' }, src: '/landing-page/previews/vps-manager/nginx-direct-actions.webp' },
+          { label: { vi: 'Gia hạn & Tự động SSL', en: 'SSL Renewal' }, src: '/landing-page/previews/vps-manager/nginx-renew.webp' },
         ],
       },
       deploy: {
@@ -436,8 +436,8 @@
           ],
         },
         shots: [
-          { label: { vi: 'Danh sách Web Apps', en: 'Web Apps Overview' }, src: '/landing-page/previews/vps-manager/deploy-apps.jpg' },
-          { label: { vi: 'Popup Deploy Project', en: 'Deploy Modal' }, src: '/landing-page/previews/vps-manager/deploy-modal.jpg' },
+          { label: { vi: 'Danh sách Web Apps', en: 'Web Apps Overview' }, src: '/landing-page/previews/vps-manager/deploy-apps.webp' },
+          { label: { vi: 'Popup Deploy Project', en: 'Deploy Modal' }, src: '/landing-page/previews/vps-manager/deploy-modal.webp' },
         ],
       },
       docker: {
@@ -459,7 +459,7 @@
           ],
         },
         shots: [
-          { label: { vi: 'Docker & Container', en: 'Docker Containers' }, src: '/landing-page/previews/vps-manager/docker-containers.jpg' },
+          { label: { vi: 'Docker & Container', en: 'Docker Containers' }, src: '/landing-page/previews/vps-manager/docker-containers.webp' },
         ],
       },
       terminal: {
@@ -481,8 +481,8 @@
           ],
         },
         shots: [
-          { label: { vi: 'Nhiều VPS + Broadcast', en: 'Multi-VPS + Broadcast' }, src: '/landing-page/previews/vps-manager/ssh-terminal-multi.png' },
-          { label: { vi: 'Truecolor chạy btop', en: 'Truecolor btop' }, src: '/landing-page/previews/vps-manager/ssh-terminal-btop.png' },
+          { label: { vi: 'Nhiều VPS + Broadcast', en: 'Multi-VPS + Broadcast' }, src: '/landing-page/previews/vps-manager/ssh-terminal-multi.webp' },
+          { label: { vi: 'Truecolor chạy btop', en: 'Truecolor btop' }, src: '/landing-page/previews/vps-manager/ssh-terminal-btop.webp' },
         ],
       },
       sftp: {
@@ -504,7 +504,7 @@
           ],
         },
         shots: [
-          { label: { vi: 'SFTP 2 khung song song', en: 'Dual-Pane SFTP' }, src: '/landing-page/previews/vps-manager/sftp-dual-pane.png' },
+          { label: { vi: 'SFTP 2 khung song song', en: 'Dual-Pane SFTP' }, src: '/landing-page/previews/vps-manager/sftp-dual-pane.webp' },
         ],
       },
       infra: {
@@ -526,9 +526,9 @@
           ],
         },
         shots: [
-          { label: { vi: 'Software Center', en: 'Software Center' }, src: '/landing-page/previews/vps-manager/software-my-kits.jpg' },
-          { label: { vi: 'Git & SSH Key', en: 'Git & SSH Keys' }, src: '/landing-page/previews/vps-manager/git-ssh-keys.jpg' },
-          { label: { vi: 'Triển khai đa VPS', en: 'Multi-VPS Targets' }, src: '/landing-page/previews/vps-manager/multi-targets.jpg' },
+          { label: { vi: 'Software Center', en: 'Software Center' }, src: '/landing-page/previews/vps-manager/software-my-kits.webp' },
+          { label: { vi: 'Git & SSH Key', en: 'Git & SSH Keys' }, src: '/landing-page/previews/vps-manager/git-ssh-keys.webp' },
+          { label: { vi: 'Triển khai đa VPS', en: 'Multi-VPS Targets' }, src: '/landing-page/previews/vps-manager/multi-targets.webp' },
         ],
       },
     },
@@ -545,6 +545,12 @@
     vps: { key: 'health', shotIndex: 0 },
   };
 
+  function localizedPreviewSrc(src) {
+    if (!src) return src;
+    const base = src.replace(/-en(?=\.webp(?:[?#]|$))/i, '');
+    return lang === 'en' ? base.replace(/\.webp(?=[?#]|$)/i, '-en.webp') : base;
+  }
+
   function applyLanguage() {
     document.documentElement.lang = lang;
     const toggle = $('#lang-toggle');
@@ -557,6 +563,14 @@
     $$('[data-i18n-html]').forEach((el) => {
       const k = el.dataset.i18nHtml;
       el.innerHTML = lang === 'en' && I18N.en[k] ? I18N.en[k] : viDefaults.get(el);
+    });
+    $$('img[src*="previews/"]').forEach((img) => {
+      const next = localizedPreviewSrc(img.getAttribute('src'));
+      if (next && img.getAttribute('src') !== next) img.setAttribute('src', next);
+    });
+    $$('[data-lightbox*="previews/"]').forEach((el) => {
+      const next = localizedPreviewSrc(el.getAttribute('data-lightbox'));
+      if (next && el.getAttribute('data-lightbox') !== next) el.setAttribute('data-lightbox', next);
     });
 
     renderHero(activeState.hero);
@@ -571,7 +585,7 @@
     const url = $('#hero-url');
     const frame = $('#hero-browser');
     if (img) {
-      img.src = data.img;
+      img.src = localizedPreviewSrc(data.img);
       img.alt = data.caption[lang];
     }
     if (url) url.textContent = data.url;
@@ -600,7 +614,7 @@
     const shot = item.shots[shotIndex] || item.shots[0];
     const img = $(`#${group}-stage-img`);
     if (img) {
-      img.src = shot.src;
+      img.src = localizedPreviewSrc(shot.src);
       img.alt = `${item.title[lang]} — ${shot.label[lang]}`;
     }
 
@@ -750,8 +764,8 @@
       const other = HERO_TABS[otherKey];
       openLightbox(
         [
-          { src: cur.img, caption: cur.caption[lang] },
-          { src: other.img, caption: other.caption[lang] },
+          { src: localizedPreviewSrc(cur.img), caption: cur.caption[lang] },
+          { src: localizedPreviewSrc(other.img), caption: other.caption[lang] },
         ],
         0
       );
@@ -765,7 +779,7 @@
         const st = activeState[group];
         const item = SPOTLIGHTS[group][st.key];
         openLightbox(
-          item.shots.map((s) => ({ src: s.src, caption: `${item.title[lang]} — ${s.label[lang]}` })),
+          item.shots.map((s) => ({ src: localizedPreviewSrc(s.src), caption: `${item.title[lang]} — ${s.label[lang]}` })),
           st.shotIndex
         );
       }

@@ -2,44 +2,44 @@
 
 Chạy `bash start-web.sh` để mở **MongoDB Manager** tại [trang chính](http://127.0.0.1:8765/) và **ZM VPS Manager** tại [trang VPS](http://127.0.0.1:8765/vps/). Nhấn **ZM VPS Manager ↗** trên thanh trên cùng để chuyển sang VPS. Nhấn **← MongoDB Manager** để quay về màn hình MongoDB trước đó, trên cả máy tính và điện thoại. Hai giao diện dùng chung tài khoản quản trị, hồ sơ máy và lịch sử tác vụ.
 
-Mở trực tiếp một tab VPS hoặc MongoDB khi chưa đăng nhập sẽ tự động đưa bạn đến **trang giới thiệu** `/landing-page/index.html` (mặc định giao diện Sáng kèm nút chuyển Sáng/Tối, nút cuộn lên đầu trang, tự động zoom màn hình lớn đồng bộ `zm-ui-zoom`, tự nhận diện ngôn ngữ trình duyệt Tiếng Việt/English, ảnh thực tế cả MongoDB & ZM VPS và lightbox phóng to), từ đó chuyển sang `/login` (giữ nguyên đích `?next=...`). Sau khi khởi tạo tài khoản `admin` đầu tiên, hệ thống hỗ trợ **đăng ký & đăng nhập đa người dùng** với 3 vai trò phân quyền: **Admin** (`admin` — quản lý toàn bộ tài khoản, bật/tắt tự đăng ký và chuyển workspace), **Quản trị** (`manager` — quản lý các tài khoản `user` cấp dưới), và **User** (`user` — tự đăng ký trên `/login` hoặc được tạo bởi Admin/Quản trị). Mỗi người dùng sở hữu một **không gian lưu trữ và xử lý riêng** (`manager.sqlite3`, `secret.key`, `storage_config.json`, SSH keys độc lập theo từng workspace). Khi dùng backend **MongoDB**, khóa mã hóa (`_zm_meta.cipher_key`) cùng mật khẩu SSH, tài khoản OCI và các file SSH key/PEM đã nhập (`db://ssh-keys/<id>`) đều được mã hóa Fernet và đồng bộ trực tiếp trong MongoDB để mọi máy chủ mới tự giải mã mà không lưu file key cố định trên ổ đĩa. Admin và Quản trị mặc định làm việc trên workspace riêng của mình và có thể mở workspace của user cấp dưới từ popup **Quản lý người dùng**. Nhấn tên tài khoản trên thanh trên cùng để đổi thông tin cá nhân. Nút **Xem thử giao diện** có ở cả hai ứng dụng và giữ lựa chọn khi chuyển qua lại. Trong VPS Manager, chế độ này dùng máy, gói và website mẫu. [Trang giới thiệu Landing Page](previews/vps-manager/landing-page.jpg) · [Trang đăng nhập chung](previews/vps-manager/shared-login.jpg) · [Quên mật khẩu (User / Admin)](previews/vps-manager/forgot-password-split.jpg) · [Quản lý người dùng & phân quyền](previews/mongodb-manager/user-management.jpg) · [Chế độ xem thử VPS](previews/vps-manager/account-preview.jpg).
+Mở trực tiếp một tab VPS hoặc MongoDB khi chưa đăng nhập sẽ tự động đưa bạn đến **trang giới thiệu** `/landing-page/index.html` (mặc định giao diện Sáng kèm nút chuyển Sáng/Tối, nút cuộn lên đầu trang, tự động zoom màn hình lớn đồng bộ `zm-ui-zoom`, tự nhận diện ngôn ngữ trình duyệt Tiếng Việt/English, ảnh thực tế cả MongoDB & ZM VPS và lightbox phóng to), từ đó chuyển sang `/login` (giữ nguyên đích `?next=...`). Sau khi khởi tạo tài khoản `admin` đầu tiên, hệ thống hỗ trợ **đăng ký & đăng nhập đa người dùng** với 3 vai trò phân quyền: **Admin** (`admin` — quản lý toàn bộ tài khoản, bật/tắt tự đăng ký và chuyển workspace), **Quản trị** (`manager` — quản lý các tài khoản `user` cấp dưới), và **User** (`user` — tự đăng ký trên `/login` hoặc được tạo bởi Admin/Quản trị). Mỗi người dùng sở hữu một **không gian lưu trữ và xử lý riêng** (`manager.sqlite3`, `secret.key`, `storage_config.json`, SSH keys độc lập theo từng workspace). Khi dùng backend **MongoDB**, khóa mã hóa (`_zm_meta.cipher_key`) cùng mật khẩu SSH, tài khoản OCI và các file SSH key/PEM đã nhập (`db://ssh-keys/<id>`) đều được mã hóa Fernet và đồng bộ trực tiếp trong MongoDB để mọi máy chủ mới tự giải mã mà không lưu file key cố định trên ổ đĩa. Admin và Quản trị mặc định làm việc trên workspace riêng của mình và có thể mở workspace của user cấp dưới từ popup **Quản lý người dùng**. Nhấn tên tài khoản trên thanh trên cùng để đổi thông tin cá nhân. Nút **Xem thử giao diện** có ở cả hai ứng dụng và giữ lựa chọn khi chuyển qua lại. Trong VPS Manager, chế độ này dùng máy, gói và website mẫu. [Trang giới thiệu Landing Page](previews/vps-manager/landing-page.webp) · [Trang đăng nhập chung](previews/vps-manager/shared-login.webp) · [Quên mật khẩu (User / Admin)](previews/vps-manager/forgot-password-split.webp) · [Quản lý người dùng & phân quyền](previews/mongodb-manager/user-management.webp) · [Chế độ xem thử VPS](previews/vps-manager/account-preview.webp).
 
 - [Tài liệu MongoDB Manager](apps/mongodb_manager/docs/README.md)
 - [Tài liệu ZM VPS Manager](apps/vps_manager/docs/README.md)
 
 Trang **Tổng quan VPS** hiển thị tải CPU trung bình trong 1, 5 và 15 phút, RAM đang dùng, dung lượng phân vùng gốc, kernel và thời gian chạy tại lần kiểm tra gần nhất. Bên dưới là website theo hạn chứng chỉ, năm tác vụ gần nhất có thể bấm để xem log và phiên bản phần mềm phát hiện trong bộ cài. Bấm **Làm mới** để đọc lại tài nguyên.
 
-Trong **Tổng quan VPS**, nhập **Hostname mới**, bấm **Đổi hostname** và xác nhận tên cũ → tên mới. Manager dùng `hostnamectl`, đồng bộ `/etc/hosts` và ghi `preserve_hostname: true` vào `/etc/cloud/cloud.cfg.d/zz-zm-manager-hostname.cfg`. Khi xác minh thành công, tên mới xuất hiện ngay trên trang. Lịch sử tác vụ ghi tài khoản quản trị, máy đích, tên cũ, tên mới và kết quả. Địa chỉ kết nối SSH và tên hồ sơ VPS được giữ nguyên. [Ảnh xác nhận đổi hostname](previews/vps-manager/hostname-confirm.jpg).
+Trong **Tổng quan VPS**, nhập **Hostname mới**, bấm **Đổi hostname** và xác nhận tên cũ → tên mới. Manager dùng `hostnamectl`, đồng bộ `/etc/hosts` và ghi `preserve_hostname: true` vào `/etc/cloud/cloud.cfg.d/zz-zm-manager-hostname.cfg`. Khi xác minh thành công, tên mới xuất hiện ngay trên trang. Lịch sử tác vụ ghi tài khoản quản trị, máy đích, tên cũ, tên mới và kết quả. Địa chỉ kết nối SSH và tên hồ sơ VPS được giữ nguyên. [Ảnh xác nhận đổi hostname](previews/vps-manager/hostname-confirm.webp).
 
-![Tổng quan tài nguyên và hoạt động trên Ubuntu ARM64](previews/vps-manager/server-health.jpg)
+![Tổng quan tài nguyên và hoạt động trên Ubuntu ARM64](previews/vps-manager/server-health.webp)
 
-Trong **Nginx & tên miền**, chọn VPS và bấm trực tiếp các nút sửa, bật, tắt hoặc xóa trên dòng website. Nếu VPS chưa có Nginx, giao diện hiển thị nút **Cài Nginx ngay** hoặc **Mở Software Center →** ngay trên trang. Các nút hiển thị theo trạng thái và cấu hình của site. **Cấp SSL** hỗ trợ Certbot HTTP-01 và Cloudflare DNS-01. [Xem giao diện quản lý tên miền](previews/vps-manager/nginx-direct-actions.jpg).
+Trong **Nginx & tên miền**, chọn VPS và bấm trực tiếp các nút sửa, bật, tắt hoặc xóa trên dòng website. Nếu VPS chưa có Nginx, giao diện hiển thị nút **Cài Nginx ngay** hoặc **Mở Software Center →** ngay trên trang. Các nút hiển thị theo trạng thái và cấu hình của site. **Cấp SSL** hỗ trợ Certbot HTTP-01 và Cloudflare DNS-01. [Xem giao diện quản lý tên miền](previews/vps-manager/nginx-direct-actions.webp).
 
-**VPS mới chỉ có SSH key:** chọn **Thêm VPS**, nhập user của image (ví dụ `ubuntu` hoặc `opc`), chọn **SSH key** và đường dẫn private key trên máy chạy Manager. Bấm **Kiểm tra kết nối**, đối chiếu fingerprint với console VPS rồi xác nhận tin cậy. Trong **Tổng quan VPS → Tài khoản & SSH**, đặt mật khẩu Linux cho user đang kết nối. Chỉ đánh dấu tùy chọn SSH bằng mật khẩu khi muốn mở phương thức đăng nhập này. [Ảnh quản lý tài khoản](previews/vps-manager/account-ssh.jpg).
+**VPS mới chỉ có SSH key:** chọn **Thêm VPS**, nhập user của image (ví dụ `ubuntu` hoặc `opc`), chọn **SSH key** và đường dẫn private key trên máy chạy Manager. Bấm **Kiểm tra kết nối**, đối chiếu fingerprint với console VPS rồi xác nhận tin cậy. Trong **Tổng quan VPS → Tài khoản & SSH**, đặt mật khẩu Linux cho user đang kết nối. Chỉ đánh dấu tùy chọn SSH bằng mật khẩu khi muốn mở phương thức đăng nhập này. [Ảnh quản lý tài khoản](previews/vps-manager/account-ssh.webp).
 
-**Software Center** gồm 4 tab thống nhất ngay trên thanh công cụ: **Bộ cài của tôi** (10 bộ cài chọn sẵn và mục **Tất cả** đã ẩn các gói phụ thuộc nội bộ), **Dịch vụ** (liệt kê systemd service/timer đang chạy, trạng thái tự khởi động, RAM/PID và cho phép bật/tắt/khởi động lại), **Gói hệ điều hành** (đọc toàn bộ dpkg/RPM) và **Kho phần mềm** (tìm và xem trước kế hoạch cài gói ngoài bộ cài), kèm nút **Bảo trì gói**. Mỗi bộ hiển thị số mục đạt trên tổng số của VPS đang chọn. Dùng bộ lọc để xem phần còn thiếu hoặc chưa xác minh. **Tiếp tục →** kiểm tra trực tiếp các máy đã chọn, hiển thị phụ thuộc rồi đưa các máy cần cài vào hàng đợi. [Ảnh bộ Docker trên Ubuntu](previews/vps-manager/software-my-kits.jpg).
+**Software Center** gồm 4 tab thống nhất ngay trên thanh công cụ: **Bộ cài của tôi** (10 bộ cài chọn sẵn và mục **Tất cả** đã ẩn các gói phụ thuộc nội bộ), **Dịch vụ** (liệt kê systemd service/timer đang chạy, trạng thái tự khởi động, RAM/PID và cho phép bật/tắt/khởi động lại), **Gói hệ điều hành** (đọc toàn bộ dpkg/RPM) và **Kho phần mềm** (tìm và xem trước kế hoạch cài gói ngoài bộ cài), kèm nút **Bảo trì gói**. Mỗi bộ hiển thị số mục đạt trên tổng số của VPS đang chọn. Dùng bộ lọc để xem phần còn thiếu hoặc chưa xác minh. **Tiếp tục →** kiểm tra trực tiếp các máy đã chọn, hiển thị phụ thuộc rồi đưa các máy cần cài vào hàng đợi. [Ảnh bộ Docker trên Ubuntu](previews/vps-manager/software-my-kits.webp).
 
-**Docker & Compose** quản lý container qua daemon cục bộ của VPS. Tab **Đóng gói & Di chuyển** (mặc định) cho phép quét các app **PM2**, **Docker Compose**, cấu hình **Nginx + SSL** và dữ liệu **MongoDB** (`mongodump --gzip`) trên VPS đang chạy để đóng gói thành 1 file `.tar.gz`, tải về hoặc tải lên 1 lần để tự động cài phần mềm thiếu, khôi phục dữ liệu MongoDB, dựng lại ứng dụng và nạp Nginx/SSL trên bất kỳ VPS mới nào. Tab **Container** hiển thị tên, image, cổng, trạng thái, 200 dòng log gần nhất và nút Start/Stop/Restart. Tab **Compose** nhận đường dẫn tuyệt đối đến file YAML trên VPS, kiểm tra cấu hình và cho xem project, service, image trước khi xác nhận triển khai. [Hướng dẫn chi tiết Docker & Di chuyển VPS](apps/vps_manager/docs/README.md#docker--compose) · [Ảnh container thực tế](previews/vps-manager/docker-containers.jpg).
+**Docker & Compose** quản lý container qua daemon cục bộ của VPS. Tab **Đóng gói & Di chuyển** (mặc định) cho phép quét các app **PM2**, **Docker Compose**, cấu hình **Nginx + SSL** và dữ liệu **MongoDB** (`mongodump --gzip`) trên VPS đang chạy để đóng gói thành 1 file `.tar.gz`, tải về hoặc tải lên 1 lần để tự động cài phần mềm thiếu, khôi phục dữ liệu MongoDB, dựng lại ứng dụng và nạp Nginx/SSL trên bất kỳ VPS mới nào. Tab **Container** hiển thị tên, image, cổng, trạng thái, 200 dòng log gần nhất và nút Start/Stop/Restart. Tab **Compose** nhận đường dẫn tuyệt đối đến file YAML trên VPS, kiểm tra cấu hình và cho xem project, service, image trước khi xác nhận triển khai. [Hướng dẫn chi tiết Docker & Di chuyển VPS](apps/vps_manager/docs/README.md#docker--compose) · [Ảnh container thực tế](previews/vps-manager/docker-containers.webp).
 
-**Deploy & Web Apps** cho phép tải mã nguồn qua **Git Clone / Pull** (public hoặc private qua SSH alias/Personal Access Token), **Upload file nén** (`.zip`, `.tar.gz`, `.tgz`, `.tar` chia chunk 20 MB vượt giới hạn Cloudflare), **chọn cả thư mục từ máy tính** về **bất kỳ thư mục nào** trên VPS (hoặc chạy từ thư mục có sẵn — tự phát hiện repo `.git` / GitHub `origin`, branch, commit nằm sẵn trong thư mục để hiển thị hoặc chuyển sang `git pull`), đồng thời **tự quét & nhận quản lý các ứng dụng đang chạy bằng tay trên VPS** (PM2, Docker Container, Docker Compose, Systemd service, tiến trình mở cổng trực tiếp và site Nginx). Hệ thống hỗ trợ **tự nhận diện dự án** (`Next.js`, `Nuxt`, `NestJS`, `Express`, `React/Vite/Vue/Angular SPA`, `Web Dev Server`, `Docker Compose`, `Dockerfile`, `Rust Actix/Axum/Rocket/Trunk`, `Java/Spring Boot`, `C#/.NET`, `Ruby/Rails/Jekyll`, `Deno`, `FastAPI/Django/Flask`, `PHP/Laravel`, `Go`, `Hugo`, `MkDocs`, `Web tĩnh`), cài đặt qua `npm`, `bun`, `yarn`, `pnpm`, `cargo`, `maven`, `gradle`, `dotnet`, `bundler`, `deno`, `pip`, `composer`, `go` và khởi chạy linh hoạt qua **PM2**, **Systemd service**, **Docker / Compose** hoặc **Nginx tĩnh/SPA/PHP**, kèm chỉnh sửa `.env` mã hóa, tự cài công cụ thiếu và tự gắn tên miền Nginx. [Hướng dẫn Deploy & Web Apps](apps/vps_manager/docs/README.md#deploy--web-apps) · [Giao diện Deploy & Web Apps](previews/vps-manager/deploy-apps.jpg) · [Popup Deploy Project](previews/vps-manager/deploy-modal.jpg).
+**Deploy & Web Apps** cho phép tải mã nguồn qua **Git Clone / Pull** (public hoặc private qua SSH alias/Personal Access Token), **Upload file nén** (`.zip`, `.tar.gz`, `.tgz`, `.tar` chia chunk 20 MB vượt giới hạn Cloudflare), **chọn cả thư mục từ máy tính** về **bất kỳ thư mục nào** trên VPS (hoặc chạy từ thư mục có sẵn — tự phát hiện repo `.git` / GitHub `origin`, branch, commit nằm sẵn trong thư mục để hiển thị hoặc chuyển sang `git pull`), đồng thời **tự quét & nhận quản lý các ứng dụng đang chạy bằng tay trên VPS** (PM2, Docker Container, Docker Compose, Systemd service, tiến trình mở cổng trực tiếp và site Nginx). Hệ thống hỗ trợ **tự nhận diện dự án** (`Next.js`, `Nuxt`, `NestJS`, `Express`, `React/Vite/Vue/Angular SPA`, `Web Dev Server`, `Docker Compose`, `Dockerfile`, `Rust Actix/Axum/Rocket/Trunk`, `Java/Spring Boot`, `C#/.NET`, `Ruby/Rails/Jekyll`, `Deno`, `FastAPI/Django/Flask`, `PHP/Laravel`, `Go`, `Hugo`, `MkDocs`, `Web tĩnh`), cài đặt qua `npm`, `bun`, `yarn`, `pnpm`, `cargo`, `maven`, `gradle`, `dotnet`, `bundler`, `deno`, `pip`, `composer`, `go` và khởi chạy linh hoạt qua **PM2**, **Systemd service**, **Docker / Compose** hoặc **Nginx tĩnh/SPA/PHP**, kèm chỉnh sửa `.env` mã hóa, tự cài công cụ thiếu và tự gắn tên miền Nginx. [Hướng dẫn Deploy & Web Apps](apps/vps_manager/docs/README.md#deploy--web-apps) · [Giao diện Deploy & Web Apps](previews/vps-manager/deploy-apps.webp) · [Popup Deploy Project](previews/vps-manager/deploy-modal.webp).
 
 **Firewall** quản lý hai lớp trong một bảng: Ubuntu UFW (tự động đồng bộ `iptables` / `firewalld` nếu chưa cài UFW) và Oracle Cloud (Security List/NSG). Khi cài **Nginx**, tạo/nhập website Nginx hoặc **Deploy Project / Stack** có bật mở port hoặc gắn tên miền, hệ thống tự động mở các port tương ứng (`80`, `443` hoặc port ứng dụng) trên cả firewall máy chủ lẫn **Oracle Cloud** (nếu đã liên kết tài khoản OCI). Bảng hiển thị port LISTEN (tiến trình), truy cập nội bộ, kết nối bên ngoài từ máy chạy Manager (TCP), trạng thái UFW và Oracle, đồng thời cảnh báo port UFW đã mở nhưng Oracle Cloud còn chặn. **Mở port** hỗ trợ port đơn hoặc dải (`8000-8100`), TCP/UDP, Source CIDR và chọn UFW, Oracle Cloud hoặc cả hai; rule đã được bao phủ thì bỏ qua, rule hiện có không bị ghi đè, port SSH không thể đóng. VPS thường chỉ dùng lớp UFW. Oracle Cloud được nhận diện qua Instance Metadata; vào **Cấu hình Oracle Cloud** để thêm tài khoản (API Key hoặc Instance Principal), kiểm tra kết nối, chọn region và liên kết với VPS. Dùng OCI Python SDK (`oci`), không cần OCI CLI. Private key được mã hóa trong kho dữ liệu, không trả lại giao diện và không ghi log. Policy IAM tối thiểu cho compartment của VPS: `read instance-family`, `read virtual-network-family`, `manage security-lists`, `manage network-security-groups`. Instance Principal chỉ dùng khi chính Manager chạy trên VM Oracle thuộc Dynamic Group. Tiến trình và kết quả từng lớp nằm trong **Lịch sử tác vụ**. Ảnh preview sẽ bổ sung trong `previews/vps-manager/`.
 
-**Git & SSH Key** hiển thị phiên bản Git, OpenSSH Client, danh tính Git và các public key của tài khoản Linux trên VPS đang chọn. Tạo key ED25519 hoặc RSA 4096-bit, mở **Public key → Sao chép**, thêm vào tài khoản Git, rồi bấm **Kiểm tra kết nối**. Dùng **+ Alias** để chọn key riêng theo tài khoản, ví dụ `git clone git@github-work:nhom/project.git`. [Ảnh quản lý Git & SSH Key](previews/vps-manager/git-ssh-keys.jpg) · [Hướng dẫn sử dụng](apps/vps_manager/docs/README.md#git--ssh-key).
+**Git & SSH Key** hiển thị phiên bản Git, OpenSSH Client, danh tính Git và các public key của tài khoản Linux trên VPS đang chọn. Tạo key ED25519 hoặc RSA 4096-bit, mở **Public key → Sao chép**, thêm vào tài khoản Git, rồi bấm **Kiểm tra kết nối**. Dùng **+ Alias** để chọn key riêng theo tài khoản, ví dụ `git clone git@github-work:nhom/project.git`. [Ảnh quản lý Git & SSH Key](previews/vps-manager/git-ssh-keys.webp) · [Hướng dẫn sử dụng](apps/vps_manager/docs/README.md#git--ssh-key).
 
-**SSH Terminal** mở phiên SSH tương tác nhiều tab ngay trên trình duyệt bằng `xterm.js` + WebSocket PTY, hỗ trợ truecolor, ký tự box-drawing (`btop`, `htop`), con trỏ khối rõ nét và giải mã UTF-8 theo luồng để không lỗi ký tự khi truyền qua chunk. Hỗ trợ **chia khung nhiều VPS (Split-pane)** qua **+ Mở nhiều VPS** hoặc **+ Chia vào tab này**, kéo thả tiêu đề khung để chia/đổi vị trí, kéo thanh chia để đổi kích thước, phóng to từng khung và bật **Broadcast** để gõ lệnh đồng thời lên nhiều VPS. [Ảnh SSH Terminal chạy btop](previews/vps-manager/ssh-terminal-btop.png) · [Ảnh SSH Terminal nhiều VPS + Broadcast](previews/vps-manager/ssh-terminal-multi.png).
+**SSH Terminal** mở phiên SSH tương tác nhiều tab ngay trên trình duyệt bằng `xterm.js` + WebSocket PTY, hỗ trợ truecolor, ký tự box-drawing (`btop`, `htop`), con trỏ khối rõ nét và giải mã UTF-8 theo luồng để không lỗi ký tự khi truyền qua chunk. Hỗ trợ **chia khung nhiều VPS (Split-pane)** qua **+ Mở nhiều VPS** hoặc **+ Chia vào tab này**, kéo thả tiêu đề khung để chia/đổi vị trí, kéo thanh chia để đổi kích thước, phóng to từng khung và bật **Broadcast** để gõ lệnh đồng thời lên nhiều VPS. [Ảnh SSH Terminal chạy btop](previews/vps-manager/ssh-terminal-btop.webp) · [Ảnh SSH Terminal nhiều VPS + Broadcast](previews/vps-manager/ssh-terminal-multi.webp).
 
-**SFTP** cung cấp trình quản lý và truyền file 2 khung song song (phong cách Termius) nhiều tab ngay trên trình duyệt: mỗi khung kết nối độc lập tới bất kỳ VPS nào trong workspace để **chép/di chuyển file trực tiếp giữa 2 VPS**, kéo-thả hoặc tải lên/tải xuống từ máy tính cá nhân (hỗ trợ nén `.tar.gz` khi tải thư mục hoặc nhiều mục), tạo file/thư mục, đổi tên, phân quyền `chmod` (ma trận rwx + mã octal), sửa file text trực tiếp và theo dõi tiến trình ở **Hàng đợi truyền file**. Có nút **SFTP** trên từng khung **SSH Terminal** để mở nhanh. [Ảnh SFTP 2 khung song song](previews/vps-manager/sftp-dual-pane.png).
+**SFTP** cung cấp trình quản lý và truyền file 2 khung song song (phong cách Termius) nhiều tab ngay trên trình duyệt: mỗi khung kết nối độc lập tới bất kỳ VPS nào trong workspace để **chép/di chuyển file trực tiếp giữa 2 VPS**, kéo-thả hoặc tải lên/tải xuống từ máy tính cá nhân (hỗ trợ nén `.tar.gz` khi tải thư mục hoặc nhiều mục), tạo file/thư mục, đổi tên, phân quyền `chmod` (ma trận rwx + mã octal), sửa file text trực tiếp và theo dõi tiến trình ở **Hàng đợi truyền file**. Có nút **SFTP** trên từng khung **SSH Terminal** để mở nhanh. [Ảnh SFTP 2 khung song song](previews/vps-manager/sftp-dual-pane.webp).
 
 Sidebar VPS chia theo workspace, quản trị và hoạt động. Trên desktop, nút « thu gọn sidebar thành dải biểu tượng và lưu lựa chọn cho lần mở sau.
 
-Trong **Software Center → Bộ cài của tôi → Tiếp tục** hoặc **Nginx & tên miền → + Thêm tên miền**, đánh dấu các **Máy chủ đích** để cài cùng bộ gói hoặc tạo cùng một website trên nhiều VPS. **Lịch sử tác vụ → Tác vụ nhiều máy** hiển thị kết quả riêng và mở log theo máy. [Ảnh chọn máy đích](previews/vps-manager/multi-targets.jpg).
+Trong **Software Center → Bộ cài của tôi → Tiếp tục** hoặc **Nginx & tên miền → + Thêm tên miền**, đánh dấu các **Máy chủ đích** để cài cùng bộ gói hoặc tạo cùng một website trên nhiều VPS. **Lịch sử tác vụ → Tác vụ nhiều máy** hiển thị kết quả riêng và mở log theo máy. [Ảnh chọn máy đích](previews/vps-manager/multi-targets.webp).
 
-Ngay trên dòng website HTTPS đang bật, chọn **Gia hạn SSL** để chạy Certbot cho các chứng chỉ đang được site sử dụng (hỗ trợ cả `ssl_certificate` qua `include`, symlink/archive và đối chiếu trực tiếp từ `/etc/letsencrypt/renewal/*.conf`; nếu site được chép từ VPS khác và chưa có hồ sơ `/etc/letsencrypt/renewal`, nút **Cấp SSL** vẫn hiển thị để cấp lại hồ sơ Certbot mới trên VPS đích), hoặc **Thử gia hạn** (`--dry-run`) cho cả site do Manager quản lý lẫn site import từ ngoài. Thanh công cụ **Nginx & tên miền** hiển thị dải trạng thái **Tự gia hạn SSL** (hỗ trợ `certbot.timer`, `certbot-renew.timer`, `snap.certbot.renew.timer` với `RandomizedDelaySec` hoặc cron `/etc/cron.d/zm-certbot-renew` tự giãn cách ngẫu nhiên giờ/phút giữa các VPS để tránh đụng độ cùng thời điểm), nút **Token Cloudflare** để đẩy/cập nhật API token DNS-01 (`/etc/letsencrypt/zm-credentials/*.ini`, quyền `0600`) đồng loạt cho tất cả hoặc các VPS đã chọn (lưu mã hóa theo workspace), cho phép **Bật tự gia hạn SSL** hoặc **Thử gia hạn SSL** toàn bộ chứng chỉ, đồng thời tự động bật gia hạn định kỳ ngay sau khi **Cấp SSL** thành công. Khi dùng **Copy giữa các VPS**, có thể bật tùy chọn **Tự tạo hồ sơ tự gia hạn Certbot (Cloudflare DNS-01)** để tự động đẩy token đã lưu, cấp hồ sơ `renewal` và bật tự gia hạn trên VPS đích chỉ trong 1 lần bấm. Popup hiển thị tên hồ sơ Certbot trước khi chạy. [Ảnh nút gia hạn](previews/vps-manager/nginx-renew.jpg).
+Ngay trên dòng website HTTPS đang bật, chọn **Gia hạn SSL** để chạy Certbot cho các chứng chỉ đang được site sử dụng (hỗ trợ cả `ssl_certificate` qua `include`, symlink/archive và đối chiếu trực tiếp từ `/etc/letsencrypt/renewal/*.conf`; nếu site được chép từ VPS khác và chưa có hồ sơ `/etc/letsencrypt/renewal`, nút **Cấp SSL** vẫn hiển thị để cấp lại hồ sơ Certbot mới trên VPS đích), hoặc **Thử gia hạn** (`--dry-run`) cho cả site do Manager quản lý lẫn site import từ ngoài. Thanh công cụ **Nginx & tên miền** hiển thị dải trạng thái **Tự gia hạn SSL** (hỗ trợ `certbot.timer`, `certbot-renew.timer`, `snap.certbot.renew.timer` với `RandomizedDelaySec` hoặc cron `/etc/cron.d/zm-certbot-renew` tự giãn cách ngẫu nhiên giờ/phút giữa các VPS để tránh đụng độ cùng thời điểm), nút **Token Cloudflare** để đẩy/cập nhật API token DNS-01 (`/etc/letsencrypt/zm-credentials/*.ini`, quyền `0600`) đồng loạt cho tất cả hoặc các VPS đã chọn (lưu mã hóa theo workspace), cho phép **Bật tự gia hạn SSL** hoặc **Thử gia hạn SSL** toàn bộ chứng chỉ, đồng thời tự động bật gia hạn định kỳ ngay sau khi **Cấp SSL** thành công. Khi dùng **Copy giữa các VPS**, có thể bật tùy chọn **Tự tạo hồ sơ tự gia hạn Certbot (Cloudflare DNS-01)** để tự động đẩy token đã lưu, cấp hồ sơ `renewal` và bật tự gia hạn trên VPS đích chỉ trong 1 lần bấm. Popup hiển thị tên hồ sơ Certbot trước khi chạy. [Ảnh nút gia hạn](previews/vps-manager/nginx-renew.webp).
 
-Mỗi file cấu hình chiếm một dòng trong danh sách website. Các tuyến HTTP chuyển hướng và HTTPS reverse proxy cùng file hiển thị chung một bộ nút thao tác. [Ảnh website có hai tuyến](previews/vps-manager/nginx-file-routes.jpg). Trên desktop, tên miền và file cấu hình, định tuyến và nhóm thao tác nằm ở ba cột thẳng hàng. Trên điện thoại, các nút nằm ngay dưới thông tin site. Giao diện đặt trạng thái cạnh tên miền, phân biệt HTTP/HTTPS bằng nhãn màu và dùng nút pastel theo thao tác. **Chi tiết website** mở cấu hình Nginx hiện có trên máy, diff trước khi áp dụng, bản sao để rollback, trạng thái SSL và nhật ký. [Ảnh nhãn và nút thao tác](previews/vps-manager/nginx-actions.jpg) · [Ảnh danh sách website](previews/vps-manager/nginx-inventory.jpg) · [Hướng dẫn Nginx](apps/vps_manager/docs/README.md#website-đã-có-trên-vps).
+Mỗi file cấu hình chiếm một dòng trong danh sách website. Các tuyến HTTP chuyển hướng và HTTPS reverse proxy cùng file hiển thị chung một bộ nút thao tác. [Ảnh website có hai tuyến](previews/vps-manager/nginx-file-routes.webp). Trên desktop, tên miền và file cấu hình, định tuyến và nhóm thao tác nằm ở ba cột thẳng hàng. Trên điện thoại, các nút nằm ngay dưới thông tin site. Giao diện đặt trạng thái cạnh tên miền, phân biệt HTTP/HTTPS bằng nhãn màu và dùng nút pastel theo thao tác. **Chi tiết website** mở cấu hình Nginx hiện có trên máy, diff trước khi áp dụng, bản sao để rollback, trạng thái SSL và nhật ký. [Ảnh nhãn và nút thao tác](previews/vps-manager/nginx-actions.webp) · [Ảnh danh sách website](previews/vps-manager/nginx-inventory.webp) · [Hướng dẫn Nginx](apps/vps_manager/docs/README.md#website-đã-có-trên-vps).
 
-[Giao diện VPS trên điện thoại](previews/vps-manager/mobile.jpg)
+[Giao diện VPS trên điện thoại](previews/vps-manager/mobile.webp)
 
 Quản trị MongoDB Community trên VPS Ubuntu từ một giao diện web tiếng Việt hoặc tiếng Anh. Mỗi workspace tương ứng với một cụm. Manager kết nối MongoDB để đọc dữ liệu và quản lý replica set. Khi cần cài gói, điều khiển dịch vụ hoặc đọc nhật ký, Manager dùng SSH của VPS được chọn.
 
@@ -59,11 +59,11 @@ bash start-web.sh
 
 Mở [127.0.0.1:8765](http://127.0.0.1:8765) trên máy đang chạy Manager. Lần đầu, tạo tài khoản quản trị và lưu mã khôi phục. Manager tự đăng nhập. Chọn **Xem thử giao diện** để khám phá cụm minh họa trong ảnh dưới đây.
 
-![Tổng quan một workspace minh họa với primary và các secondary](previews/mongodb-manager/guide-overview.jpg)
+![Tổng quan một workspace minh họa với primary và các secondary](previews/mongodb-manager/guide-overview.webp)
 
 Trên điện thoại, bấm **☰** cạnh tên màn hình để mở menu. Các nút ngôn ngữ, xem thử và tài khoản nằm ở hàng bên dưới.
 
-![Thanh điều hướng trên điện thoại](previews/mongodb-manager/mobile-overview.jpg)
+![Thanh điều hướng trên điện thoại](previews/mongodb-manager/mobile-overview.webp)
 
 <details>
 <summary>Chạy nền bằng PM2, truy cập từ xa và khôi phục tài khoản</summary>
@@ -87,11 +87,11 @@ Bấm avatar để sửa tài khoản web. Nếu mất mật khẩu, chọn **Qu
 <details>
 <summary>Đăng nhập, thiết lập ban đầu và quản trị tài khoản</summary>
 
-![Đăng nhập MongoDB Manager](previews/mongodb-manager/login-preview.jpg)
+![Đăng nhập MongoDB Manager](previews/mongodb-manager/login-preview.webp)
 
-![Hướng dẫn thiết lập ban đầu](previews/mongodb-manager/onboarding-preview.jpg)
+![Hướng dẫn thiết lập ban đầu](previews/mongodb-manager/onboarding-preview.webp)
 
-![Quản lý tài khoản quản trị web](previews/mongodb-manager/manager-admin.jpg)
+![Quản lý tài khoản quản trị web](previews/mongodb-manager/manager-admin.webp)
 
 </details>
 
@@ -151,9 +151,9 @@ Các thẻ trạng thái, member, độ trễ và backup dẫn đến phần qu�
 <details>
 <summary>Giao diện tổng quan và trạng thái cụm</summary>
 
-![Tổng quan MongoDB Manager](previews/mongodb-manager/web-preview.jpg)
+![Tổng quan MongoDB Manager](previews/mongodb-manager/web-preview.webp)
 
-![Trạng thái cụm API Express](previews/mongodb-manager/api-express-live.jpg)
+![Trạng thái cụm API Express](previews/mongodb-manager/api-express-live.webp)
 
 </details>
 
@@ -165,7 +165,7 @@ Mỗi hồ sơ lưu tên hiển thị, seed list, tên replica set, database xá
 - **Chỉnh kết nối** dùng khi đổi endpoint, tài khoản hoặc thiết lập TLS. **Xóa hồ sơ** bỏ kết nối đã lưu trong Manager. Để thay đổi membership thật, dùng **Gỡ** trên member của replica set.
 - **SSH cho tất cả các cụm** cho phép đánh dấu những VPS thực sự dùng chung tài khoản. Việc lưu cập nhật thông tin đăng nhập của Manager. Mật khẩu Linux trên VPS chỉ thay đổi khi quản trị viên thay đổi trên chính VPS.
 
-![Trang Các cụm MongoDB trong workspace minh họa](previews/mongodb-manager/guide-clusters.jpg)
+![Trang Các cụm MongoDB trong workspace minh họa](previews/mongodb-manager/guide-clusters.webp)
 
 <a id="machines"></a>
 
@@ -185,7 +185,7 @@ Thêm VPS bằng **IP public** hoặc DNS public, **cổng MongoDB** (thường 
 
 SSH hỗ trợ mật khẩu và key/agent. Với mật khẩu, Manager lưu host key ở lần kết nối đầu. Nếu khóa thay đổi, đối chiếu fingerprint từ console VPS rồi cập nhật qua **Xác minh khóa SSH**. Khi chạy Manager dưới systemd, SSH dùng home và known_hosts của tài khoản chạy dịch vụ.
 
-![Máy chủ và các thao tác riêng cho từng VPS](previews/mongodb-manager/guide-machines.jpg)
+![Máy chủ và các thao tác riêng cho từng VPS](previews/mongodb-manager/guide-machines.webp)
 
 <a id="replica"></a>
 
@@ -198,7 +198,7 @@ SSH hỗ trợ mật khẩu và key/agent. Với mật khẩu, Manager lưu host
 - **Chuyển sang SECONDARY / ARBITER.** Kiểm tra endpoint và vai trò đích trong popup. Luồng chuyển vai trò dừng service trên VPS đã chọn rồi thêm lại với thư mục dữ liệu mới. Khi chuyển thành Secondary cần chờ đồng bộ ban đầu. Kiểm tra dung lượng trống trước khi chạy.
 - **Write Concern.** Chọn mức xác nhận ghi mặc định của cụm. Với `w=1`, primary xác nhận ghi. Với `majority`, việc xác nhận phụ thuộc số member dữ liệu có quyền bỏ phiếu. Trong cụm một primary, một secondary và một arbiter, cả hai node dữ liệu cần sẵn sàng để xác nhận ghi majority.
 
-![Bảng member, cấu hình bầu chọn và các thao tác Replica Set](previews/mongodb-manager/guide-replica.jpg)
+![Bảng member, cấu hình bầu chọn và các thao tác Replica Set](previews/mongodb-manager/guide-replica.webp)
 
 <a id="users"></a>
 
@@ -208,7 +208,7 @@ SSH hỗ trợ mật khẩu và key/agent. Với mật khẩu, Manager lưu host
 
 Bảng định danh user bằng cả **username và database xác thực**. Bấm **Đổi mật khẩu** ở đúng dòng. Nếu đó là tài khoản kết nối hiện tại, Manager cập nhật mật khẩu hồ sơ sau khi MongoDB chấp nhận thay đổi. **Lưu mật khẩu** dành cho tài khoản đã có: nhập mật khẩu biết trước để Manager xác thực và lưu mã hóa. Biểu tượng mắt hiển thị giá trị đã lưu. **Xóa** thu hồi user trong database xác thực đã chọn.
 
-![Danh sách user, database xác thực, role và thao tác mật khẩu](previews/mongodb-manager/guide-users.jpg)
+![Danh sách user, database xác thực, role và thao tác mật khẩu](previews/mongodb-manager/guide-users.webp)
 
 <a id="data"></a>
 
@@ -220,7 +220,7 @@ Bảng định danh user bằng cả **username và database xác thực**. Bấ
 4. Mở một document, bấm trực tiếp giá trị cần sửa rồi **Lưu**. Dùng **Sửa JSON** khi cần sửa nhiều trường cùng lúc. Khi thêm document có thể bỏ `_id` để MongoDB tự sinh. Khi cập nhật, giữ nguyên `_id`.
 5. **Backup collection** điền sẵn database và collection đang xem. **Xóa** trong popup document tác động một document. **Xóa database** ở danh sách database tác động toàn bộ database ứng dụng đã chọn.
 
-![Trình duyệt dữ liệu mở đến collection với bộ lọc và danh sách document](previews/mongodb-manager/guide-data.jpg)
+![Trình duyệt dữ liệu mở đến collection với bộ lọc và danh sách document](previews/mongodb-manager/guide-data.webp)
 
 <a id="backup"></a>
 
@@ -242,7 +242,7 @@ Trên mỗi dòng, dùng **ID backup**, thời gian, phạm vi và tên máy lư
 - **Restore** kiểm tra checksum trước khi ghi. Nếu gặp khóa trùng, kiểm tra đích đã có dữ liệu chưa. Với backup theo collection, Manager có thể đối chiếu BSON, cấu hình và index để nhận ra bản đã khôi phục trùng khớp. Chỉ bật thay thế collection nếu muốn bỏ nội dung hiện có ở đích.
 - **Lịch backup** thuộc từng workspace. Sau khi bật, kiểm tra giờ chạy kế tiếp trên giao diện. **Tạm dừng lịch** ngừng các lượt tiếp theo. Đóng tab vẫn chạy lịch khi tiến trình Manager còn hoạt động. Lịch sử từng lượt nằm trong **Lịch sử tác vụ**.
 
-![Trang Backup và restore với lựa chọn máy lưu và danh sách archive](previews/mongodb-manager/guide-backup.jpg)
+![Trang Backup và restore với lựa chọn máy lưu và danh sách archive](previews/mongodb-manager/guide-backup.webp)
 
 <a id="settings"></a>
 
@@ -252,18 +252,18 @@ Mở **Cấu hình** để đối chiếu tên cụm, seed list, replica set, us
 
 Tài khoản trong **Sửa tài khoản quản trị** dùng để đăng nhập web. Khi đổi tên hoặc mật khẩu, nhập mật khẩu Manager hiện tại, lưu và đăng nhập lại. Lưu mã khôi phục mới. Toàn bộ hệ thống (Landing Page, `/login`, MongoDB Manager và ZM VPS Manager) tự động nhận diện ngôn ngữ máy/trình duyệt (hiển thị Tiếng Việt nếu máy dùng `vi`/`vi-VN`, còn lại hiển thị English) và cho phép chuyển thủ công bất cứ lúc nào.
 
-![Cấu hình workspace với hồ sơ MongoDB và SSH cho cụm](previews/mongodb-manager/guide-settings.jpg)
+![Cấu hình workspace với hồ sơ MongoDB và SSH cho cụm](previews/mongodb-manager/guide-settings.webp)
 
 <a id="diagnostics"></a>
 
 <details>
 <summary>Kết nối SSH của các cụm và từng VPS</summary>
 
-![Hồ sơ SSH trong cụm](previews/mongodb-manager/cluster-ssh-preview.jpg)
+![Hồ sơ SSH trong cụm](previews/mongodb-manager/cluster-ssh-preview.webp)
 
-![Danh sách SSH của các cụm](previews/mongodb-manager/ssh-all-clusters.jpg)
+![Danh sách SSH của các cụm](previews/mongodb-manager/ssh-all-clusters.webp)
 
-![Cấu hình xác thực SSH bằng mật khẩu](previews/mongodb-manager/ssh-password-preview.jpg)
+![Cấu hình xác thực SSH bằng mật khẩu](previews/mongodb-manager/ssh-password-preview.webp)
 
 </details>
 
@@ -278,7 +278,7 @@ Tài khoản trong **Sửa tài khoản quản trị** dùng để đăng nhập
 | Keyfile sai quyền | Với instance Manager đã dừng, chọn **Sửa quyền keyfile và khởi động instance Manager**. Manager xác minh unit, cấu hình và owner trước khi đặt mode 0400 và khởi động. |
 | Thiếu dung lượng hoặc có dấu hiệu lỗi WiredTiger | Kiểm tra nơi chứa dbPath và log. Giữ bản sao có thể phục hồi trước khi xử lý lưu trữ. Trang dịch vụ đưa kết quả chẩn đoán cho quản trị viên. |
 
-![Ba phép kiểm tra kết nối MongoDB, môi trường VPS và nhật ký dịch vụ](previews/mongodb-manager/guide-diagnostics.jpg)
+![Ba phép kiểm tra kết nối MongoDB, môi trường VPS và nhật ký dịch vụ](previews/mongodb-manager/guide-diagnostics.webp)
 
 <a id="upgrade"></a>
 
@@ -291,22 +291,22 @@ Ba nút **Nâng cấp Ubuntu**, **Nâng cấp MongoDB** và **Nâng cả hai** m
 <details>
 <summary>Xem ảnh chọn VPS và ba thao tác nâng cấp</summary>
 
-![Kiểm tra Ubuntu và MongoDB trên một VPS trong chế độ minh họa](previews/mongodb-manager/guide-upgrade.jpg)
+![Kiểm tra Ubuntu và MongoDB trên một VPS trong chế độ minh họa](previews/mongodb-manager/guide-upgrade.webp)
 
 </details>
 
 <details>
 <summary>Chọn thao tác và kiểm tra phiên bản trên VPS</summary>
 
-![Nút nâng riêng Ubuntu và MongoDB](previews/mongodb-manager/upgrade-actions.jpg)
+![Nút nâng riêng Ubuntu và MongoDB](previews/mongodb-manager/upgrade-actions.webp)
 
-![Nâng cả hai trên máy đã chọn](previews/mongodb-manager/upgrade-both.jpg)
+![Nâng cả hai trên máy đã chọn](previews/mongodb-manager/upgrade-both.webp)
 
-![Danh mục phiên bản](previews/mongodb-manager/release-catalog.jpg)
+![Danh mục phiên bản](previews/mongodb-manager/release-catalog.webp)
 
-![Kiểm tra tương thích Ubuntu và MongoDB](previews/mongodb-manager/ubuntu-compatibility.jpg)
+![Kiểm tra tương thích Ubuntu và MongoDB](previews/mongodb-manager/ubuntu-compatibility.webp)
 
-![Trạng thái khi dịch vụ MongoDB đã dừng](previews/mongodb-manager/compatibility-stopped.jpg)
+![Trạng thái khi dịch vụ MongoDB đã dừng](previews/mongodb-manager/compatibility-stopped.webp)
 
 </details>
 
@@ -319,24 +319,24 @@ Trong lúc nâng Ubuntu, theo dõi gói đang xử lý và giai đoạn chờ VP
 <details>
 <summary>Chọn đích và xem kế hoạch Ubuntu</summary>
 
-![Chọn phiên bản Ubuntu đích](previews/mongodb-manager/upgrade-ubuntu-dialog.jpg)
+![Chọn phiên bản Ubuntu đích](previews/mongodb-manager/upgrade-ubuntu-dialog.webp)
 
-![Lộ trình nâng Ubuntu](previews/mongodb-manager/ubuntu-upgrade.jpg)
+![Lộ trình nâng Ubuntu](previews/mongodb-manager/ubuntu-upgrade.webp)
 
-![Kế hoạch nâng riêng Ubuntu](previews/mongodb-manager/ubuntu-only-plan.jpg)
+![Kế hoạch nâng riêng Ubuntu](previews/mongodb-manager/ubuntu-only-plan.webp)
 
-![Kiểm tra trước khi nâng Ubuntu trên máy có dịch vụ MongoDB đã dừng](previews/mongodb-manager/ubuntu-service-inactive.jpg)
+![Kiểm tra trước khi nâng Ubuntu trên máy có dịch vụ MongoDB đã dừng](previews/mongodb-manager/ubuntu-service-inactive.webp)
 
 </details>
 
 <details>
 <summary>Chọn nhánh và xem kế hoạch MongoDB</summary>
 
-![Chọn nhánh MongoDB](previews/mongodb-manager/upgrade-mongo-dialog.jpg)
+![Chọn nhánh MongoDB](previews/mongodb-manager/upgrade-mongo-dialog.webp)
 
-![Xem trước kế hoạch nâng MongoDB](previews/mongodb-manager/mongodb-upgrade-plan.jpg)
+![Xem trước kế hoạch nâng MongoDB](previews/mongodb-manager/mongodb-upgrade-plan.webp)
 
-![Phiên bản gói MongoDB khi dịch vụ đã dừng](previews/mongodb-manager/mongodb-inactive-current.jpg)
+![Phiên bản gói MongoDB khi dịch vụ đã dừng](previews/mongodb-manager/mongodb-inactive-current.webp)
 
 </details>
 
@@ -348,18 +348,18 @@ Mở **Lịch sử tác vụ → Chi tiết** để xem tên thao tác, VPS ho�
 
 Nếu một thao tác đang giữ đúng VPS hoặc tài nguyên cụm mà thao tác mới cần, Manager mở nhật ký của tác vụ đang giữ tài nguyên. Công việc độc lập trên VPS khác có thể chạy song song. Sau lỗi, đọc bước cuối đã hoàn tất trước khi thử lại. Ví dụ, nếu membership đã được ghi nhưng hết thời gian chờ đồng bộ, kiểm tra node trên **Replica Set** trước khi thêm lần nữa.
 
-![Lịch sử tác vụ của workspace với trạng thái và nút mở chi tiết](previews/mongodb-manager/guide-jobs.jpg)
+![Lịch sử tác vụ của workspace với trạng thái và nút mở chi tiết](previews/mongodb-manager/guide-jobs.webp)
 
 <details>
 <summary>Mở lại tác vụ và theo dõi tiến độ gói</summary>
 
-![Bảng theo dõi tác vụ đang chạy](previews/mongodb-manager/active-upgrade-monitor.jpg)
+![Bảng theo dõi tác vụ đang chạy](previews/mongodb-manager/active-upgrade-monitor.webp)
 
-![Thời gian và tiến độ nâng Ubuntu](previews/mongodb-manager/ubuntu-upgrade-progress.jpg)
+![Thời gian và tiến độ nâng Ubuntu](previews/mongodb-manager/ubuntu-upgrade-progress.webp)
 
-![Hoạt động APT và dpkg trên VPS](previews/mongodb-manager/upgrade-package-activity.jpg)
+![Hoạt động APT và dpkg trên VPS](previews/mongodb-manager/upgrade-package-activity.webp)
 
-![Tiến độ APT sau khi khôi phục kho gói](previews/mongodb-manager/ubuntu-apt-recovery.jpg)
+![Tiến độ APT sau khi khôi phục kho gói](previews/mongodb-manager/ubuntu-apt-recovery.webp)
 
 </details>
 
@@ -372,29 +372,29 @@ Nếu một thao tác đang giữ đúng VPS hoặc tài nguyên cụm mà thao 
 
 Trong bảng theo dõi Ubuntu, dòng **SSH** hiển thị lần thử kết nối gần nhất khi VPS tạm ngắt. Khi kết nối lại, bảng cập nhật chặng và tiến độ, còn nhật ký giữ thời điểm ngắt để đối chiếu.
 
-![Theo dõi kết nối SSH khi nâng Ubuntu](previews/mongodb-manager/ubuntu-ssh-status.jpg)
+![Theo dõi kết nối SSH khi nâng Ubuntu](previews/mongodb-manager/ubuntu-ssh-status.webp)
 
 Nếu bước nâng MongoDB phát hiện VPS chưa cài mongod, bấm **Xem kế hoạch cài** để kiểm tra bản cài mới trên đúng máy và nhánh đã chọn.
 
-![Bước MongoDB trên máy chưa cài](previews/mongodb-manager/mongo-install-required.jpg)
+![Bước MongoDB trên máy chưa cài](previews/mongodb-manager/mongo-install-required.webp)
 
 Nút **Nâng cấp MongoDB** và **Nâng cả hai** mở cả tác vụ cài mới đang chạy trên máy đã chọn. Bảng theo dõi ghi thời gian chạy, hoạt động APT/dpkg và tiến độ tải hoặc cài gói. Ước tính cho từng chặng xuất hiện khi APT đã trả đủ mẫu tiến độ.
 
-![Theo dõi cài MongoDB](previews/mongodb-manager/mongo-install-progress.jpg)
+![Theo dõi cài MongoDB](previews/mongodb-manager/mongo-install-progress.webp)
 
 Nếu popup kế hoạch đã mở trước lúc máy bắt đầu cài MongoDB, bấm **Xem kế hoạch** sẽ mở tác vụ đang chạy ngay cả khi APT chưa tạo dịch vụ mongod.
 
-![Tác vụ đang tải gói trước khi tạo mongod](previews/mongodb-manager/mongo-install-service-pending.jpg)
+![Tác vụ đang tải gói trước khi tạo mongod](previews/mongodb-manager/mongo-install-service-pending.webp)
 
 **Nâng cấp MongoDB** đọc phiên bản gói trên VPS khi unit đã bị mask và mongod đã dừng. Nếu proxy trả HTTP 502, giao diện hiển thị trạng thái kết nối tới Manager.
 
-![Kiểm tra MongoDB trên linux1929](previews/mongodb-manager/mongo-linux1929-version.jpg)
+![Kiểm tra MongoDB trên linux1929](previews/mongodb-manager/mongo-linux1929-version.webp)
 
 ## Cập nhật tài liệu
 
 Cập nhật mục hướng dẫn liên quan trong cùng thay đổi mã nguồn. Khi giao diện thay đổi, chụp ảnh bằng workspace minh họa, lưu trong [previews/](previews/) và dùng liên kết tương đối để GitHub hiển thị ảnh.
 
-Trong **Thêm tên miền**, dùng **Domain bổ sung** cho các tên cùng phục vụ một website. Bấm **+ Thêm website khác** để tạo nhiều file cấu hình độc lập trên các VPS đã chọn. Mỗi website có kiểu, backend, cổng hoặc thư mục riêng. Chọn **Node.js** cho ứng dụng chạy qua cổng (Express, Next.js, Nuxt SSR), **Vue / React / Angular · SPA** cho thư mục build có `index.html`, **Web tĩnh** cho HTML thông thường. Các kiểu PHP-FPM, redirect, WebSocket, SSE và gRPC cũng có trong form. Trên từng VPS, Manager kiểm tra tên trùng, chạy `nginx -t` rồi reload một lần cho cả nhóm. [Ảnh thêm nhiều website](previews/vps-manager/nginx-create-multiple.jpg) · [Ảnh editor cấu hình](previews/vps-manager/domain-editor.jpg).
+Trong **Thêm tên miền**, dùng **Domain bổ sung** cho các tên cùng phục vụ một website. Bấm **+ Thêm website khác** để tạo nhiều file cấu hình độc lập trên các VPS đã chọn. Mỗi website có kiểu, backend, cổng hoặc thư mục riêng. Chọn **Node.js** cho ứng dụng chạy qua cổng (Express, Next.js, Nuxt SSR), **Vue / React / Angular · SPA** cho thư mục build có `index.html`, **Web tĩnh** cho HTML thông thường. Các kiểu PHP-FPM, redirect, WebSocket, SSE và gRPC cũng có trong form. Trên từng VPS, Manager kiểm tra tên trùng, chạy `nginx -t` rồi reload một lần cho cả nhóm. [Ảnh thêm nhiều website](previews/vps-manager/nginx-create-multiple.webp) · [Ảnh editor cấu hình](previews/vps-manager/domain-editor.webp).
 
 Tổng quan VPS và Software Center dùng chung bản thông tin gần nhất của từng máy, lưu trong kho dữ liệu mã hóa của Manager. Sau 5 phút, khi mở màn hình, Manager hiển thị bản đã lưu rồi đọc lại qua SSH. Nút **Làm mới** kiểm tra ngay. Trước khi xác nhận cài phần mềm, popup kiểm tra trực tiếp các máy đã chọn.
 
@@ -412,7 +412,7 @@ Các tài nguyên tĩnh (`.js`, `.css`) dùng `Cache-Control: no-cache, must-rev
 
 Nhóm kit **SSL & Certbot** trong Software Center giữ gọn `certbot`, `python3-certbot-dns-cloudflare`, `openssl` và `ca-certificates`. Khi bấm **Xác nhận** trong popup (như **Copy Nginx & SSL giữa các VPS**), lỗi cũ được xóa ngay, nút hiển thị spinner xử lý và đóng popup để theo dõi tiến trình trực tiếp qua banner.
 
-Đã bổ sung tab **SFTP** (`#sftp`) theo mô hình Termius nhiều tab, 2 khung song song (hỗ trợ chuyển đổi **Chế độ 1 khung / 2 khung**, **Đảo khung**, kéo thả/đổi kích thước khung tự do, phóng to từng khung và chế độ toàn màn hình), duyệt thư mục, ẩn/hiện file ẩn, tìm kiếm/sắp xếp, kéo-thả upload với tiến trình, tải xuống file lẻ hoặc `.tar.gz`, truyền file giữa các khung VPS hoặc **Local (máy hiện tại)**, `chmod` trực quan, sửa file text trong popup (chiều cao `66vh`, chiều ngang tự co giãn `660px`–`1180px` theo độ dài dòng nội dung) và nút mở nhanh **SFTP** từ từng khung **SSH Terminal**. [Ảnh SFTP 2 khung](previews/vps-manager/sftp-dual-pane.png).
+Đã bổ sung tab **SFTP** (`#sftp`) theo mô hình Termius nhiều tab, 2 khung song song (hỗ trợ chuyển đổi **Chế độ 1 khung / 2 khung**, **Đảo khung**, kéo thả/đổi kích thước khung tự do, phóng to từng khung và chế độ toàn màn hình), duyệt thư mục, ẩn/hiện file ẩn, tìm kiếm/sắp xếp, kéo-thả upload với tiến trình, tải xuống file lẻ hoặc `.tar.gz`, truyền file giữa các khung VPS hoặc **Local (máy hiện tại)**, `chmod` trực quan, sửa file text trong popup (chiều cao `66vh`, chiều ngang tự co giãn `660px`–`1180px` theo độ dài dòng nội dung) và nút mở nhanh **SFTP** từ từng khung **SSH Terminal**. [Ảnh SFTP 2 khung](previews/vps-manager/sftp-dual-pane.webp).
 
 Khi mở port trong **Firewall**, ngoài UFW và Oracle Cloud, Manager tự động xử lý rule `REJECT --reject-with icmp-host-prohibited` mặc định trên `iptables` (hoặc chèn rule `ACCEPT` trước `REJECT` nếu UFW đang tắt/chưa cài, kể cả khi chỉ chọn lớp Oracle Cloud, và đồng bộ `firewalld`/`netfilter-persistent`) để port thông ngay từ bên ngoài; các nhãn trạng thái UFW/Oracle hiển thị màu sắc phân biệt (`Mở`, `Giới hạn IP`/`UFW tắt`, `Đóng`/`Chặn`).
 
@@ -424,7 +424,7 @@ Trang `/login` đặt timeout 12 giây khi kiểm tra `/api/auth/status` để k
 
 Đã tối ưu cấu hình mẫu Nginx ([nginx-manager.conf.example](deploy/nginx-manager.conf.example)) hỗ trợ WebSocket (`Upgrade`/`Connection`, `proxy_read_timeout 3600s`) cho **SSH Terminal**, `client_max_body_size 0` + `proxy_request_buffering off` cho upload **SFTP** lớn và `gzip_proxied any` cho Cloudflare; đồng thời tối ưu mẫu **WebSocket**, **Node.js** và preset **Load Balancer** khi tạo tên miền mới (bắt đầu từ `listen 80;` trước khi cấp SSL bằng Certbot). Trình duyệt cũng tự động **chia nhỏ file thành từng chunk 20 MB** khi tải lên qua **SFTP** và **Docker bundle** để vượt giới hạn 100 MB/request khi bật proxy Cloudflare (đám mây cam). Ngoài ra, [start-web.sh](start-web.sh) bổ sung `--timeout-graceful-shutdown 5` và [pm2.start.json](pm2.start.json) đặt `"kill_timeout": 8000` để `pm2 reload`/`pm2 restart` không bị treo 3 phút khi đang có phiên WebSocket **SSH Terminal** mở; khi chưa cấu hình `MONGO_MANAGER_PUBLIC_URL`, [auth.py](shared/manager_core/auth.py) và [http.py](shared/manager_core/http.py) cho phép truy cập từ bất kỳ domain nào trỏ về máy chủ (chỉ kiểm tra khớp `Origin` host) thay vì chặn `403` chỉ cho `localhost`.
 
-Ngoài ra, thanh tiêu đề trang trên cả **ZM VPS Manager** ([index.html](apps/vps_manager/frontend/index.html), [app.js](apps/vps_manager/frontend/app.js), [website.js](apps/vps_manager/frontend/website.js), [style.css](apps/vps_manager/frontend/style.css)) và **MongoDB Manager** ([app.js](apps/mongodb_manager/frontend/app.js), [data-explorer.js](apps/mongodb_manager/frontend/data-explorer.js), [styles.css](apps/mongodb_manager/frontend/styles.css)) bổ sung nút mũi tên khung vuông **Quay lại** (`#page-back`, `34×34px` đặt ngay bên trái tiêu đề `<h1>`): **tự động ẩn hoàn toàn** khi chưa có trang trước đó hoặc đang ở các trang tab đầu chọn từ menu sidebar, và **chỉ hiện** khi đi sâu vào tác vụ/trang con từ một trang khác (trên VPS Manager như `Deploy & Web Apps` → **SFTP**, `Nginx & tên miền` → chi tiết site `#domains?site=...`, `Tổng quan VPS` → shortcut mục con hoặc chuyển từ bảng `Máy chủ`; trên MongoDB Manager như `Tổng quan` → `Quản lý thành viên →`, `Chẩn đoán & nâng cấp` → `#upgrade`, `Cài đặt` → `Quản lý người dùng` `#accounts`, hoặc `Dữ liệu` → mở `Collections` của một database trong Data Explorer), giữ thẳng hàng mép trái tiêu đề khi ở tab đầu và khôi phục lịch sử qua `sessionStorage` (`vps-nav-stack`, `mongo-nav-stack`). [Ảnh nút quay lại trên Phiên bản & nâng cấp](previews/mongodb-manager/page-back-upgrade.jpg).
+Ngoài ra, thanh tiêu đề trang trên cả **ZM VPS Manager** ([index.html](apps/vps_manager/frontend/index.html), [app.js](apps/vps_manager/frontend/app.js), [website.js](apps/vps_manager/frontend/website.js), [style.css](apps/vps_manager/frontend/style.css)) và **MongoDB Manager** ([app.js](apps/mongodb_manager/frontend/app.js), [data-explorer.js](apps/mongodb_manager/frontend/data-explorer.js), [styles.css](apps/mongodb_manager/frontend/styles.css)) bổ sung nút mũi tên khung vuông **Quay lại** (`#page-back`, `34×34px` đặt ngay bên trái tiêu đề `<h1>`): **tự động ẩn hoàn toàn** khi chưa có trang trước đó hoặc đang ở các trang tab đầu chọn từ menu sidebar, và **chỉ hiện** khi đi sâu vào tác vụ/trang con từ một trang khác (trên VPS Manager như `Deploy & Web Apps` → **SFTP**, `Nginx & tên miền` → chi tiết site `#domains?site=...`, `Tổng quan VPS` → shortcut mục con hoặc chuyển từ bảng `Máy chủ`; trên MongoDB Manager như `Tổng quan` → `Quản lý thành viên →`, `Chẩn đoán & nâng cấp` → `#upgrade`, `Cài đặt` → `Quản lý người dùng` `#accounts`, hoặc `Dữ liệu` → mở `Collections` của một database trong Data Explorer), giữ thẳng hàng mép trái tiêu đề khi ở tab đầu và khôi phục lịch sử qua `sessionStorage` (`vps-nav-stack`, `mongo-nav-stack`). [Ảnh nút quay lại trên Phiên bản & nâng cấp](previews/mongodb-manager/page-back-upgrade.webp).
 
 Trên `/vps/`, `overviewPage` dùng chung một bộ đếm `_vpsMetricsTimer` (10 giây, tự dừng sau 2 lỗi liên tiếp) để tránh rò rỉ `setInterval` gọi `/metrics` qua SSH trùng lặp, và không tự chạy `?refresh=true` quét toàn bộ gói khi mở tab **Tổng quan VPS** (chỉ quét nền khi mở **Software Center** hoặc bấm **Làm mới**).
 
@@ -435,9 +435,9 @@ Các điểm chọn và hiển thị máy chủ trên **ZM VPS Manager** (bộ c
 - Tự động quét nhận diện framework và gợi ý lệnh cài/build/chạy cho nhiều loại web và ngôn ngữ: **Node.js / Bun (API / SSR)** (`npm`/`bun`/`yarn`/`pnpm`), **Frontend SPA** (React, Vite, Vue, Angular, Svelte, Rust Trunk WASM), **Web tĩnh** (`HTML/CSS/JS`, `Hugo`, `MkDocs`, `Jekyll`), **Web Dev Server** (Hot Reload / Vite/Next dev), **Docker Compose**, **Dockerfile**, **Rust** (`cargo` — Actix-web, Axum, Rocket, Poem, Leptos), **Java / Spring Boot** (`Maven` / `Gradle`), **C# / .NET** (`ASP.NET Core`), **Ruby** (`Bundler` / Rails / Puma), **Deno** (`Fresh` / Hono / Oak), **Python** (`.venv` + `pip` cho FastAPI/Django/Flask), **PHP / Laravel** (`composer` + `PHP-FPM`), **Go** và **Custom**.
 - Chạy nền bền bỉ qua **PM2** (các lệnh trực tiếp dạng `pm2 start <file.json|ecosystem>` như `pm2 start pm2.api.json` được **chạy thẳng trực tiếp bằng `pm2 start ...`** tại thư mục dự án, không bọc qua `.zm-run.py`/`pm2-runtime`, tự ánh xạ trạng thái/log/control theo tên cấu hình hoặc `pm_cwd`/`pm_id`; các lệnh khác như `bun run start`, `npm run start`, Python/Go vẫn chạy qua `.zm-run.py` tự chuyển thư mục gốc `app_dir`, nạp `.env` theo chuẩn dotenv/Bun — loại bỏ chú thích `#...` cuối dòng không bọc nháy để không làm hỏng URL kết nối database như `MONGODB_URI`, hỗ trợ nháy đơn/nháy kép giữ `#` bên trong + `pm2 save` và tự làm mới `.zm-run.py` khi `Start`/`Restart`), **Systemd service** (`zm-app-*.service` + `journalctl`), **Docker Container**, **Docker Compose** hoặc phục vụ tĩnh qua **Nginx**; tự quét các **port đang sử dụng** trên VPS (`used_ports` qua `ss`/`lsof` + các app đã lưu) để gợi ý port trống tránh trùng lặp (`3000` → `3001`) và cảnh báo ngay cạnh ô port kèm nút chọn nhanh; cập nhật Git qua `FETCH_HEAD` (hỗ trợ đổi branch/tag trên shallow clone và HTTP Git, giữ tối đa 6 dòng cuối thông báo lỗi đa dòng khi lệnh Git/build thất bại thay vì chỉ dòng cuối, đồng thời nút **Deploy / Cập nhật** dùng đúng cờ `clean_git` cho `git reset --hard` thay vì gán nhầm `clean_target` và tự tách cấu hình `/home` chưa clone sang `/home/<tên-dự-án>`), sửa form `+ Thêm VPS` chế độ `local` ([servers.js](apps/vps_manager/frontend/servers.js)) điền hợp lệ `user`/`ssh_auth` mặc định, tự tạo `.venv` khi lệnh build/chạy dùng `.venv/`, truyền biến môi trường `export` xuyên suốt chuỗi lệnh `&&`, ưu tiên tên binary `[[bin]]` trong `Cargo.toml`, kèm **tự cài công cụ thiếu**, **tự gắn tên miền Nginx**, **mở port Firewall** (tự động chuyển sang `iptables` qua `fw-host` khi VPS như Oracle Cloud chưa cài `ufw` thay vì văng lỗi `[Errno 2] 'ufw'`), xem log (tự cuộn xuống cuối, kèm nút **Làm mới** và **Xóa log** trực tiếp qua `DELETE /api/vps/apps/{id}/logs`), điều khiển `Start`/`Stop`/`Restart` (kèm icon SVG đồng bộ trên từng nút thao tác của danh sách ứng dụng) và bấm **SFTP** trên từng ứng dụng ([sftp.js](apps/vps_manager/frontend/sftp.js), [deploy.js](apps/vps_manager/frontend/deploy.js)) sẽ mở **chế độ 1 khung** (`singlePane`) nạp thẳng vào đúng thư mục dự án trên VPS. Các trường nhạy cảm `git_token` và `env_content` được bổ sung vào `SECRET_FIELDS` trong [store.py](shared/manager_core/store.py) để mã hóa Fernet trên cả SQLite và MongoDB.
 
-![Giao diện Deploy & Web Apps](previews/vps-manager/deploy-apps.jpg)
+![Giao diện Deploy & Web Apps](previews/vps-manager/deploy-apps.webp)
 
-![Popup Deploy Project mới dạng wizard 3 bước](previews/vps-manager/deploy-modal.jpg)
+![Popup Deploy Project mới dạng wizard 3 bước](previews/vps-manager/deploy-modal.webp)
 
 Mục **Máy chủ** ở cả MongoDB Manager (nút **Gán cụm** cạnh **Lấy tên từ VPS**, nút **Copy IP VPS** có icon và ô tìm kiếm máy chủ) và VPS Manager (nút **Copy IP VPS** có icon và **+ Thêm từ Seed list** nền trắng đồng bộ, nút **Gán cụm** đặt cạnh ô tìm kiếm trong **Danh sách máy chủ**, hiển thị đồng bộ tên cụm MongoDB trên từng máy) mở popup chọn máy chủ (có tìm kiếm, lọc theo trạng thái/cụm, đổi cụm trực tiếp từng dòng hoặc tick nhiều máy để **gán hàng loạt**, giới hạn hiển thị 100 mục/lượt và chỉ lưu các máy có thay đổi) mà không làm đổi bố cục bảng hay form máy chủ. Bảng danh sách máy chủ ở cả hai bên đều phân trang `25 / 50 / 100` dòng mỗi trang để tải nhanh khi có hàng nghìn VPS. Popup **Token Cloudflare cho các VPS** mặc định chỉ chọn VPS hiện tại (có sẵn ô **Chọn tất cả** khi cần áp dụng hàng loạt). Trang **Tổng quan VPS** hiển thị kèm địa chỉ IP của VPS ngay cạnh hostname và có popup **Nâng cấp máy chủ** dùng trực tiếp quy trình **Nâng cấp Ubuntu** hoàn chỉnh của MongoDB Manager (`/api/machines/<id>/active-upgrade`, `/api/releases`, `/api/plans`, `/api/jobs`, `/api/jobs/<id>/resume`): kiểm tra lộ trình Ubuntu, kiến trúc, trạng thái APT/dịch vụ trước khi nâng, xác nhận sao lưu và theo dõi tiến trình `%` + reboot qua SSH theo thời gian thực (cùng nút tương ứng ở **Software Center**) hỗ trợ chọn một hoặc nhiều VPS để chạy `upgrade-packages`, `dist-upgrade` (`full-upgrade`) hoặc nâng cấp phiên bản Ubuntu LTS (`ubuntu-release` / `do-release-upgrade`).
 
@@ -454,3 +454,5 @@ Giao diện **MongoDB Manager** cũng được chuyển sang đường dẫn `/m
 Ngoài ra, cấu hình **Google OAuth 2.0** và **Email (SMTP)** đã được gộp chung vào một tab **Google & Email** (`#integrations`, chỉ hiển thị với tài khoản `admin`) nằm dưới mục **Hệ thống** trên cả **ZM VPS Manager** ([vps_manager/frontend/index.html](apps/vps_manager/frontend/index.html), [vps_manager/frontend/app.js](apps/vps_manager/frontend/app.js)) và **MongoDB Manager** ([mongodb_manager/frontend/app.js](apps/mongodb_manager/frontend/app.js)), dùng chung giao diện từ `zmIntegrationsPage` trong [users.js](shared/manager_core/frontend/users.js) (gọn hơn, không lặp nút trong trang **Cài đặt**).
 
 Đồng thời bổ sung workflow GitHub Pages [.github/workflows/pages.yml](.github/workflows/pages.yml) để tự động build và xuất bản trang giới thiệu tĩnh (`shared/manager_core/landing/` + `previews/` + trích xuất `favicon.svg` thuần text từ [web_assets.py](shared/manager_core/web_assets.py) không cần cài thêm thư viện Python, chuyển sang đường dẫn tương đối `./`) lên GitHub Pages khi push nhánh `main`; trên môi trường `.github.io`, [landing.js](shared/manager_core/landing/landing.js) bỏ qua gọi `/api/auth/status` và trỏ các nút đăng nhập về `https://vm.zivofly.com/login`. Ngoài ra, bổ sung workflow phát hành ứng dụng [.github/workflows/release-desktop.yml](.github/workflows/release-desktop.yml) **chỉ chạy khi gắn tag phiên bản `v*.*.*`** (hoặc chạy thủ công `workflow_dispatch`, không chạy khi `git push` thông thường) để tự động truyền `ZM_APP_VERSION` và build trọn bộ `ZM-Manager-<version>-macOS.dmg` ([build-macos.sh](desktop/build-macos.sh), đóng gói kèm shortcut kéo-thả vào `Applications` và bố cục cửa sổ icon view trên máy cục bộ, bỏ qua `osascript` trên CI headless để tránh treo), `ZM-Manager-<version>-Windows.exe` 1 file độc lập ([build-windows.ps1](desktop/build-windows.ps1), PyInstaller `--onefile` trong [zm-manager.spec](desktop/zm-manager.spec)) và `ZM-Manager-<version>-Android.apk` (ứng dụng WebView Android tại [mobile/android/](mobile/android/) kết nối mặc định `https://vm.zivofly.com`, bổ sung mirror Maven Central của Google trong [settings.gradle.kts](mobile/android/settings.gradle.kts) để tránh lỗi `429 Too Many Requests` khi build trên GitHub Actions) rồi đăng lên **GitHub Releases**; đồng thời [desktop/app.py](desktop/app.py) nhúng `desktop/version.json` và bổ sung mục **Máy chủ → Kiểm tra cập nhật…** cho cả macOS & Windows; cả app desktop ([app.py](desktop/app.py)) lẫn Android ([MainActivity.kt](mobile/android/app/src/main/java/com/zm/manager/MainActivity.kt)) đều gắn nhận diện `ZMManagerApp/1.0` / `X-ZM-App` và Android bổ sung cầu nối `openExternal()` để mở trình duyệt ngoài khi **Đăng nhập / Liên kết Google** (dùng `desktop_nonce` + `/api/auth/google/desktop-poll`), đồng thời [auth.py](shared/manager_core/auth.py), [http.py](shared/manager_core/http.py) và [account.js](shared/manager_core/frontend/account.js) lưu cờ phiên bền vững (`persistent=True`, không tự đăng xuất theo idle 30 phút hay 8 giờ) kể cả khi kết nối tới máy chủ web từ xa như `https://vm.zivofly.com`.
+
+Toàn bộ ảnh xem trước trong [previews/](previews/) đã được nén tối ưu sang định dạng `.webp` (giảm từ `5.41 MB` xuống `1.62 MB` cho 78 ảnh tiếng Việt, giữ độ nét giao diện) và bổ sung bộ 28 ảnh chụp giao diện tiếng Anh (`*-en.webp`, tổng `808.2 KB`) trong [previews/mongodb-manager/](previews/mongodb-manager/) và [previews/vps-manager/](previews/vps-manager/); [landing.js](shared/manager_core/landing/landing.js) tự động chuyển đổi ảnh Hero, Spotlight, Gallery và Lightbox theo ngôn ngữ `vi`/`en` trên trang giới thiệu. [Ảnh tổng quan tiếng Anh](previews/mongodb-manager/guide-overview-en.webp) · [Ảnh VPS tiếng Anh](previews/vps-manager/server-health-en.webp).

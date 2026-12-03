@@ -173,11 +173,11 @@ def test_landing_page_routes_assets_and_seo(tmp_path):
         assert js.status_code == 200
         assert js.headers["cache-control"] == "public, max-age=31536000, immutable"
 
-        mongo_img = client.get("/landing-page/previews/mongodb-manager/guide-overview.jpg")
+        mongo_img = client.get("/landing-page/previews/mongodb-manager/guide-overview.webp")
         assert mongo_img.status_code == 200
         assert mongo_img.headers["content-type"].startswith("image/")
 
-        vps_img = client.get("/landing-page/previews/vps-manager/server-health.jpg")
+        vps_img = client.get("/landing-page/previews/vps-manager/server-health.webp")
         assert vps_img.status_code == 200
         assert vps_img.headers["content-type"].startswith("image/")
 

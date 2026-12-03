@@ -4,16 +4,16 @@ Nhấn **ZM VPS Manager ↗** trên thanh trên cùng để mở giao diện VPS
 
 - **Tổng quan VPS** đọc OS, kiến trúc, CPU, RAM, ổ đĩa và trạng thái Nginx trực tiếp trên máy.
 - **Software Center** gộp chung 4 tab **Bộ cài của tôi**, **Dịch vụ**, **Gói hệ điều hành** và **Kho phần mềm** cùng nút **Bảo trì gói** ngay trên thanh công cụ. Tab **Dịch vụ** đọc `systemctl` (trạng thái chạy, tự khởi động, RAM, PID) để bật/tắt/khởi động lại dịch vụ không thiết yếu, đồng thời khóa thao tác dừng/vô hiệu hóa với các dịch vụ hệ thống quan trọng (SSH, systemd, mạng). `manifests/kits.json` quy định 10 bộ cài; các gói chỉ đóng vai trò phụ thuộc nội bộ được đánh dấu `hidden` trong `manifests/install.json` để danh sách **Tất cả** gọn hơn nhưng vẫn tự động cài kèm khi cần. Mở **Tổng quan VPS → Tài khoản & SSH** để đặt mật khẩu Linux hoặc cấu hình SSH password.
-- **Docker & Compose** quản lý container, triển khai file Compose và đóng gói/di chuyển toàn bộ VPS qua 1 file `.tar.gz` duy nhất. Xem chi tiết tại mục [Docker & Compose](#docker--compose). [Container trên VM Ubuntu](../../../previews/vps-manager/docker-containers.jpg).
+- **Docker & Compose** quản lý container, triển khai file Compose và đóng gói/di chuyển toàn bộ VPS qua 1 file `.tar.gz` duy nhất. Xem chi tiết tại mục [Docker & Compose](#docker--compose). [Container trên VM Ubuntu](../../../previews/vps-manager/docker-containers.webp).
 - **Firewall** hợp nhất UFW và Oracle Cloud Firewall (OCI SDK, xác thực API Key hoặc Instance Principal). Xem [README chính](../../../README.md) để biết quyền IAM và cách mở port đồng thời hai lớp.
 - **Nginx & tên miền** đọc các site do Manager tạo trên VPS. Thêm domain với cổng localhost hoặc chọn ứng dụng PM2 có biến PORT. Mỗi site có thao tác sửa cổng, bật, tắt, xóa và cấp SSL. Tắt site chuyển cấu hình từ `/etc/nginx/conf.d/` sang `/etc/nginx/zm-disabled/`. Manager lưu bản sao cấu hình vào `/etc/nginx/zm-backups/`, kiểm tra `nginx -t`, reload và khôi phục cấu hình khi áp dụng thất bại. Xóa site giữ lại chứng chỉ trên VPS.
 - **Cấp SSL** cần cài Certbot và plugin trong Software Center. Chọn plugin Nginx cho HTTP-01 khi tên miền trỏ về VPS và cổng 80 truy cập được từ Internet. Chọn plugin Cloudflare cho DNS-01, nhập email và token có quyền `Zone:DNS:Edit` cho zone đó. Plugin dùng tệp `/etc/letsencrypt/zm-credentials/<domain>.ini` (quyền 0600) trên VPS để gia hạn. Sau khi cấp thành công, site phục vụ cả HTTP và HTTPS, đồng thời Manager tự động kích hoạt lịch tự gia hạn SSL có giãn cách thời gian ngẫu nhiên giữa các VPS (`RandomizedDelaySec` trên `certbot.timer`/`certbot-renew.timer`/`snap.certbot.renew.timer`, hoặc giờ/phút ngẫu nhiên + độ trễ `0–15` phút trong `/etc/cron.d/zm-certbot-renew`) để tránh nhiều VPS gia hạn cùng một thời điểm. Nút **Thử gia hạn** chạy Certbot dry-run cho đúng chứng chỉ (kể cả site đã có sẵn trên VPS). Dải trạng thái **Tự gia hạn SSL** và tab **SSL** của từng website hiển thị trạng thái tự gia hạn và nút **Bật tự gia hạn SSL** khi chưa kích hoạt. [Tài liệu Certbot Cloudflare](https://certbot-dns-cloudflare.readthedocs.io/en/stable/).
 
-![Quản lý tên miền Nginx](../../../previews/vps-manager/nginx-domains.jpg)
+![Quản lý tên miền Nginx](../../../previews/vps-manager/nginx-domains.webp)
 
 - **Lịch sử tác vụ** hiển thị job từ hai ứng dụng trên máy đã chọn. Mở job để đọc log và kết quả.
 
-![Software Center](../../../previews/vps-manager/software-my-kits.jpg)
+![Software Center](../../../previews/vps-manager/software-my-kits.webp)
 
 Chạy riêng với hai thư mục `apps/vps_manager/` và `shared/manager_core/` tại gốc checkout.
 
@@ -34,7 +34,7 @@ Form tạo hỗ trợ static, PHP-FPM, redirect, reverse proxy, WebSocket, SSE v
 
 Editor áp dụng theo **file**. Popup diff liệt kê các domain trong file trước khi lưu. Mở **Lịch sử thay đổi** để xem diff và khôi phục bản trước. Editor chỉnh các file site đang được include trong `sites-available` và `conf.d` có cấu trúc cấp ngoài là server/upstream. Nhật ký hiển thị phần cuối của file văn bản dưới `/var/log/nginx/`; số đếm HTTP status tính trên các dòng đang hiển thị và có thể bao gồm nhiều website chung log.
 
-![Danh sách website trên VPS](../../../previews/vps-manager/nginx-inventory.jpg)
+![Danh sách website trên VPS](../../../previews/vps-manager/nginx-inventory.webp)
 
 
 ### Tài khoản Linux và SSH
@@ -43,7 +43,7 @@ Hồ sơ SSH key có thể dùng khóa mặc định hoặc đường dẫn priv
 
 Khi cần thay đổi chính sách SSH, worker sao lưu sshd_config dưới /run/zm-manager-ssh, đặt timer rollback 150 giây và kiểm tra chính sách trước khi reload. Manager mở phiên mới bằng key và mật khẩu để xác minh. Nếu mất kết nối ở bước này, xem trạng thái lại sau thời hạn rollback. Mật khẩu Linux vừa đặt vẫn có hiệu lực khi cấu hình SSH được phục hồi.
 
-![Tài khoản và SSH](../../../previews/vps-manager/account-ssh.jpg)
+![Tài khoản và SSH](../../../previews/vps-manager/account-ssh.webp)
 
 
 ### Danh mục cài đặt
@@ -77,7 +77,7 @@ Chọn VPS rồi mở **Git & SSH Key**. **Cài công cụ / Cập nhật** sử
 - **Gỡ alias** giữ lại file key. **Xóa key** yêu cầu xác nhận, gỡ key khỏi agent của Manager, xóa các file của key và alias do Manager quản lý trên VPS. Việc thu hồi public key đã đăng ký ở nhà cung cấp Git thực hiện trong tài khoản của nhà cung cấp.
 - **Lịch sử tác vụ** hiển thị từng bước, kết quả và lỗi. Passphrase chỉ được chuyển đến worker để thực hiện tác vụ.
 
-![Danh tính Git, SSH key và alias trên VPS Ubuntu](../../../previews/vps-manager/git-ssh-keys.jpg)
+![Danh tính Git, SSH key và alias trên VPS Ubuntu](../../../previews/vps-manager/git-ssh-keys.webp)
 
 ## Docker & Compose
 
@@ -124,7 +124,7 @@ Dùng để chạy hoặc cập nhật một project đã có file `compose.yaml
 2. Tích **Tải image mới trước khi triển khai** nếu muốn chạy `docker compose pull` trước khi `up -d`.
 3. Bấm **Kiểm tra cấu hình**: Manager chạy `docker compose config` để xác thực cú pháp, hiển thị tên project và danh sách service/image trong popup xác nhận (ẩn các biến môi trường nhạy cảm) trước khi chạy `docker compose up -d`.
 
-![Container trên VM Ubuntu](../../../previews/vps-manager/docker-containers.jpg)
+![Container trên VM Ubuntu](../../../previews/vps-manager/docker-containers.webp)
 
 ## Deploy & Web Apps
 
@@ -149,6 +149,6 @@ Mục **Deploy & Web Apps** (`#deploy`) sử dụng wizard 3 bước đơn giả
    - Nút **Quét app chạy tay** (và tự động quét khi mở mục Deploy & Web Apps) kiểm tra các tiến trình **PM2** (mọi user), **Docker Compose**, **Docker Container** độc lập, **Systemd service** tùy chỉnh, tiến trình đang mở cổng TCP trực tiếp (chạy qua terminal/`nohup`/`screen`/`tmux`) và **Nginx** (tự ghép tên miền theo port hoặc nhận site tĩnh/SPA/PHP).
    - Bấm **Nhận vào danh sách** (hoặc **Nhận tất cả**) để đưa ngay vào danh sách quản lý (Start/Stop/Restart, xem Log, gắn domain Nginx, sửa `.env`, SFTP), hoặc **Cấu hình & Nhận** để chỉnh thông tin trước khi lưu. Khi gỡ app chạy tay khỏi danh sách, mặc định chỉ bỏ theo dõi và giữ nguyên tiến trình đang chạy trên VPS.
 
-![Giao diện Deploy & Web Apps](../../../previews/vps-manager/deploy-apps.jpg)
+![Giao diện Deploy & Web Apps](../../../previews/vps-manager/deploy-apps.webp)
 
-![Popup Deploy Project mới dạng wizard 3 bước](../../../previews/vps-manager/deploy-modal.jpg)
+![Popup Deploy Project mới dạng wizard 3 bước](../../../previews/vps-manager/deploy-modal.webp)
