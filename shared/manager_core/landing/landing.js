@@ -695,16 +695,16 @@
         const safeUser = String(auth.username || 'User').replace(/[<>&"]/g, '');
 
         if (navGroup) {
-          navGroup.innerHTML = `<span class="user-pill">● ${safeUser}</span><a href="/" class="btn btn-primary">${mongoLabel}</a><a href="/vps/" class="btn btn-ghost">${vpsLabel}</a>`;
+          navGroup.innerHTML = `<span class="user-pill">● ${safeUser}</span><a href="/mongodb/" class="btn btn-primary">${mongoLabel}</a><a href="/vps/" class="btn btn-ghost">${vpsLabel}</a>`;
         }
         if (mobileGroup) {
-          mobileGroup.innerHTML = `<a href="/" class="btn btn-primary">${mongoLabel}</a><a href="/vps/" class="btn btn-ghost">${vpsLabel}</a>`;
+          mobileGroup.innerHTML = `<a href="/mongodb/" class="btn btn-primary">${mongoLabel}</a><a href="/vps/" class="btn btn-ghost">${vpsLabel}</a>`;
         }
         if (heroGroup) {
-          heroGroup.innerHTML = `<a href="/" class="btn btn-primary btn-lg">${mongoLabel}</a><a href="/vps/" class="btn btn-glass btn-lg">${vpsLabel}</a>`;
+          heroGroup.innerHTML = `<a href="/mongodb/" class="btn btn-primary btn-lg">${mongoLabel}</a><a href="/vps/" class="btn btn-glass btn-lg">${vpsLabel}</a>`;
         }
         if (footerGroup) {
-          footerGroup.innerHTML = `<a href="/" class="btn btn-primary btn-lg">${mongoLabel}</a><a href="/vps/" class="btn btn-glass btn-lg">${vpsLabel}</a>`;
+          footerGroup.innerHTML = `<a href="/mongodb/" class="btn btn-primary btn-lg">${mongoLabel}</a><a href="/vps/" class="btn btn-glass btn-lg">${vpsLabel}</a>`;
         }
       } else if (auth.enabled && auth.allow_registration === false) {
         $$('[data-auth-link="register"]').forEach((a) => {

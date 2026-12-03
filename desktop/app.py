@@ -188,7 +188,7 @@ def main() -> None:
 
     wait_for_server("127.0.0.1", port)
 
-    local_url = f"http://127.0.0.1:{port}/"
+    local_url = f"http://127.0.0.1:{port}/mongodb/"
     api = DesktopAPI(data_dir, local_url)
     initial_url = api.get_server_url() or local_url
 

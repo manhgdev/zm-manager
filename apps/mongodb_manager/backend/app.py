@@ -1086,18 +1086,35 @@ def create_app(data_dir=None):
         return app.state.store.get("jobs", job_id)
 
     @app.api_route("/", methods=["GET", "HEAD"])
+    def root_portal(request: Request):
+        landing = ROOT.parents[2] / "shared" / "manager_core" / "landing"
+        return render_html_page(
+            landing / "index.html",
+            request,
+            canonical_path="/",
+            asset_dirs=(landing,),
+            app_name="ZM Manager — MongoDB & VPS",
+            app_description="Quản trị tập trung MongoDB Replica Set và hệ sinh thái VPS Linux trên một giao diện web duy nhất.",
+        )
+
+    @app.api_route("/mongodb", methods=["GET", "HEAD"])
+    def mongodb_redirect():
+        return RedirectResponse("/mongodb/", status_code=307)
+
+    @app.api_route("/mongodb/", methods=["GET", "HEAD"])
     def index(request: Request):
         frontend = ROOT.parent / "frontend"
         shared_frontend = ROOT.parents[2] / "shared" / "manager_core" / "frontend"
         return render_html_page(
             frontend / "index.html",
             request,
-            canonical_path="/",
+            canonical_path="/mongodb/",
             asset_dirs=(frontend, shared_frontend),
             app_name="MongoDB Manager",
             app_description="Quản lý MongoDB Replica Set tập trung: giám sát node, thêm/xóa member, backup & restore, duyệt dữ liệu và nâng cấp Ubuntu.",
         )
 
+    app.mount("/mongodb/static", StaticFiles(directory=ROOT.parent / "frontend"), name="mongodb-static")
     app.mount("/static", StaticFiles(directory=ROOT.parent / "frontend"), name="static")
     return app
 

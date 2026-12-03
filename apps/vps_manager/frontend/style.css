@@ -10,7 +10,7 @@
 #fields .field + .field { margin-top:12px; }
 #view > [data-job] { margin:0 6px 8px 0; }
 #view pre { white-space:pre-wrap; overflow-wrap:anywhere; }
-#close-menu { margin-top:auto; }
+#close-menu { margin-top:12px; }
 
 .domain-row,.domain-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .domain-row {padding:12px 0;gap:14px}
@@ -418,10 +418,10 @@ dialog#modal:has(.sftp-editor-area) .modal-body{max-height:80vh;display:flex;fle
 @media(max-width:680px){
   #sidebar{z-index:60}
   .topbar{height:auto;flex-direction:column;align-items:stretch;padding:8px 14px;gap:6px}
-  .breadcrumb{min-height:32px;padding-right:128px}
-  .breadcrumb .icon-button{width:32px;height:32px;min-height:32px;font-size:20px}
-  .breadcrumb strong{font-size:14px}
-  #mongo{display:inline-flex;position:absolute;top:11px;right:14px;min-height:26px;height:26px;padding:0 9px;font-size:10px}
+  .breadcrumb{min-height:38px;padding-right:124px;gap:10px}
+  .breadcrumb .icon-button{width:38px;height:38px;min-height:38px;font-size:24px}
+  .breadcrumb strong{font-size:16px;font-weight:650}
+  #mongo{display:inline-flex;position:absolute;top:14px;right:14px;min-height:26px;height:26px;padding:0 9px;font-size:10px}
   .top-actions{flex-wrap:nowrap;gap:6px;width:100%;overflow-x:auto;scrollbar-width:none}
   .top-actions::-webkit-scrollbar{display:none}
   .top-actions :is(select,button){min-height:32px;height:32px;font-size:11px;white-space:nowrap}

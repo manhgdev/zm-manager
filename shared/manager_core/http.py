@@ -234,6 +234,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         is_static = path.startswith(
             (
                 "/static/",
+                "/mongodb/static/",
                 "/vps/static/",
                 "/manager-login/",
                 "/landing-page/previews/",
@@ -248,7 +249,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             "/favicon.svg",
             "/vps/favicon.svg",
         }
-        is_html_page = path in {"/", "/vps", "/vps/", "/login", "/landing-page/index.html"}
+        is_html_page = path in {"/", "/mongodb", "/mongodb/", "/vps", "/vps/", "/login", "/landing-page/index.html"}
         if is_static and not is_desktop_mode():
             if request.query_params.get("v") or path.startswith("/vps/static/vendor/"):
                 response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
@@ -488,9 +489,14 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
 
     def _safe_next_path(raw: str | None) -> str:
         value = (raw or "").strip()
-        if value == "/" or value.startswith("/#") or value == "/vps/" or value.startswith("/vps/#"):
+        if (
+            value in {"/", "/mongodb/", "/vps/"}
+            or value.startswith("/#")
+            or value.startswith("/mongodb/#")
+            or value.startswith("/vps/#")
+        ):
             return value
-        return "/"
+        return "/mongodb/"
 
     @app.post('/api/auth/google/desktop-ticket')
     def google_desktop_ticket(request: Request):
@@ -528,7 +534,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         return resp
 
     @app.get('/api/auth/google/login')
-    def google_login_start(request: Request, next: str = "/", link: bool = False, desktop_nonce: str = "", link_ticket: str = ""):
+    def google_login_start(request: Request, next: str = "/mongodb/", link: bool = False, desktop_nonce: str = "", link_ticket: str = ""):
         cfg = app.state.auth.google_config()
         if not cfg['enabled']:
             if desktop_nonce:

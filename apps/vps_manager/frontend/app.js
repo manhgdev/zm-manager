@@ -1121,6 +1121,15 @@ desktopMenu.addEventListener('change',()=>{toggleMenu(false);syncSidebar();});
 syncSidebar();
 window.onhashchange=()=>{toggleMenu(false);render();};
 $('#logout').onclick=async()=>{window.zmUiCache?.clearAll();await api('auth/logout',{});location.reload();};
+if($('#vps-help'))$('#vps-help').onclick=()=>{
+  modal(vt('Hướng dẫn kết nối VPS','VPS connection guide'),`<ol class="step-list">
+    <li><strong>${vt('Thêm VPS mới','Add a new VPS')}</strong>${vt('Bấm nút + cạnh ô chọn máy chủ, nhập IP/hostname, cổng SSH (mặc định 22), user (root hoặc user có sudo) và mật khẩu hoặc đường dẫn SSH private key.','Click + next to the server picker, enter IP/hostname, SSH port (default 22), user (root or sudoer), and password or SSH private key path.')}</li>
+    <li><strong>${vt('Xác thực SSH key & sudo','SSH key & sudo access')}</strong>${vt('Khuyến nghị dùng SSH key (Ed25519/RSA). Nếu dùng user thường, đảm bảo user nằm trong nhóm sudo để cài phần mềm, Nginx, Docker và Firewall.','SSH keys (Ed25519/RSA) are recommended. Non-root users need sudo access for Software Center, Nginx, Docker, and Firewall.')}</li>
+    <li><strong>${vt('Terminal, SFTP & Deploy','Terminal, SFTP & Deploy')}</strong>${vt('Sau khi kết nối thành công, bạn có thể mở SSH Terminal đa tab, truyền file SFTP 2 khung, cấp SSL Cloudflare/Certbot và Deploy Web Apps trực tiếp.','Once connected, use multi-tab SSH Terminal, dual-pane SFTP, Cloudflare/Certbot SSL, and Web App Deploy.')}</li>
+  </ol><div class="callout neutral" style="margin-top:12px">${vt('Nếu chạy Manager trên VPS và truy cập từ xa, dùng SSH tunnel:','If running Manager on a remote VPS, connect via SSH tunnel:')}<br><code>ssh -L 8765:127.0.0.1:8765 user@vps</code></div>`,async()=>{});
+  const cancelBtn=$('#cancel');if(cancelBtn)cancelBtn.textContent=vt('Đã hiểu','Got it');
+  const submitBtn=$('#popup [type=submit]');if(submitBtn)submitBtn.hidden=true;
+};
 async function start(){
  const auth=await api('auth/status');
  if(!auth.authenticated){managerLogin();return;}
@@ -1152,9 +1161,9 @@ async function start(){
  preview.onclick=()=>{localStorage.setItem('mongo-manager-demo',String(!previewMode));location.reload();};
  banner.hidden=!previewMode;
  banner.textContent=vpsEnglish?'Sample data · VPS actions are simulated.':'Dữ liệu minh họa · Các thao tác xem thử không thay đổi VPS.';
- const linksPromise=api('manager-links').catch(()=>({mongo:'/'}));
+ const linksPromise=api('manager-links').catch(()=>({mongo:'/mongodb/'}));
  await loadHosts(new URLSearchParams(location.search).get('machine'));
- linksPromise.then(links=>{const url=new URL(links.mongo||'/',location.href);url.hash=sessionStorage.getItem('zm-mongo-route')||'';$('#mongo').href=$('#mobile-mongo').href=url;});
+ linksPromise.then(links=>{const url=new URL(links.mongo||'/mongodb/',location.href);url.hash=sessionStorage.getItem('zm-mongo-route')||'';$('#mongo').href=$('#mobile-mongo').href=url;});
  resumeActiveJobs();
 }
 $('#language').value=vpsEnglish?'en':'vi';
