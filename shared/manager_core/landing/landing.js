@@ -665,12 +665,15 @@
   }
 
   // Wire Auth-aware links & session detection
+  const isStaticPages = /\.github\.io$/i.test(location.hostname) || location.protocol === 'file:';
+  const authOrigin = isStaticPages ? 'https://vm.zivofly.com' : '';
+
   function buildLoginHref(mode = '') {
     const qs = new URLSearchParams();
     if (nextParam) qs.set('next', nextParam);
     if (mode === 'register') qs.set('mode', 'register');
     const str = qs.toString();
-    return str ? `/login?${str}` : '/login';
+    return authOrigin + (str ? `/login?${str}` : '/login');
   }
 
   function syncAuthLinks() {
@@ -679,6 +682,7 @@
   }
 
   async function detectAuthState() {
+    if (isStaticPages) return;
     try {
       const res = await fetch('/api/auth/status', {
         headers: { 'X-MongoDB-Manager': '1' },
