@@ -524,6 +524,8 @@ dialog#modal:has(.sftp-editor-area) .modal-body{max-height:80vh;display:flex;fle
 .term-theme-menu[data-light="1"] .term-theme-item:hover{background:#f1f5f9;color:#0f172a}
 .term-theme-menu[data-light="1"] .term-theme-item.is-active{background:#e6f4ea;color:#186b4b}
 .term-theme-swatch{width:12px;height:12px;border-radius:50%;border:1.5px solid #94a3b8;flex-shrink:0}
+.field.checkbox{display:flex;flex-direction:row;align-items:center;gap:8px;cursor:pointer;font-weight:500;color:var(--ink)}
+.field.checkbox input[type=checkbox]{width:16px;height:16px;margin:0;flex-shrink:0}
 .term-resize-n{position:absolute;left:10px;right:10px;top:0;height:6px;cursor:ns-resize;z-index:5}
 .term-resize-w{position:absolute;top:10px;left:0;bottom:10px;width:6px;cursor:ew-resize;z-index:5}
 .term-resize-e{position:absolute;top:10px;right:0;bottom:14px;width:6px;cursor:ew-resize;z-index:5}
