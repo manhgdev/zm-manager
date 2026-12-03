@@ -30,12 +30,11 @@ if command -v hdiutil >/dev/null 2>&1; then
     ditto "dist/ZM Manager.app" "$DMG_STAGE/ZM Manager.app"
     ln -s /Applications "$DMG_STAGE/Applications"
 
-    hdiutil create -volname "$DMG_NAME" -srcfolder "$DMG_STAGE" -ov -format UDRW "$DMG_TEMP" >/dev/null
-
-    MOUNT_DIR=$(hdiutil attach -readwrite -noverify -noautoopen "$DMG_TEMP" | awk '/\/Volumes\// {for (i=3; i<=NF; i++) printf (i==3 ? "%s" : " %s"), $i; print ""}' | head -n 1)
-    if [[ -n "${MOUNT_DIR:-}" && -d "$MOUNT_DIR" ]]; then
-        if command -v osascript >/dev/null 2>&1; then
-            osascript <<EOF >/dev/null 2>&1 || true
+    if [[ -z "${CI:-}" && -z "${GITHUB_ACTIONS:-}" ]] && command -v osascript >/dev/null 2>&1; then
+        hdiutil create -volname "$DMG_NAME" -srcfolder "$DMG_STAGE" -ov -format UDRW "$DMG_TEMP" >/dev/null
+        MOUNT_DIR=$(hdiutil attach -readwrite -noverify -noautoopen "$DMG_TEMP" | awk '/\/Volumes\// {for (i=3; i<=NF; i++) printf (i==3 ? "%s" : " %s"), $i; print ""}' | head -n 1)
+        if [[ -n "${MOUNT_DIR:-}" && -d "$MOUNT_DIR" ]]; then
+            perl -e 'alarm 15; exec @ARGV' osascript <<EOF >/dev/null 2>&1 || true
 tell application "Finder"
     tell disk "$DMG_NAME"
         open
@@ -55,12 +54,14 @@ tell application "Finder"
     end tell
 end tell
 EOF
+            sync
+            hdiutil detach "$MOUNT_DIR" >/dev/null 2>&1 || hdiutil detach -force "$MOUNT_DIR" >/dev/null 2>&1 || true
         fi
-        sync
-        hdiutil detach "$MOUNT_DIR" >/dev/null 2>&1 || hdiutil detach -force "$MOUNT_DIR" >/dev/null 2>&1 || true
+        hdiutil convert "$DMG_TEMP" -format UDZO -imagekey zlib-level=9 -o "$DMG_OUT" >/dev/null
+    else
+        hdiutil create -volname "$DMG_NAME" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_OUT" >/dev/null
     fi
 
-    hdiutil convert "$DMG_TEMP" -format UDZO -imagekey zlib-level=9 -o "$DMG_OUT" >/dev/null
     rm -rf "$DMG_STAGE" "$DMG_TEMP"
     echo "Đã tạo bộ cài DMG: $DMG_OUT"
 fi
