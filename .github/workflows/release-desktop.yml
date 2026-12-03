@@ -1,0 +1,96 @@
+name: Release Desktop (macOS & Windows)
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag (e.g. v1.0.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "release-desktop-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build macOS DMG
+        run: chmod +x desktop/build-macos.sh && ./desktop/build-macos.sh
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zm-manager-macos
+          path: dist/ZM-Manager-macOS.dmg
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build Windows app
+        shell: pwsh
+        run: ./desktop/build-windows.ps1
+
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: Compress-Archive -Path "dist/ZM Manager/*" -DestinationPath "dist/ZM-Manager-Windows.zip" -Force
+
+      - name: Upload Windows ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zm-manager-windows
+          path: dist/ZM-Manager-Windows.zip
+          if-no-files-found: error
+
+  release:
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.version != ''
+    steps:
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: zm-manager-macos
+          path: release-assets
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: zm-manager-windows
+          path: release-assets
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version || github.ref_name }}
+          name: ZM Manager ${{ inputs.version || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release-assets/ZM-Manager-macOS.dmg
+            release-assets/ZM-Manager-Windows.zip
