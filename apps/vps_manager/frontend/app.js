@@ -1137,6 +1137,8 @@ async function start(){
  topActions.querySelectorAll('.zm-extra-btn').forEach(el=>el.remove());
  const nav=$('#navigation');
  nav.querySelectorAll('.zm-nav-users').forEach(el=>el.remove());
+ const intLink=nav.querySelector('a[href="#integrations"]');
+ if(intLink)intLink.hidden=auth.role!=='admin';
  if(auth.workspace_owner&&auth.workspace_owner.id&&auth.workspace_owner.id!==auth.user_id){
    const wsBtn=document.createElement('button');
    wsBtn.type='button';wsBtn.className='button small zm-extra-btn';wsBtn.dataset.tone='warning';

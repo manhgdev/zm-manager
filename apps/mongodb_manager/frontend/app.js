@@ -233,7 +233,7 @@ function syncSidebarToggle(){
 }
 narrowSidebar.addEventListener('change',syncSidebarToggle);
 function updateChrome(){
-  $('#navigation').innerHTML=nav.map(([id,title,glyph,group])=>`${group?`<div class="nav-label">${group}</div>`:''}<a class="nav-link ${currentRoute===id?'active':''}" href="#${id}" aria-label="${esc(title)}" title="${esc(title)}">${icon(glyph)}<span>${title}</span>${id==='jobs'&&jobs().some(j=>j.status==='running')?'<span class="nav-count">LIVE</span>':''}</a>`).join('');
+  $('#navigation').innerHTML=nav.filter(([id])=>id!=='integrations'||currentAuth?.role==='admin').map(([id,title,glyph,group])=>`${group?`<div class="nav-label">${group}</div>`:''}<a class="nav-link ${currentRoute===id?'active':''}" href="#${id}" aria-label="${esc(title)}" title="${esc(title)}">${icon(glyph)}<span>${title}</span>${id==='jobs'&&jobs().some(j=>j.status==='running')?'<span class="nav-count">LIVE</span>':''}</a>`).join('');
   $('#profile-select').innerHTML=profiles().length?profiles().map(p=>`<option value="${esc(p.id)}" ${profile()?.id===p.id?'selected':''}>${esc(p.name)}</option>`).join(''):("<option>"+uiText("Chưa có cụm")+"</option>");
   $('#breadcrumb').textContent=currentRoute==='accounts'?uiText('Người dùng'):(nav.find(n=>n[0]===currentRoute)?.[1]||uiText("Tổng quan"));
   $('#demo-toggle').textContent=demo?uiText("● Đang xem thử"):uiText("Xem thử giao diện");
@@ -720,6 +720,7 @@ async function render(){
     }
   }
   if(!nav.some(n=>n[0]===currentRoute)&&currentRoute!=='upgrade'&&currentRoute!=='accounts')currentRoute='overview';
+  if(currentRoute==='integrations'&&currentAuth?.role!=='admin')currentRoute='overview';
   const activeHash=location.hash||('#'+currentRoute),activeProfile=profile()?.id||selected||'';
   if(_mongoNavigatingBack){
     _mongoNavigatingBack=false;
