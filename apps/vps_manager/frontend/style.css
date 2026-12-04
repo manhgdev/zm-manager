@@ -843,7 +843,7 @@ body:has(.term-shell.is-fullscreen){position:fixed!important;inset:0!important;w
 .deploy-dir-item small{margin-left:auto;color:var(--muted);font-family:ui-monospace,monospace;font-size:11px}
 .deploy-dir-empty{padding:20px;text-align:center;color:var(--muted);font-size:12.5px}
 @media(max-width:720px){#popup .deploy-form .deploy-name-dir,#popup .deploy-form .deploy-git-top,.deploy-grid-2,.deploy-grid-3,.deploy-summary-grid{grid-template-columns:1fr}#popup .deploy-form .deploy-dir-input-row{flex-wrap:wrap}}
-@media(max-width:680px){
+@media(max-width:680px),(pointer:coarse) and (max-width:1024px){
   .page-heading h2,.page-heading .eyebrow{display:none}
   .page-heading p{font-size:11px;line-height:1.35;margin:0}
   .page-heading{margin-bottom:10px;gap:6px;flex-direction:column;align-items:stretch}
@@ -851,6 +851,11 @@ body:has(.term-shell.is-fullscreen){position:fixed!important;inset:0!important;w
   .shell .page-heading .actions .button svg,.panel-head .actions .button svg,.vps-machine .actions .button svg,.vps-section-actions .button svg,.sc-toolbar-actions .button svg,.docker-panel header .actions .button svg,.deploy-app-actions .button svg{width:12px;height:12px}
   .sc-modes button,.sc-index button{padding:4px 8px;font-size:11px}
   .panel-head .actions .search-box{height:26px;font-size:10.5px}
+  .top-actions .demo-toggle{padding:0 6px;min-width:28px;display:inline-flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap}
+  .top-actions .demo-toggle .demo-label{display:none}
+  .top-actions .demo-toggle[aria-pressed="true"]{background:#eaf5ec;border-color:#186b4b;color:#186b4b}
+  .top-actions #logout{padding:0 4px;min-width:26px;display:inline-flex;align-items:center;justify-content:center}
+  .top-actions #logout .logout-label{display:none}
 }
 
 

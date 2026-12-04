@@ -563,7 +563,7 @@ document.addEventListener('change',event=>{
   if(langEl&&langEl.parentElement===actions)sel.insertAdjacentElement('afterend',langEl);
   fitWidth();
   const syncLangLabels=()=>{
-    const compact=window.innerWidth<=680;
+    const compact=window.innerWidth<=680||(window.matchMedia?.('(pointer: coarse)').matches&&window.innerWidth<=1024);
     if(langEl){
       for(const opt of langEl.options){
         if(opt.value==='vi')opt.textContent=compact?'VI':'Tiếng Việt';
