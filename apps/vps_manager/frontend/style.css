@@ -595,6 +595,7 @@ body:has(.term-shell.is-fullscreen){position:fixed!important;inset:0!important;w
   .term-pane-wrap{padding:0}
   .term-pane-card{border-radius:0;border-inline:0}
   .term-pane-body{padding:2px 4px}
+  .term-resize-n,.term-resize-w,.term-resize-e,.term-resize-s,.term-resize-se,.term-drag-grip{display:none}
   .term-shell.is-fullscreen{inset:0;border-radius:0;border:0}
   .term-key{min-width:26px;height:29px}
 }

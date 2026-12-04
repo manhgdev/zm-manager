@@ -514,7 +514,7 @@ async function terminalPage(view,path,rev){
   function startPointerOp(e,pane,mode){
     if(e.button!==0||e.target.closest('button'))return;
     const ws=getActiveWorkspace();
-    if(!ws||ws.maximizedPaneId===pane.id)return;
+    if(!ws||ws.maximizedPaneId===pane.id||ws.paneIds.length<=1)return;
     e.preventDefault();
     const stageRect=stage.getBoundingClientRect();
     const startX=e.clientX,startY=e.clientY;
@@ -724,6 +724,10 @@ async function terminalPage(view,path,rev){
     }
     const canvas=document.createElement('div');
     canvas.className='term-canvas';
+    if(ws.paneIds.length===1){
+      const sole=termPanes.get(ws.paneIds[0]);
+      if(sole)sole.rect={x:0,y:0,w:100,h:100};
+    }
     for(const pid of ws.paneIds){
       const pane=termPanes.get(pid);
       if(!pane)continue;
