@@ -15,6 +15,7 @@ from uuid import uuid4
 
 SESSION_AGE = 8 * 3600
 IDLE_AGE = 30 * 60
+REMEMBER_SESSION_AGE = 7 * 24 * 3600
 DESKTOP_SESSION_AGE = 10 * 365 * 24 * 3600
 ROLES = ("admin", "manager", "user")
 ROLE_LEVEL = {"user": 1, "manager": 2, "admin": 3}
@@ -25,14 +26,20 @@ def is_desktop_mode() -> bool:
     return os.environ.get("ZM_DESKTOP_MODE") == "1"
 
 
-def cookie_max_age(persistent: bool = False) -> int:
-    return DESKTOP_SESSION_AGE if (is_desktop_mode() or persistent) else SESSION_AGE
+def cookie_max_age(persistent: bool = False, remember: bool = False) -> int:
+    if is_desktop_mode() or persistent:
+        return DESKTOP_SESSION_AGE
+    return REMEMBER_SESSION_AGE if remember else SESSION_AGE
 
 
 def _session_expired(session: dict, now: float) -> bool:
     if is_desktop_mode() or session.get('persistent'):
         return False
-    return session['expires'] <= now or session['seen'] + IDLE_AGE <= now
+    if session['expires'] <= now:
+        return True
+    if session.get('no_idle'):
+        return False
+    return session['seen'] + IDLE_AGE <= now
 
 
 def _now_iso() -> str:
@@ -231,7 +238,7 @@ class Auth:
         self.store.save('oauth', rec, 'google')
         return self.google_config()
 
-    def login_with_google(self, sub: str, email: str, name: str = '', persistent: bool = False) -> tuple[str, dict]:
+    def login_with_google(self, sub: str, email: str, name: str = '', persistent: bool = False, remember: bool = False) -> tuple[str, dict]:
         clean_email = (email or '').strip().lower()
         clean_sub = (sub or '').strip()
         if not clean_email or not clean_sub:
@@ -291,7 +298,7 @@ class Auth:
                     'active': True,
                 }
                 self.store.save('users', user, user['id'])
-            return self._issue_session(user, now, persistent=persistent)
+            return self._issue_session(user, now, persistent=persistent, remember=remember)
 
     def link_google_account(self, user_id: str, sub: str, email: str) -> dict:
         clean_sub = (sub or '').strip()
@@ -508,7 +515,7 @@ class Auth:
             self.store.save('sessions', value, record_id)
         return value
 
-    def _issue_session(self, user: dict, now: float, persistent: bool = False) -> tuple[str, dict]:
+    def _issue_session(self, user: dict, now: float, persistent: bool = False, remember: bool = False) -> tuple[str, dict]:
         user_sessions = []
         for old in self.store.all('sessions'):
             if _session_expired(old, now):
@@ -519,6 +526,7 @@ class Auth:
         for old in user_sessions[:-9]:
             self.store.delete('sessions', old['id'])
         keep_forever = bool(is_desktop_mode() or persistent)
+        keep_7d = bool(remember and not keep_forever)
         token = secrets.token_urlsafe(48)
         session = {
             'user_id': user['id'],
@@ -526,15 +534,16 @@ class Auth:
             'role': user.get('role', 'user'),
             'workspace_id': user.get('workspace_id', 'default'),
             'csrf': secrets.token_urlsafe(32),
-            'expires': now + cookie_max_age(keep_forever),
+            'expires': now + cookie_max_age(keep_forever, keep_7d),
             'seen': now,
             'persistent': keep_forever,
+            'no_idle': bool(keep_forever or keep_7d),
             'version': self.user_version(user),
         }
         self.store.save('sessions', session, hashlib.sha256(token.encode()).hexdigest())
         return token, session
 
-    def login(self, username, password, client_ip, persistent: bool = False):
+    def login(self, username, password, client_ip, persistent: bool = False, remember: bool = False):
         with self.lock:
             now = time.time()
             key = (client_ip, (username or '').strip().lower())
@@ -555,7 +564,7 @@ class Auth:
                 self.failures[key] = recent + [now]
                 return None, False
             self.failures.pop(key, None)
-            return self._issue_session(user, now, persistent=persistent), False
+            return self._issue_session(user, now, persistent=persistent, remember=remember), False
 
     def create_user(self, username: str, password: str, role: str = 'user', created_by: str = 'system', workspace_id: str | None = None, recovery_pin: str = '', email: str = '') -> tuple[dict, str]:
         if not USERNAME_RE.fullmatch(username):

@@ -274,3 +274,25 @@ def test_workspace_isolation_and_cross_access(directory):
             assert mgr_api.get('/api/state', headers={'X-Workspace-User': r_a['user_id']}).status_code == 200
             admin_id = admin_api.get('/api/auth/status').json()['user_id']
             assert mgr_api.get('/api/state', headers={'X-Workspace-User': admin_id}).status_code == 403
+
+
+def test_remember_7_days_skips_idle_timeout(tmp_path):
+    import hashlib
+    from shared.manager_core import auth as auth_mod
+
+    directory = tmp_path / 'data'
+    with client_for(directory) as api:
+        setup = api.post('/api/auth/setup', json={'username': 'testadmin', 'password': 'test-only-password'})
+        assert setup.status_code == 200
+    with client_for(directory) as api:
+        res = api.post('/api/auth/login', json={'username': 'testadmin', 'password': 'test-only-password', 'remember': True})
+        assert res.status_code == 200
+        assert 'Max-Age=604800' in (res.headers.get('set-cookie') or '')
+        token = res.cookies.get('mongo_manager_session')
+        assert token
+        record_id = hashlib.sha256(token.encode()).hexdigest()
+        stored = api.app.state.auth.store.get('sessions', record_id)
+        assert stored['no_idle'] is True
+        assert auth_mod._session_expired(stored, stored['seen'] + 31 * 60) is False
+        assert auth_mod._session_expired(stored, stored['seen'] + 6 * 24 * 3600) is False
+        assert auth_mod._session_expired(stored, stored['seen'] + 7 * 24 * 3600 + 1) is True

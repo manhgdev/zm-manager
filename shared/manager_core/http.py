@@ -18,6 +18,7 @@ class Login(BaseModel):
     model_config = ConfigDict(extra='forbid')
     username: str = Field(min_length=1, max_length=80)
     password: str = Field(min_length=1, max_length=1000)
+    remember: bool = False
 
 
 class AdminCredentials(Login):
@@ -32,6 +33,7 @@ class RegisterCredentials(BaseModel):
     password: str = Field(min_length=6, max_length=1000)
     recovery_pin: str = Field(default="", max_length=128)
     email: str = Field(default="", max_length=256)
+    remember: bool = False
 
 
 class RecoveryCredentials(Login):
@@ -277,7 +279,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             return True
         return "ZMManagerApp/" in (request.headers.get("user-agent") or "")
 
-    def login_response(username: str, password: str, request: Request, recovery_code: str | None = None):
+    def login_response(username: str, password: str, request: Request, recovery_code: str | None = None, remember: bool = False):
         auth = app.state.auth
         if not auth.enabled:
             raise HTTPException(400, 'Chưa cấu hình tài khoản trên máy này.')
@@ -287,6 +289,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             password,
             request.client.host if request.client else 'unknown',
             persistent=persistent,
+            remember=remember,
         )
         if limited:
             raise HTTPException(429, 'Đăng nhập sai nhiều lần. Thử lại sau 15 phút.', headers={'Retry-After': '900'})
@@ -302,7 +305,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             'csrf': session['csrf'],
             **({'recovery_code': recovery_code} if recovery_code else {}),
         })
-        response.set_cookie(auth.cookie, token, max_age=cookie_max_age(persistent), secure=bool(auth.origin), httponly=True, samesite='strict', path='/')
+        response.set_cookie(auth.cookie, token, max_age=cookie_max_age(persistent, remember), secure=bool(auth.origin), httponly=True, samesite='strict', path='/')
         return response
 
     @app.get('/api/manager-links')
@@ -332,7 +335,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
 
     @app.post('/api/auth/login')
     def login(body: Login, request: Request):
-        return login_response(body.username, body.password, request)
+        return login_response(body.username, body.password, request, remember=body.remember)
 
     @app.post('/api/auth/register')
     def register_user(body: RegisterCredentials, request: Request):
@@ -347,7 +350,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             raise HTTPException(409, str(exc)) from None
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-        return login_response(body.username, body.password, request, code)
+        return login_response(body.username, body.password, request, code, remember=body.remember)
 
     @app.post('/api/auth/setup')
     @app.post('/api/auth/account')
@@ -363,7 +366,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
                 except (ValueError, FileExistsError) as exc:
                     raise HTTPException(422, str(exc)) from None
                 app.state.plans.clear()
-                return login_response(body.username, body.password, request, code)
+                return login_response(body.username, body.password, request, code, remember=body.remember)
             session = request.state.session
             if not auth.enabled or not session:
                 raise HTTPException(401, 'Cần đăng nhập.')
@@ -551,7 +554,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         return resp
 
     @app.get('/api/auth/google/login')
-    def google_login_start(request: Request, next: str = "/mongodb/", link: bool = False, desktop_nonce: str = "", link_ticket: str = ""):
+    def google_login_start(request: Request, next: str = "/mongodb/", link: bool = False, desktop_nonce: str = "", link_ticket: str = "", remember: bool = False):
         cfg = app.state.auth.google_config()
         if not cfg['enabled']:
             if desktop_nonce:
@@ -581,6 +584,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             'link_user_id': link_user_id,
             'desktop_nonce': (desktop_nonce or "").strip()[:120],
             'persistent': bool(desktop_nonce or _is_app_client(request)),
+            'remember': bool(remember),
         }
         redirect_uri = _google_redirect_uri(request)
         auth_url = (
@@ -666,12 +670,14 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             resp.delete_cookie('zm_oauth_state', path='/')
             return resp
         persistent = bool(entry.get('persistent'))
+        remember = bool(entry.get('remember'))
         try:
             token, _session = app.state.auth.login_with_google(
                 info.get("sub", ""),
                 info.get("email", ""),
                 info.get("name", ""),
                 persistent=persistent,
+                remember=remember,
             )
         except (PermissionError, ValueError) as exc:
             return fail(str(exc))
@@ -682,7 +688,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             return resp
         resp = RedirectResponse(entry['next'], status_code=302)
         resp.delete_cookie('zm_oauth_state', path='/')
-        resp.set_cookie(app.state.auth.cookie, token, max_age=cookie_max_age(persistent), secure=bool(app.state.auth.origin), httponly=True, samesite='lax', path='/')
+        resp.set_cookie(app.state.auth.cookie, token, max_age=cookie_max_age(persistent, remember), secure=bool(app.state.auth.origin), httponly=True, samesite='lax', path='/')
         return resp
 
     @app.post('/api/auth/google/unlink')
