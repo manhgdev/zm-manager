@@ -384,15 +384,23 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun openExternal(url: String): Boolean {
             return try {
-                val uri = Uri.parse(url)
+                var uri = Uri.parse(url)
                 val scheme = uri.scheme?.lowercase() ?: ""
                 if (scheme != "http" && scheme != "https") return false
+                if (uri.path?.contains("/api/auth/google/login") == true && uri.getQueryParameter("callback_scheme") == null) {
+                    uri = uri.buildUpon().appendQueryParameter("callback_scheme", "zmmanager").build()
+                }
                 startActivity(Intent(Intent.ACTION_VIEW, uri))
                 true
             } catch (_: Exception) {
                 false
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 
     companion object {

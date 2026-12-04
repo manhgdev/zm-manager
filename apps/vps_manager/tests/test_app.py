@@ -366,3 +366,84 @@ def test_deploy_discover_keeps_sibling_when_port_from_other_app(monkeypatch, tmp
     names = [item["name"] for item in res["discovered"]]
     assert "3000-cron" in names
     assert "4003" not in names
+
+
+def test_deploy_status_shared_dir_pm2_matches_exact_name_and_port(monkeypatch, tmp_path):
+    from apps.vps_manager.backend import deploy_worker
+
+    proj_dir = tmp_path / "api_express"
+    proj_dir.mkdir()
+    (proj_dir / "pm2.api.json").write_text('{"apps":[{"name":"4003","script":"index.js"}]}', encoding="utf-8")
+    (proj_dir / ".env").write_text("PORT=4003\n", encoding="utf-8")
+    norm_dir = str(proj_dir)
+
+    monkeypatch.setattr(deploy_worker, "_scan_nginx_vhosts", lambda: ({4003: ["api.zm.io.vn"]}, []))
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_listening_pids",
+        lambda: [
+            {"pid": 1001, "port": 4003, "process": "bun"},
+            {"pid": 1002, "port": 3000, "process": "bun"},
+        ],
+    )
+    monkeypatch.setattr(deploy_worker.os, "readlink", lambda path: norm_dir if path.startswith("/proc/") else "")
+    monkeypatch.setattr(deploy_worker, "_is_port_listening", lambda port: port in {3000, 4003})
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_pm2_all",
+        lambda users: {
+            "4003": {"name": "4003", "user": "root", "exec_path": f"{norm_dir}/index.js", "cwd": norm_dir, "status": "online", "pid": 1001, "pm_port": 4003, "restarts": 0},
+            "3000-cron": {"name": "3000-cron", "user": "root", "exec_path": f"{norm_dir}/cron.js", "cwd": norm_dir, "status": "online", "pid": 1002, "pm_port": 3000, "restarts": 0},
+        },
+    )
+
+    res = deploy_worker.deploy_status({
+        "apps": [
+            {
+                "id": "1",
+                "name": "3000-cron",
+                "service_name": "3000-cron",
+                "runtime_mode": "pm2",
+                "target_dir": norm_dir,
+                "start_cmd": "pm2 start pm2.api.json",
+                "managed_origin": "discovered",
+                "port": 3000,
+                "nginx_domain": "",
+            },
+            {
+                "id": "2",
+                "name": "4003",
+                "service_name": "4003",
+                "runtime_mode": "pm2",
+                "target_dir": norm_dir,
+                "start_cmd": "pm2 start pm2.api.json",
+                "managed_origin": "discovered",
+                "port": 4003,
+                "nginx_domain": "",
+            },
+        ]
+    })
+
+    st_cron = res["statuses"]["1"]
+    assert st_cron["detail"] == "PM2 · online (restarts: 0)"
+    assert st_cron["listening_port"] == 3000
+    assert st_cron["port_listening"] is True
+    assert st_cron["nginx_domain"] == ""
+
+    st_api = res["statuses"]["2"]
+    assert st_api["detail"] == "PM2 · online (restarts: 0)"
+    assert st_api["listening_port"] == 4003
+    assert st_api["port_listening"] is True
+    assert st_api["nginx_domain"] == "api.zm.io.vn"
+
+
+def test_scan_pm2_all_parses_bare_numeric_port_env(monkeypatch):
+    from apps.vps_manager.backend import deploy_worker
+
+    class DummyProc:
+        returncode = 0
+        stdout = '[{"name":"3000-cron","pm_id":1,"pid":222,"pm2_env":{"status":"online","restart_time":0,"pm_cwd":"/home/api_express","pm_exec_path":"/home/api_express/cron.ts","PORT":"3000"},"monit":{"memory":1024}}]'
+
+    monkeypatch.setattr(deploy_worker, "user_env_cmd", lambda *a, **k: DummyProc())
+    found = deploy_worker._scan_pm2_all(["root"])
+    assert found["3000-cron"]["pm_port"] == 3000

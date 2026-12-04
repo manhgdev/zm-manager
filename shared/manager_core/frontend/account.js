@@ -232,7 +232,7 @@ document.addEventListener('click',async event=>{
           const appKind=_zmAppClient();if(appKind)hdrs['X-ZM-App']=appKind;
           const res=await fetch('/api/auth/google/desktop-poll?nonce='+encodeURIComponent(nonce),{headers:hdrs});
           const data=await res.json().catch(()=>({}));
-          if(data.status==='ok'){try{await window.pywebview?.api?.focus_app?.();}catch{}sessionStorage.removeItem('zm_workspace_user');finish();return;}
+          if(data.status==='ok'){try{window.webkit?.messageHandlers?.zmCloseAuthSession?.postMessage('ok');}catch{}try{await window.pywebview?.api?.focus_app?.();}catch{}sessionStorage.removeItem('zm_workspace_user');finish();return;}
           if(data.status==='error'||!res.ok){if(err){err.style.color='';err.textContent=data.detail||dataLabel('Đăng nhập Google thất bại.','Google sign-in failed.');}return;}
         }catch{}
         setTimeout(poll,1200);

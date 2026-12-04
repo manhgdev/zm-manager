@@ -496,17 +496,29 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         for k in [k for k, v in desktop_link_tickets.items() if v['created'] + 180 < now]:
             desktop_link_tickets.pop(k, None)
 
-    def _desktop_oauth_html(title: str, detail: str, ok: bool = True) -> HTMLResponse:
+    def _desktop_oauth_html(title: str, detail: str, ok: bool = True, callback_scheme: str = "") -> HTMLResponse:
         color = "#186b4b" if ok else "#b42318"
         bg = "#eef7f2" if ok else "#fef3f2"
+        scheme_clean = "zmmanager" if (callback_scheme or "").strip() == "zmmanager" else ""
+        redirect_script = (
+            "<script>setTimeout(function(){window.location.replace('zmmanager://auth-done');},120);</script>"
+            if (ok and scheme_clean)
+            else ("<script>setTimeout(function(){try{window.close();}catch(e){}},400);</script>" if ok else "")
+        )
+        return_btn = (
+            "<p style='margin:12px 0 0'><a href='zmmanager://auth-done' style='display:inline-block;padding:8px 16px;border-radius:8px;background:#186b4b;color:#fff;text-decoration:none;font-weight:600;font-size:13px'>Quay lại ZM Manager</a></p>"
+            if (ok and scheme_clean)
+            else ""
+        )
         html = (
             "<!doctype html><html lang='vi'><head><meta charset='utf-8'>"
-            f"<title>{title}</title></head>"
+            f"<title>{title}</title>{redirect_script}</head>"
             "<body style='font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#f6f8f7;color:#14241c'>"
             f"<div style='max-width:420px;padding:28px;border-radius:14px;background:#fff;border:1px solid #d7e2db;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.06)'>"
             f"<div style='display:inline-block;padding:6px 12px;border-radius:99px;background:{bg};color:{color};font-weight:700;font-size:13px;margin-bottom:12px'>{title}</div>"
             f"<p style='margin:0 0 14px;line-height:1.5;font-size:14px'>{detail}</p>"
             "<p style='margin:0;color:#5a6e63;font-size:12px'>Bạn có thể đóng tab trình duyệt này và quay lại ứng dụng ZM Manager.</p>"
+            f"{return_btn}"
             "</div></body></html>"
         )
         return HTMLResponse(html, status_code=200 if ok else 400)
@@ -566,7 +578,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         return resp
 
     @app.get('/api/auth/google/login')
-    def google_login_start(request: Request, next: str = "/mongodb/", link: bool = False, desktop_nonce: str = "", link_ticket: str = "", remember: bool = False):
+    def google_login_start(request: Request, next: str = "/mongodb/", link: bool = False, desktop_nonce: str = "", link_ticket: str = "", remember: bool = False, callback_scheme: str = ""):
         cfg = app.state.auth.google_config()
         if not cfg['enabled']:
             if desktop_nonce:
@@ -595,6 +607,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             'next': _safe_next_path(next),
             'link_user_id': link_user_id,
             'desktop_nonce': (desktop_nonce or "").strip()[:120],
+            'callback_scheme': "zmmanager" if (callback_scheme or "").strip() == "zmmanager" else "",
             'persistent': bool(desktop_nonce or _is_app_client(request)),
             'remember': bool(remember),
         }
@@ -675,7 +688,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
                 return fail(str(exc))
             if desktop_nonce:
                 desktop_handoffs[desktop_nonce] = {'created': time.time(), 'linked': True, 'error': ''}
-                resp = _desktop_oauth_html('Đã liên kết Google', f"Tài khoản đã được liên kết với {info.get('email', '')}.")
+                resp = _desktop_oauth_html('Đã liên kết Google', f"Tài khoản đã được liên kết với {info.get('email', '')}.", callback_scheme=entry.get('callback_scheme', ''))
                 resp.delete_cookie('zm_oauth_state', path='/')
                 return resp
             resp = RedirectResponse(entry['next'], status_code=302)
@@ -695,7 +708,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             return fail(str(exc))
         if desktop_nonce:
             desktop_handoffs[desktop_nonce] = {'created': time.time(), 'token': token, 'persistent': persistent, 'error': ''}
-            resp = _desktop_oauth_html('Đăng nhập Google thành công', f"Đã đăng nhập với {info.get('email', '')}.")
+            resp = _desktop_oauth_html('Đăng nhập Google thành công', f"Đã đăng nhập với {info.get('email', '')}.", callback_scheme=entry.get('callback_scheme', ''))
             resp.delete_cookie('zm_oauth_state', path='/')
             return resp
         resp = RedirectResponse(entry['next'], status_code=302)

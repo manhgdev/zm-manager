@@ -141,6 +141,7 @@ class DesktopAPI:
     def __init__(self, data_dir: Path, local_url: str) -> None:
         self.data_dir = data_dir
         self.local_url = local_url
+        self._window = None
 
     def is_desktop(self) -> bool:
         return True
@@ -190,6 +191,11 @@ class DesktopAPI:
 
     def focus_app(self) -> dict:
         try:
+            if self._window is not None:
+                try:
+                    self._window.restore()
+                except Exception:
+                    pass
             if sys.platform == "darwin":
                 from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication
 
@@ -197,6 +203,49 @@ class DesktopAPI:
                     NSApplicationActivateIgnoringOtherApps
                 )
                 return {"ok": True}
+            if sys.platform == "win32":
+                import ctypes
+                from ctypes import wintypes
+
+                user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+                kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+                hwnd = 0
+                try:
+                    native = getattr(self._window, "native", None)
+                    handle = getattr(native, "Handle", None)
+                    if handle is not None:
+                        hwnd = int(handle.ToInt64())
+                except Exception:
+                    hwnd = 0
+                if not hwnd:
+                    target_pid = os.getpid()
+                    found: list[int] = []
+                    enum_cb = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+                    def _cb(h: int, _lparam: int) -> bool:
+                        pid = wintypes.DWORD()
+                        user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                        if pid.value == target_pid and user32.IsWindowVisible(h):
+                            found.append(h)
+                            return False
+                        return True
+
+                    user32.EnumWindows(enum_cb(_cb), 0)
+                    if found:
+                        hwnd = found[0]
+                if hwnd:
+                    if user32.IsIconic(hwnd):
+                        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                    fg = user32.GetForegroundWindow()
+                    cur_tid = kernel32.GetCurrentThreadId()
+                    fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+                    if fg_tid and fg_tid != cur_tid:
+                        user32.AttachThreadInput(cur_tid, fg_tid, True)
+                    user32.SetForegroundWindow(hwnd)
+                    user32.BringWindowToTop(hwnd)
+                    if fg_tid and fg_tid != cur_tid:
+                        user32.AttachThreadInput(cur_tid, fg_tid, False)
+                    return {"ok": True}
         except Exception:
             pass
         return {"ok": False}
@@ -276,6 +325,7 @@ def main() -> None:
         height=920,
         min_size=(960, 640),
     )
+    api._window = window
 
     def open_connect():
         window.load_url(f"http://127.0.0.1:{port}/login?connect=1")

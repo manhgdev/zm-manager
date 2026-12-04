@@ -48,6 +48,7 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private func setupWebView() {
         let contentController = WKUserContentController()
         contentController.add(self, name: "zmOpenExternal")
+        contentController.add(self, name: "zmCloseAuthSession")
         contentController.add(self, name: "zmSetServerUrl")
         contentController.add(self, name: "zmOpenNativeSettings")
 
@@ -295,13 +296,31 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "zmOpenExternal", let raw = message.body as? String, let url = URL(string: raw) {
-            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: nil) { _, _ in }
+            var launchURL = url
+            if url.path.contains("/api/auth/google/login"), var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                var items = comps.queryItems ?? []
+                if !items.contains(where: { $0.name == "callback_scheme" }) {
+                    items.append(URLQueryItem(name: "callback_scheme", value: "zmmanager"))
+                    comps.queryItems = items
+                    if let updated = comps.url {
+                        launchURL = updated
+                    }
+                }
+            }
+            let session = ASWebAuthenticationSession(url: launchURL, callbackURLScheme: "zmmanager") { [weak self] _, _ in
+                DispatchQueue.main.async {
+                    self?.authSession = nil
+                }
+            }
             session.presentationContextProvider = self
             session.prefersEphemeralWebBrowserSession = false
             authSession = session
             if !session.start() {
-                UIApplication.shared.open(url)
+                UIApplication.shared.open(launchURL)
             }
+        } else if message.name == "zmCloseAuthSession" {
+            authSession?.cancel()
+            authSession = nil
         } else if message.name == "zmSetServerUrl", let raw = message.body as? String {
             saveServerURL(raw)
             loadSavedServer()
@@ -314,6 +333,10 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         hideSplash()
+        if let session = authSession, let path = webView.url?.path, !path.hasPrefix("/login") {
+            session.cancel()
+            authSession = nil
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

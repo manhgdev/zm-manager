@@ -1652,7 +1652,11 @@ def _scan_pm2_all(users: list[str]) -> dict[str, dict]:
             pm_id = row.get("pm_id")
             logs = [lp for lp in (env.get("pm_out_log_path"), env.get("pm_err_log_path")) if isinstance(lp, str) and lp.endswith(".log")]
             if name not in found:
-                pm_port = _extract_port_from_text(str(env.get("PORT") or "") + " " + " ".join(str(x) for x in (env.get("args") or [])))
+                raw_env_port = str(env.get("PORT") or (env.get("env") or {}).get("PORT") or "").strip()
+                if raw_env_port.isdigit() and 1 <= int(raw_env_port) <= 65535:
+                    pm_port = int(raw_env_port)
+                else:
+                    pm_port = _extract_port_from_text(raw_env_port + " " + " ".join(str(x) for x in (env.get("args") or [])))
                 found[name] = {
                     "name": name,
                     "user": u,
@@ -1683,16 +1687,22 @@ def _scan_pm2_all(users: list[str]) -> dict[str, dict]:
 
 
 def _match_pm2_entry(pm2_map: dict[str, dict], sname: str, start_cmd: str, target_dir: Path, *, allow_wrapper_fallback: bool = True) -> dict | None:
+    exact = pm2_map.get(sname)
+    if exact and ".zm-run.py" not in (exact.get("exec_path") or ""):
+        return exact
     if _parse_direct_pm2_tokens(start_cmd):
         for cand in _legacy_pm2_names(start_cmd, target_dir):
             if cand in pm2_map:
                 return pm2_map[cand]
         target_norm = posixpath.normpath(str(target_dir))
         if target_norm not in SHARED_BASE_DIRS:
-            for entry in pm2_map.values():
-                if entry.get("cwd") == target_norm and entry.get("name") != sname:
-                    return entry
-    return pm2_map.get(sname) if allow_wrapper_fallback else None
+            cwd_matches = [
+                entry for entry in pm2_map.values()
+                if entry.get("cwd") == target_norm and entry.get("name") != sname
+            ]
+            if len(cwd_matches) == 1:
+                return cwd_matches[0]
+    return exact if allow_wrapper_fallback else None
 
 
 def _pm2_cli_ref(pm: dict | None, sname: str, start_cmd: str, target_dir: Path) -> str:
@@ -1933,28 +1943,51 @@ def deploy_status(p: dict) -> dict:
                     git_commit = gc.stdout.strip()
 
         live_port: int | None = None
+        live_port_verified = False
+        pm_matched: dict | None = None
         if rt == "pm2":
-            pm = _match_pm2_entry(pm2_map, sname, app.get("start_cmd") or "", tdir)
-            if pm:
-                live_port = _find_descendant_port(int(pm["pid"]) if pm.get("pid") else None, pid_to_port) or pm.get("pm_port")
+            pm_matched = _match_pm2_entry(pm2_map, sname, app.get("start_cmd") or "", tdir)
+            if pm_matched:
+                desc_p = _find_descendant_port(int(pm_matched["pid"]) if pm_matched.get("pid") else None, pid_to_port)
+                if desc_p is not None:
+                    live_port = desc_p
+                    live_port_verified = True
+                elif pm_matched.get("pm_port"):
+                    live_port = pm_matched["pm_port"]
         if live_port is None and sname.isdigit() and 1024 <= int(sname) <= 65535 and _is_port_listening(int(sname)):
             live_port = int(sname)
+            live_port_verified = True
+        if live_port is None and port_up and port:
+            live_port = port
+            live_port_verified = True
+        other_pm2_ports: set[int] = set()
+        if rt == "pm2" and pm2_map:
+            for other_pm in pm2_map.values():
+                if pm_matched and other_pm.get("name") == pm_matched.get("name"):
+                    continue
+                op = _find_descendant_port(int(other_pm["pid"]) if other_pm.get("pid") else None, pid_to_port) or other_pm.get("pm_port")
+                if op:
+                    other_pm2_ports.add(int(op))
         if live_port is None and dir_exists and (tdir / ".env").is_file():
             try:
-                live_port = _extract_port_from_text((tdir / ".env").read_text(errors="replace"))
+                env_port = _extract_port_from_text((tdir / ".env").read_text(errors="replace"))
+                if env_port and env_port not in other_pm2_ports:
+                    live_port = env_port
             except OSError:
                 pass
         if live_port is None and dir_exists:
             norm_tdir = posixpath.normpath(str(tdir))
-            if norm_tdir in cwd_to_port:
-                live_port = cwd_to_port[norm_tdir]
-            else:
+            cand_cwd_port = cwd_to_port.get(norm_tdir)
+            if cand_cwd_port is None:
                 for cwd_k, cwd_p in cwd_to_port.items():
                     if cwd_k.startswith(norm_tdir + "/"):
-                        live_port = cwd_p
+                        cand_cwd_port = cwd_p
                         break
+            if cand_cwd_port and cand_cwd_port not in other_pm2_ports:
+                live_port = cand_cwd_port
+                live_port_verified = True
         if live_port is not None:
-            port_up = True
+            port_up = True if live_port_verified else _is_port_listening(int(live_port))
 
         detected_domain = ""
         detected_names: list[str] = []
