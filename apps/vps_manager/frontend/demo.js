@@ -19,10 +19,11 @@ async function previewVps(path,data,method='GET'){
     switch(route){
       case 'vps/machines':return [{id:'demo',name:'Ubuntu VPS · Demo'}];
       case machine:{
-        sampleCatalog ||= await api('vps/catalog');
-        return {...sampleCatalog,host:'web-demo',os:'Ubuntu 24.04 LTS',arch:'amd64',cpu:4,memory:'8 GiB',disk_total:80*2**30,disk_used:32*2**30,memory_total:8*2**30,memory_available:5*2**30,load_average:[0.38,0.46,0.42],kernel:'6.8.0-generic',uptime_seconds:896400,disk_free:48*2**30,nginx:'active',manager:'apt',
+        sampleCatalog ||= await api('vps/catalog').catch(()=>({}));
+        const catalogMap=sampleCatalog?.catalog||{git:{name:'Git'},nginx:{name:'Nginx'},curl:{name:'cURL'},'docker-engine':{name:'Docker'},'docker-compose':{name:'Docker Compose'}};
+        return {catalog:catalogMap,kits:sampleCatalog?.kits||[],bundles:sampleCatalog?.bundles||[],host:'web-demo',os:'Ubuntu 24.04 LTS',arch:'amd64',cpu:4,memory:'8 GiB',disk_total:80*2**30,disk_used:32*2**30,memory_total:8*2**30,memory_available:5*2**30,load_average:[0.38,0.46,0.42],kernel:'6.8.0-generic',uptime_seconds:896400,disk_free:48*2**30,nginx:'active',manager:'apt',
         top_processes:[{pid:1220,user:'root',name:'node',cmd:'node /home/api_express/src/index.js',cpu:3.4,mem:1.8,rss:148*1048576,time:'02:40.66'},{pid:842,user:'mongodb',name:'mongod',cmd:'/usr/bin/mongod --config /etc/mongod.conf',cpu:1.9,mem:4.2,rss:340*1048576,time:'01:12.30'},{pid:510,user:'www-data',name:'nginx',cmd:'nginx: worker process',cpu:0.4,mem:0.3,rss:24*1048576,time:'00:05.12'},{pid:1089,user:'root',name:'PM2',cmd:'PM2 v7.1.2: God Daemon (/root/.pm2)',cpu:0.2,mem:1.1,rss:88*1048576,time:'00:09.67'}],
-        packages:{...Object.fromEntries(Object.keys(sampleCatalog.catalog).map(id=>[id,''])),git:'2.43.0',nginx:'1.24.0',curl:'8.5.0','docker-engine':'Docker 28 (demo)','docker-service':'active','docker-compose':'2.40 (demo)'}};}
+        packages:{...Object.fromEntries(Object.keys(catalogMap).map(id=>[id,''])),git:'2.43.0',nginx:'1.24.0',curl:'8.5.0','docker-engine':'Docker 28 (demo)','docker-service':'active','docker-compose':'2.40 (demo)'}};}
       case machine+'/git/status':return {git:'git version 2.43',ssh:'OpenSSH 9.6',username:'Demo',email:'demo@example.test',keys:[],aliases:{}};
       case machine+'/docker/status':return {engine:true,active:true,compose:'2.40 (demo)',containers:[{ID:'a'.repeat(64),Names:'web-demo',State:'running',Status:'Up · demo',Image:'nginx:alpine',Ports:'127.0.0.1:8080 → 80'}]};
       case machine+'/firewall':return {ufw:{installed:true,active:true,error:'',rules:[]},ssh_ports:[22],listening:[],oracle:{detected:true,region:'ap-singapore-1',shape:'VM.Standard.A1.Flex',instance_id:'ocid1.instance.oc1..demo'},accounts:[{id:'demo',name:'Demo',auth:'api_key',region:'ap-singapore-1'}],link:{account_id:'demo',account:'Demo',region:''},oci_error:'',

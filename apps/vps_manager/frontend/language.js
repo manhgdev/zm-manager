@@ -1,6 +1,6 @@
 // Translate UI labels only; hostnames, package versions and command output are data.
 const englishLabels={
-  'Quản trị VPS':'Server management','Dịch vụ & Triển khai':'Services & Deploy','Truy cập & Bảo mật':'Access & Security','Hệ thống':'System','Hoạt động':'Activity','Giám sát':'Monitoring','Phát triển':'Development','Thiết lập VPS':'Server setup','Bảo mật':'Security',
+  'Quản trị VPS':'Server management','Dịch vụ & Triển khai':'Services & Deploy','Truy cập & Bảo mật':'Access & Security','Hệ thống':'System','Hoạt động':'Activity','Giám sát':'Monitoring','Phát triển':'Development','Thiết lập VPS':'Server setup','Bảo mật':'Security','Chính sách bảo mật':'Privacy Policy',
   'Máy quản trị cục bộ':'Local control machine','Hướng dẫn kết nối':'Connection guide',
   'Tài khoản & SSH':'Account & SSH','Tất cả':'All','Đã cài':'Installed','Hệ thống':'System','Cài đặt…':'Install…',
   'Mật khẩu Linux mới':'New Linux password','Nhập lại mật khẩu':'Confirm password','Hiện mật khẩu':'Show password',

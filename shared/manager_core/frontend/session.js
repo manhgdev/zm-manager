@@ -29,6 +29,7 @@ window.zmUiCache=(()=>{
   };
 })();
 function managerLogin(editAccount=false){
+  if(!editAccount&&localStorage.getItem('mongo-manager-demo')==='true')return;
   if(_zmRedirectingToLogin)return;
   _zmRedirectingToLogin=true;
   if(!editAccount)window.zmUiCache?.clearAll();
@@ -46,6 +47,7 @@ function managerLogin(editAccount=false){
 
 let _zmLastAuthCheck=0;
 async function _zmVerifySession(){
+  if(localStorage.getItem('mongo-manager-demo')==='true')return;
   const now=Date.now();
   if(now-_zmLastAuthCheck<30000||_zmRedirectingToLogin)return;
   _zmLastAuthCheck=now;

@@ -369,7 +369,8 @@ td .password-control input[readonly] { min-width:9rem; padding-block:7px; border
   .button.small{min-height:24px;padding:3px 7px;font-size:10px}
   .page-heading .actions{gap:5px}
 }
-.login-card .button,.login-card .button:not(.small){min-height:40px;height:auto;padding:9px 16px;font-size:13.5px;font-weight:650}
+.login-card .button:not(.text-button),.login-card .button:not(.small):not(.text-button){min-height:40px;height:auto;padding:9px 16px;font-size:13.5px;font-weight:650}
+.login-card .text-button{gap:6px;white-space:nowrap}
 @media(min-width:681px){
   body:has(>#sidebar){display:flex;height:calc(100vh / var(--ui-zoom, 1));overflow:hidden;max-width:1920px;margin:0 auto;background:var(--bg);border-inline:1px solid var(--line)}
   #sidebar{position:static;height:100%;min-height:0;overflow-y:auto;inset:auto;flex-shrink:0}

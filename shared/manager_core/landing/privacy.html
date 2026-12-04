@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f4f8f6">
+  <title>Chính sách bảo mật — ZM Manager</title>
+  <meta name="description" content="Chính sách bảo mật và quyền riêng tư của ứng dụng ZM Manager (iOS, Android, Desktop và Web).">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="alternate icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/landing-page/landing.css?v=3">
+  <style>
+    .policy-hero{padding:116px 0 64px;position:relative;z-index:1}
+    .policy-card{max-width:860px;margin:0 auto;background:var(--surface,rgba(255,255,255,.86));border:1px solid var(--border,rgba(15,23,42,.1));border-radius:20px;padding:34px 36px;backdrop-filter:blur(16px);box-shadow:var(--shadow-md,0 16px 48px rgba(15,23,42,.08))}
+    .policy-card h1{margin:14px 0 6px;font-size:clamp(24px,3.2vw,32px);letter-spacing:-.6px;line-height:1.2}
+    .policy-meta{color:var(--text-muted,#5b6e64);font-size:13.5px;margin:0 0 22px}
+    .policy-card h2{margin:24px 0 8px;font-size:17px;color:var(--emerald,#10b981);font-weight:700}
+    .policy-card p,.policy-card li{color:var(--text-secondary,#334155);line-height:1.75;font-size:15px}
+    .policy-card ul{margin:6px 0 12px;padding-left:20px}
+    .policy-card li{margin:5px 0}
+    .policy-card code{padding:2px 6px;border-radius:6px;background:rgba(16,185,129,.12);color:var(--emerald,#059669);font-size:13px}
+    [hidden]{display:none!important}
+    @media(max-width:680px){.policy-hero{padding:96px 0 40px}.policy-card{padding:22px 18px;border-radius:16px}}
+  </style>
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+    <div class="grid-overlay"></div>
+  </div>
+
+  <header class="navbar">
+    <div class="container nav-inner">
+      <div class="nav-left">
+        <a href="/" class="brand" aria-label="MongoDB &amp; ZM VPS Manager">
+          <span class="brandmark" aria-hidden="true">m</span>
+          <span class="brand-text">
+            <strong>MongoDB <span class="brand-amp">&amp;</span> ZM VPS</strong>
+            <small>UNIFIED CONTROL PLANE</small>
+          </span>
+        </a>
+      </div>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a id="nav-home" href="/">Trang chủ</a>
+        <a id="nav-vps" href="/vps/">ZM VPS Manager</a>
+        <a id="nav-mongo" href="/mongodb/">MongoDB Manager</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button type="button" class="lang-toggle" id="policy-lang-btn" aria-label="Switch language">EN</button>
+        <div class="auth-cta-group">
+          <a id="nav-login" href="/login" class="btn btn-primary">Đăng nhập</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="policy-hero">
+    <div class="container">
+      <article class="policy-card">
+        <section id="policy-vi">
+          <div class="eyebrow-pill"><span class="pulse-dot" aria-hidden="true"></span><span>ZM Manager · Quyền riêng tư &amp; Bảo mật</span></div>
+          <h1>Chính sách bảo mật</h1>
+          <p class="policy-meta">Cập nhật lần cuối: 04/12/2026 · Áp dụng cho ZM Manager (Web, iOS, Android, macOS, Windows)</p>
+
+          <h2>1. Dữ liệu chúng tôi thu thập &amp; lưu trữ</h2>
+          <ul>
+            <li><strong>Thông tin tài khoản:</strong> Tên đăng nhập, mật khẩu (được băm bằng <code>scrypt</code>) và email tùy chọn để khôi phục mật khẩu hoặc đăng nhập Google OAuth.</li>
+            <li><strong>Cấu hình máy chủ &amp; cụm cơ sở dữ liệu:</strong> Địa chỉ IP/hostname, cổng, tên người dùng SSH, khóa SSH hoặc mật khẩu do bạn chủ động nhập để kết nối tới VPS/MongoDB của chính bạn. Toàn bộ thông tin nhạy cảm được mã hóa trong kho dữ liệu của máy chủ quản trị bạn kết nối.</li>
+            <li><strong>Lưu trữ cục bộ trên thiết bị:</strong> Ứng dụng di động chỉ lưu địa chỉ URL máy chủ bạn đã chọn, tùy chọn ngôn ngữ/giao diện và trạng thái khóa sinh trắc học (Face ID / vân tay). Dữ liệu sinh trắc học do hệ điều hành iOS/Android xử lý hoàn toàn trên thiết bị và không bao giờ rời khỏi máy của bạn.</li>
+          </ul>
+
+          <h2>2. Mục đích sử dụng dữ liệu</h2>
+          <ul>
+            <li>Xác thực phiên đăng nhập và thực thi các thao tác quản trị hệ thống (giám sát tài nguyên, Nginx, Docker, Firewall, SFTP, SSH Terminal, MongoDB) theo yêu cầu trực tiếp của bạn.</li>
+            <li>Chúng tôi <strong>không</strong> bán, cho thuê hoặc chia sẻ dữ liệu của bạn với bên thứ ba phục vụ quảng cáo hay theo dõi hành vi.</li>
+          </ul>
+
+          <h2>3. Cookie &amp; Phiên đăng nhập</h2>
+          <p>ZM Manager chỉ sử dụng cookie phiên thiết yếu (<code>HttpOnly</code>, <code>SameSite</code>) và token CSRF để bảo vệ tài khoản khỏi tấn công XSS/CSRF.</p>
+
+          <h2>4. Quyền xóa dữ liệu &amp; Liên hệ</h2>
+          <p>Bạn có thể xóa máy chủ, khóa SSH, liên kết Google hoặc tài khoản trực tiếp trong ứng dụng bất cứ lúc nào. Mọi thắc mắc về bảo mật hoặc yêu cầu xóa dữ liệu, vui lòng liên hệ quản trị viên hệ thống qua email hoặc trang hỗ trợ của dự án.</p>
+        </section>
+
+        <section id="policy-en" hidden>
+          <div class="eyebrow-pill"><span class="pulse-dot" aria-hidden="true"></span><span>ZM Manager · Privacy &amp; Security</span></div>
+          <h1>Privacy Policy</h1>
+          <p class="policy-meta">Last updated: December 4, 2026 · Applies to ZM Manager (Web, iOS, Android, macOS, Windows)</p>
+
+          <h2>1. Information We Collect &amp; Store</h2>
+          <ul>
+            <li><strong>Account Information:</strong> Username, hashed password (<code>scrypt</code>), and optional email address used for password recovery or Google OAuth sign-in.</li>
+            <li><strong>Server &amp; Database Credentials:</strong> Hostnames/IP addresses, ports, SSH usernames, SSH keys, or credentials you explicitly provide to manage your own VPS and MongoDB clusters. Sensitive credentials are stored encrypted on your configured ZM Manager server.</li>
+            <li><strong>On-Device Preferences:</strong> Mobile apps store your chosen server URL, UI language/theme preferences, and optional biometric lock setting locally. Face ID / Touch ID / Fingerprint verification is handled entirely by iOS/Android and never leaves your device.</li>
+          </ul>
+
+          <h2>2. How We Use Information</h2>
+          <ul>
+            <li>Solely to authenticate your session and execute the server management operations you initiate (monitoring, Nginx, Docker, Firewall, SFTP, SSH Terminal, MongoDB administration).</li>
+            <li>We do <strong>not</strong> sell, rent, or share your data with third-party advertisers or analytics trackers.</li>
+          </ul>
+
+          <h2>3. Cookies &amp; Sessions</h2>
+          <p>ZM Manager uses only strictly necessary session cookies (<code>HttpOnly</code>, <code>SameSite</code>) and CSRF tokens to keep your session secure.</p>
+
+          <h2>4. Data Deletion &amp; Contact</h2>
+          <p>You can remove saved servers, SSH keys, Google OAuth links, or your user account directly from within the app at any time. For privacy inquiries or deletion requests, contact your instance administrator or project support channel.</p>
+        </section>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <span class="brandmark sm" aria-hidden="true">m</span>
+        <span>MongoDB Manager &amp; ZM VPS Manager</span>
+      </div>
+      <div class="footer-links">
+        <a id="foot-login" href="/login">Đăng nhập</a>
+        <a id="foot-home" href="/">Trang chủ</a>
+        <a href="/privacy?lang=vi">Tiếng Việt</a>
+        <a href="/privacy?lang=en">English</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function(){
+      var qp=new URLSearchParams(location.search).get('lang');
+      var saved='';
+      var theme='';
+      try{
+        saved=localStorage.getItem('mongo-manager-language')||'';
+        theme=localStorage.getItem('zm-landing-theme')||'';
+      }catch(e){}
+      if(theme==='dark'||theme==='light')document.documentElement.setAttribute('data-theme',theme);
+      var lang=(qp==='en'||qp==='vi')?qp:(saved==='en'?'en':'vi');
+      var btn=document.getElementById('policy-lang-btn');
+      function apply(l){
+        var isEn=l==='en';
+        lang=l;
+        document.documentElement.lang=l;
+        document.title=isEn?'Privacy Policy — ZM Manager':'Chính sách bảo mật — ZM Manager';
+        document.getElementById('policy-vi').hidden=isEn;
+        document.getElementById('policy-en').hidden=!isEn;
+        document.getElementById('nav-home').textContent=isEn?'Home':'Trang chủ';
+        document.getElementById('nav-login').textContent=isEn?'Sign in':'Đăng nhập';
+        document.getElementById('foot-home').textContent=isEn?'Home':'Trang chủ';
+        document.getElementById('foot-login').textContent=isEn?'Sign in':'Đăng nhập';
+        btn.textContent=isEn?'VI':'EN';
+        try{localStorage.setItem('mongo-manager-language',l);}catch(e){}
+      }
+      apply(lang);
+      btn.addEventListener('click',function(){apply(lang==='en'?'vi':'en');});
+    })();
+  </script>
+</body>
+</html>

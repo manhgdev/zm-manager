@@ -24,7 +24,12 @@ function ensureVpsScript(file){
 }
 async function api(path,data,method){
   const verb=method||(data?'POST':'GET');
-  if(previewMode && path!=='vps/catalog' && path.startsWith('vps/'))return previewVps(path,data,verb);
+  if(previewMode){
+    if(path==='storage/config')return {mode:'sqlite',configured:true,mongo_uri:'',mongo_db:''};
+    if(path==='manager-links')return {mongo:'/mongodb/',vps:'/vps/'};
+    if(path.startsWith('auth/')||path.startsWith('integrations/'))return {};
+    if(path!=='vps/catalog'&&path.startsWith('vps/'))return previewVps(path,data,verb);
+  }
   const base=path.split('?')[0],refresh=path.includes('refresh=true');
   const cacheable=verb==='GET'&&path.startsWith('vps/')&&!refresh&&!path.startsWith('vps/jobs/')&&!path.startsWith('vps/sftp/')&&!path.includes('/sftp/')&&!path.includes('/deploy/inspect')&&!path.includes('/deploy/discover')&&!path.endsWith('/metrics')&&path!=='vps/machines'&&path!=='vps/servers';
   if(cacheable&&vpsGetCache.has(path))return vpsGetCache.get(path);
@@ -32,7 +37,7 @@ async function api(path,data,method){
   const wsHeaders=window.zmWorkspaceHelper?window.zmWorkspaceHelper.headers():{};
   const doFetch=async()=>{
     const res=await fetch('/api/'+path,{method:verb,headers:{'Content-Type':'application/json','X-MongoDB-Manager':'1','X-CSRF-Token':csrf,...wsHeaders},body:data?JSON.stringify(data):undefined});
-    if(res.status===401){managerLogin();throw new Error("HTTP 401");}
+    if(res.status===401){if(previewMode)return {};managerLogin();throw new Error("HTTP 401");}
     const result=await res.json();
     if(!res.ok)throw Object.assign(new Error(typeof result.detail==='string'?result.detail:'Yêu cầu thất bại ('+res.status+')'),{job:res.headers.get('X-Active-Job')});
     if(refresh){vpsGetCache.set(base,result);window.zmUiCache?.set('vps:'+base,result);}
@@ -1135,7 +1140,13 @@ $('#close-menu').onclick=()=>{
 desktopMenu.addEventListener('change',()=>{toggleMenu(false);syncSidebar();});
 syncSidebar();
 window.onhashchange=()=>{toggleMenu(false);render();};
-$('#logout').onclick=async()=>{window.zmUiCache?.clearAll();await api('auth/logout',{});location.reload();};
+$('#logout').onclick=async()=>{
+  const wasPreview=previewMode;
+  localStorage.removeItem('mongo-manager-demo');
+  window.zmUiCache?.clearAll();
+  if(!wasPreview){try{await api('auth/logout',{});}catch{}}
+  location.href='/login?next='+encodeURIComponent(location.pathname+location.search+location.hash);
+};
 if($('#vps-help'))$('#vps-help').onclick=()=>{
   modal(vt('Hướng dẫn kết nối VPS','VPS connection guide'),`<ol class="step-list">
     <li><strong>${vt('Thêm VPS mới','Add a new VPS')}</strong>${vt('Bấm nút + cạnh ô chọn máy chủ, nhập IP/hostname, cổng SSH (mặc định 22), user (root hoặc user có sudo) và mật khẩu hoặc đường dẫn SSH private key.','Click + next to the server picker, enter IP/hostname, SSH port (default 22), user (root or sudoer), and password or SSH private key path.')}</li>
@@ -1146,7 +1157,7 @@ if($('#vps-help'))$('#vps-help').onclick=()=>{
   const submitBtn=$('#popup [type=submit]');if(submitBtn)submitBtn.hidden=true;
 };
 async function start(){
- const auth=await api('auth/status');
+ const auth=previewMode?{authenticated:true,username:'demo',role:'user',enabled:false}:await api('auth/status');
  if(!auth.authenticated){managerLogin();return;}
  currentAuth=auth;
  csrf=auth.csrf;
@@ -1171,8 +1182,11 @@ async function start(){
    topActions.insertBefore(wsBtn,$('#manager-account'));
  }
  const preview=$('#preview-mode'),banner=$('#demo-banner');
- const previewLabel=previewMode?(vpsEnglish?'● Preview mode':'● Đang xem thử'):(vpsEnglish?'Preview':'Xem thử giao diện');
- preview.innerHTML=`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg><span class="demo-label">${escapeHTML(previewLabel)}</span>`;
+ const previewLabel=previewMode?(vpsEnglish?'Preview mode':'Đang xem thử'):(vpsEnglish?'Preview':'Xem thử giao diện');
+ const previewSvg=previewMode
+  ?`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`
+  :`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`;
+ preview.innerHTML=`${previewSvg}<span class="demo-label">${escapeHTML(previewLabel)}</span>`;
  preview.title=previewLabel;
  preview.setAttribute('aria-label',previewLabel);
  preview.setAttribute('aria-pressed',String(previewMode));

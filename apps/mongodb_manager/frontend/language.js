@@ -476,6 +476,7 @@ const englishLabels = {
   "Máy quản trị cục bộ": "Local management host",
   "Hướng dẫn kết nối": "Connection guide",
   "Quản lý cụm của bạn, từ một nơi.": "Manage your clusters in one place.",
+  "Chính sách bảo mật": "Privacy Policy",
   "Đang kiểm tra phiên đăng nhập…": "Checking your session…",
   "Dữ liệu minh họa · Các thao tác trong chế độ xem thử không kết nối hoặc thay đổi máy chủ.": "Demo data · Demo actions do not connect to or modify servers.",
   "Chuyển sang dữ liệu thật →": "Switch to live data →",

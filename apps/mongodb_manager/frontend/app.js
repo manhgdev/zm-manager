@@ -91,7 +91,10 @@ let csrfToken='',currentAuth=null;
 async function api(path, options={}) {
   const wsHeaders=window.zmWorkspaceHelper?window.zmWorkspaceHelper.headers():{};
   const response = await fetch('/api'+path,{...options,headers:{'X-MongoDB-Manager':'1','Content-Type':'application/json',...(csrfToken?{'X-CSRF-Token':csrfToken}:{}),...wsHeaders,...options.headers}});
-  if(response.status===401&&path!=='/auth/login')showLogin(uiText("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục."));
+  if(response.status===401&&path!=='/auth/login'){
+    if(demo)return {};
+    showLogin(uiText("Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục."));
+  }
   if(response.ok && response.headers.get("content-type")?.includes("application/x-ndjson"))return response.body;
   let data;
   try { data=await response.json(); }
@@ -237,8 +240,11 @@ function updateChrome(){
   $('#profile-select').innerHTML=profiles().length?profiles().map(p=>`<option value="${esc(p.id)}" ${profile()?.id===p.id?'selected':''}>${esc(p.name)}</option>`).join(''):("<option>"+uiText("Chưa có cụm")+"</option>");
   $('#breadcrumb').textContent=currentRoute==='accounts'?uiText('Người dùng'):(nav.find(n=>n[0]===currentRoute)?.[1]||uiText("Tổng quan"));
   const demoBtn=$('#demo-toggle');
-  const demoLabel=demo?uiText("● Đang xem thử"):uiText("Xem thử giao diện");
-  demoBtn.innerHTML=`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg><span class="demo-label">${esc(demoLabel)}</span>`;
+  const demoLabel=demo?uiText("Đang xem thử"):uiText("Xem thử giao diện");
+  const demoSvg=demo
+    ?`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`
+    :`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`;
+  demoBtn.innerHTML=`${demoSvg}<span class="demo-label">${esc(demoLabel)}</span>`;
   demoBtn.title=demoLabel;
   demoBtn.setAttribute('aria-label',demoLabel);
   demoBtn.setAttribute('aria-pressed',String(demo));
@@ -1663,7 +1669,14 @@ document.addEventListener('click',async event=>{
     if(act==='ssh-key'){await verifySSHKey(target.dataset.id);return;}
     if(['preflight','logs'].includes(act)&&target.dataset.id){target.disabled=true;await runMachineRead(target.dataset.id,act);return;}
     if(act==='ssh-bulk'){openBulkSSH();return;}
-    if(act==='logout'){window.zmUiCache?.clearAll();await api('/auth/logout',{method:'POST',body:'{}'});showLogin();return;}
+    if(act==='logout'){
+      const wasDemo=demo;
+      localStorage.removeItem('mongo-manager-demo');
+      window.zmUiCache?.clearAll();
+      if(!wasDemo){try{await api('/auth/logout',{method:'POST',body:'{}'});}catch{}}
+      location.href='/login?next='+encodeURIComponent(location.pathname+location.search+location.hash);
+      return;
+    }
     if(act==='sidebar'){
       if(narrowSidebar.matches)document.body.classList.toggle('nav-open');
       else localStorage.setItem('mongo-sidebar-hidden',document.body.classList.toggle('sidebar-hidden')?'1':'0');
@@ -1986,7 +1999,7 @@ async function enterWorkspace(auth){
   currentAuth=auth;
   csrfToken=auth.csrf||'';$('#login-root').replaceChildren();$('#login-root').hidden=true;document.body.classList.remove('auth-pending');
   const logoutBtn=$('#logout-button');
-  logoutBtn.hidden=!auth.enabled;
+  logoutBtn.hidden=!auth.enabled&&!demo;
   const logoutTxt=uiText("Đăng xuất");
   logoutBtn.innerHTML=`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg><span class="logout-label">${esc(logoutTxt)}</span>`;
   logoutBtn.title=logoutTxt;
@@ -2018,6 +2031,7 @@ async function enterWorkspace(auth){
 }
 async function boot(){
   try{
+    if(demo){await enterWorkspace({authenticated:true,username:'demo',role:'user',enabled:false});return;}
     const auth=await api('/auth/status');
     if(!auth.authenticated){showLogin();return;}
     await enterWorkspace(auth);
@@ -2028,9 +2042,9 @@ boot();
 document.querySelector('#open-vps').addEventListener('click',async event=>{
   event.preventDefault();
   try{
-    const links=await api('/manager-links').catch(()=>({vps:'/vps/'}));
+    const links=demo?{vps:'/vps/'}:await api('/manager-links').catch(()=>({vps:'/vps/'}));
     sessionStorage.setItem('zm-mongo-route',location.hash);
-    const url=new URL(links.vps,location.href);
+    const url=new URL(links?.vps||'/vps/',location.href);
     const machine=document.querySelector('[name=compatibility_host]')?.value;
     if(machine&&!demo)url.searchParams.set('machine',machine);
     location.assign(url);

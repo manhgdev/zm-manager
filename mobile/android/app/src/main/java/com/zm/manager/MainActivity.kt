@@ -5,9 +5,13 @@ import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
@@ -19,16 +23,28 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var swipeRefresh: SwipeRefreshLayout
+    private lateinit var progressBar: ProgressBar
+    private lateinit var splashOverlay: LinearLayout
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
 
     private val filePickerLauncher = registerForActivityResult(
@@ -53,19 +69,51 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val root = FrameLayout(this)
         swipeRefresh = SwipeRefreshLayout(this)
         webView = WebView(this)
         swipeRefresh.addView(webView)
-        setContentView(swipeRefresh)
+        root.addView(swipeRefresh, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ))
 
-        swipeRefresh.setOnRefreshListener {
-            webView.reload()
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            visibility = View.GONE
+            progressDrawable.setTint(Color.parseColor("#186B4B"))
         }
+        val dp2 = (2 * resources.displayMetrics.density).toInt().coerceAtLeast(2)
+        root.addView(progressBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp2, Gravity.TOP))
+
+        splashOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#F6F8F7"))
+            addView(TextView(this@MainActivity).apply {
+                text = "ZM Manager"
+                textSize = 22f
+                setTextColor(Color.parseColor("#186B4B"))
+                setPadding(0, 0, 0, 24)
+                gravity = Gravity.CENTER
+            })
+            addView(ProgressBar(this@MainActivity).apply {
+                indeterminateDrawable.setTint(Color.parseColor("#186B4B"))
+            })
+        }
+        root.addView(splashOverlay, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        setContentView(root)
+
+        swipeRefresh.setOnRefreshListener { webView.reload() }
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, true)
 
+        @Suppress("DEPRECATION")
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -75,6 +123,8 @@ class MainActivity : AppCompatActivity() {
             loadWithOverviewMode = true
             builtInZoomControls = false
             displayZoomControls = false
+            cacheMode = WebSettings.LOAD_DEFAULT
+            setRenderPriority(WebSettings.RenderPriority.HIGH)
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             userAgentString = userAgentString.replace("; wv", "") + " ZMManagerApp/1.0"
         }
@@ -103,6 +153,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                progressBar.progress = newProgress
+                progressBar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+            }
+
             override fun onShowFileChooser(
                 view: WebView?,
                 filePathCallback: ValueCallback<Array<Uri>>?,
@@ -128,9 +183,7 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
                 val scheme = uri.scheme?.lowercase() ?: ""
-                if (scheme == "http" || scheme == "https") {
-                    return false
-                }
+                if (scheme == "http" || scheme == "https") return false
                 return try {
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
                     true
@@ -139,8 +192,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                hideSplash()
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                hideSplash()
                 swipeRefresh.isRefreshing = false
                 CookieManager.getInstance().flush()
             }
@@ -152,22 +211,97 @@ class MainActivity : AppCompatActivity() {
             ) {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true) {
+                    hideSplash()
                     swipeRefresh.isRefreshing = false
+                    showConnectionErrorDialog(error?.description?.toString() ?: "Không thể kết nối máy chủ")
                 }
             }
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack()
-                } else {
-                    finish()
-                }
+                if (webView.canGoBack()) webView.goBack() else finish()
             }
         })
 
-        webView.loadUrl(getServerUrl())
+        val targetUrl = getServerUrl()
+        prewarmConnection(targetUrl)
+
+        if (isBiometricEnabled()) {
+            authenticateAndLoad(targetUrl)
+        } else {
+            webView.loadUrl(targetUrl)
+        }
+    }
+
+    private fun hideSplash() {
+        if (splashOverlay.visibility != View.VISIBLE) return
+        splashOverlay.animate()
+            .alpha(0f)
+            .setDuration(150)
+            .withEndAction { splashOverlay.visibility = View.GONE }
+            .start()
+    }
+
+    private fun prewarmConnection(targetUrl: String) {
+        thread(isDaemon = true) {
+            try {
+                val conn = URL(targetUrl).openConnection() as HttpURLConnection
+                conn.requestMethod = "HEAD"
+                conn.connectTimeout = 5000
+                conn.readTimeout = 5000
+                conn.responseCode
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun isBiometricEnabled(): Boolean =
+        getSharedPreferences("zm_manager", Context.MODE_PRIVATE).getBoolean("biometric_lock", false)
+
+    private fun setBiometricEnabled(enabled: Boolean) {
+        getSharedPreferences("zm_manager", Context.MODE_PRIVATE)
+            .edit().putBoolean("biometric_lock", enabled).apply()
+    }
+
+    private fun authenticateAndLoad(targetUrl: String) {
+        val manager = BiometricManager.from(this)
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            webView.loadUrl(targetUrl)
+            return
+        }
+        val prompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    webView.loadUrl(targetUrl)
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    finish()
+                }
+            }
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Mở khóa ZM Manager")
+            .setSubtitle("Xác thực để truy cập máy chủ VPS & MongoDB")
+            .setAllowedAuthenticators(authenticators)
+            .build()
+        prompt.authenticate(info)
+    }
+
+    private fun showConnectionErrorDialog(msg: String) {
+        if (isFinishing) return
+        AlertDialog.Builder(this)
+            .setTitle("Không thể kết nối máy chủ")
+            .setMessage(msg)
+            .setPositiveButton("Thử lại") { _, _ -> webView.reload() }
+            .setNeutralButton("Đổi máy chủ…") { _, _ -> promptServerUrl() }
+            .setNegativeButton("Đóng", null)
+            .show()
     }
 
     private fun getServerUrl(): String {
@@ -185,7 +319,10 @@ class MainActivity : AppCompatActivity() {
             .edit()
             .putString("server_url", url)
             .apply()
-        runOnUiThread { webView.loadUrl(url) }
+        runOnUiThread {
+            prewarmConnection(url)
+            webView.loadUrl(url)
+        }
     }
 
     private fun promptServerUrl() {
@@ -209,9 +346,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openNativeSettings() {
+        runOnUiThread {
+            val bioOn = isBiometricEnabled()
+            val items = arrayOf(
+                "Đổi máy chủ (${getServerUrl()})",
+                if (bioOn) "Tắt khóa vân tay / khuôn mặt" else "Bật khóa vân tay / khuôn mặt",
+                "Tải lại trang"
+            )
+            AlertDialog.Builder(this)
+                .setTitle("ZM Manager · Cài đặt gốc")
+                .setItems(items) { _, which ->
+                    when (which) {
+                        0 -> promptServerUrl()
+                        1 -> {
+                            setBiometricEnabled(!bioOn)
+                            Toast.makeText(this, if (!bioOn) "Đã bật khóa sinh trắc học" else "Đã tắt khóa sinh trắc học", Toast.LENGTH_SHORT).show()
+                        }
+                        2 -> webView.reload()
+                    }
+                }
+                .setNegativeButton("Đóng", null)
+                .show()
+        }
+    }
+
     inner class AndroidBridge {
         @JavascriptInterface
         fun changeServer() = promptServerUrl()
+
+        @JavascriptInterface
+        fun openNativeSettings() = this@MainActivity.openNativeSettings()
 
         @JavascriptInterface
         fun getServerUrl(): String = this@MainActivity.getServerUrl()

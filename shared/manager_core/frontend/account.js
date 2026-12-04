@@ -43,8 +43,18 @@ async function api(path, data){
 function languagePicker(){
   return '<select class="language-picker" data-language aria-label="Language"><option value="vi" '+(!en?'selected':'')+'>Tiếng Việt</option><option value="en" '+(en?'selected':'')+'>English</option></select>';
 }
+function svgIcon(paths){
+  return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0">'+paths+'</svg>';
+}
+const loginIcons={
+  register:svgIcon('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/>'),
+  forgot:svgIcon('<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>'),
+  back:svgIcon('<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>'),
+  privacy:svgIcon('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>')
+};
 function button(label, action, glyph='', tone=''){
-  return '<button type="button" class="button '+tone+'" data-act="'+action+'">'+label+'</button>';
+  const cls=tone==='text-button'?'text-button':('button'+(tone?' '+tone:''));
+  return '<button type="button" class="'+cls+'" data-act="'+action+'">'+(glyph||'')+label+'</button>';
 }
 function passwordControl(input){
   return '<span class="password-control">'+input+'<button type="button" data-act="password-toggle" aria-pressed="false" aria-label="'+dataLabel('Hiện mật khẩu','Show password')+'"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></span>';
@@ -111,7 +121,7 @@ function showRecoveryForm(){
     </label>
     <label class="field"><span>${t('Mã xác nhận 6 số','6-digit code')}</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" style="letter-spacing:.2em;font-weight:600"></label>
     <div class="recovery-passwords">${field('password',t('Mật khẩu mới','New password'),'','password',t('Ít nhất 6 ký tự','At least 6 characters'))}${field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password')}</div>
-    <div id="login-error" role="alert"></div><button type="submit" class="button primary">${t('Đặt lại mật khẩu','Reset password')}</button>${button(t('Quay lại đăng nhập','Back to sign in'),'back-login','','text-button')}</form>`;
+    <div id="login-error" role="alert"></div><button type="submit" class="button primary">${t('Đặt lại mật khẩu','Reset password')}</button>${button(t('Quay lại đăng nhập','Back to sign in'),'back-login',loginIcons.back,'text-button')}</form>`;
   for(const input of $('#recovery-form').querySelectorAll('input'))input.required=true;
   $('#recovery-form').elements.password.minLength=6;
 }
@@ -126,16 +136,17 @@ function showLogin(message='',setup=false,register=false){
   const switchLinks=setup
     ?`<div style="display:flex;flex-direction:column;gap:8px;align-items:center">${button(t('Đã có tài khoản? Kết nối máy chủ Web','Already have an account? Connect Web Server'),'connect-remote','','text-button')}${desktopMode?button(t('Bỏ qua, dùng ngay trên máy này','Skip, use locally on this device'),'quick-local-setup','','text-button'):''}</div>`
     :(register
-    ?button(t('Đã có tài khoản? Đăng nhập','Already have an account? Sign in'),'back-login','','text-button')
-    :`<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">${allowRegistration?button(t('Đăng ký tài khoản mới','Create an account'),'show-register','','text-button'):'<span></span>'}${button(t('Quên mật khẩu?','Forgot password?'),'forgot-password','','text-button')}</div>`);
-  const landingLink=`<a href="/" class="text-button" style="justify-content:center;padding-top:12px;margin-top:2px;border-top:1px solid #edf2ee">← ${t('Xem trang giới thiệu','Explore product overview')}</a>`;
+    ?button(t('Đã có tài khoản? Đăng nhập','Already have an account? Sign in'),'back-login',loginIcons.back,'text-button')
+    :`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap">${allowRegistration?button(t('Đăng ký tài khoản mới','Create an account'),'show-register',loginIcons.register,'text-button'):'<span></span>'}${button(t('Quên mật khẩu?','Forgot password?'),'forgot-password',loginIcons.forgot,'text-button')}</div>`);
+  const landingLink=`<div style="display:flex;justify-content:center;gap:14px;flex-wrap:wrap;padding-top:12px;margin-top:2px;border-top:1px solid #edf2ee"><a href="/" class="text-button">${loginIcons.back}${t('Trang giới thiệu','Overview')}</a><a href="/privacy" class="text-button">${loginIcons.privacy}${t('Chính sách bảo mật','Privacy Policy')}</a></div>`;
+  const demoBtn=(!setup&&!register)?`<button type="button" class="button" data-act="demo-preview" style="justify-content:center;width:100%">${t('Xem thử giao diện (Demo)','Try Demo Mode')}</button>`:'';
   const rememberSaved=localStorage.getItem('zm-login-remember')==='1';
   const rememberBox=!desktopMode?`<label class="field checkbox" style="display:flex;flex-direction:row;align-items:center;gap:8px;font-size:13px;font-weight:500;cursor:pointer;margin:2px 0"><input type="checkbox" name="remember" id="login-remember" ${rememberSaved?'checked':''} style="width:16px;height:16px;margin:0;flex-shrink:0"><span>${t('Giữ đăng nhập 7 ngày (không tự đăng xuất)','Keep me signed in for 7 days (no auto-logout)')}</span></label>`:'';
   const googleBtn=googleEnabled?`<a id="google-login-btn" href="/api/auth/google/login?next=${encodeURIComponent(target.pathname)}${(!desktopMode&&rememberSaved)?'&remember=1':''}" class="button" style="justify-content:center;gap:10px;width:100%"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-3l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1C3.3 21.3 7.3 24 12 24z"/><path fill="#FBBC05" d="M5.3 14.2c-.2-.7-.4-1.4-.4-2.2s.1-1.5.4-2.2V6.7H1.3C.5 8.3 0 10.1 0 12s.5 3.7 1.3 5.3l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.4.6 4.6 1.8l3.5-3.5C17.9 1.2 15.2 0 12 0 7.3 0 3.3 2.7 1.3 6.7l4 3.1c.9-2.9 3.6-5 6.7-5z"/></svg><span>${t('Đăng nhập bằng Google','Sign in with Google')}</span></a>`:'';
   const idleText=uiText("Phiên tự hết hạn sau 30 phút không hoạt động.");
   const keepText=t('Phiên được giữ trong 7 ngày, không tự đăng xuất khi không hoạt động.','Session stays active for 7 days with no idle auto-logout.');
   const sessionNote=desktopMode?t('Phiên đăng nhập được giữ trên ứng dụng này.','Session stays signed in on this app.'):(rememberSaved?keepText:idleText);
-  root.innerHTML=`<form id="login-form" data-setup="${setup}" data-register="${register}" class="login-card"><div class="recovery-heading"><div class="brand"><span class="brandmark">z</span><span>ZM Manager</span></div>${languagePicker()}</div><div class="eyebrow">${uiText("QUẢN TRỊ HỆ THỐNG")}</div><h2>${title}</h2><p>${sub}</p><label class="field"><span>Username</span><input name="username" autocomplete="username" required maxlength="80"></label><label class="field"><span>${uiText("Mật khẩu")}</span>${passwordControl('<input name="password" type="password" autocomplete="'+(isNew?'new-password':'current-password')+'" required maxlength="1000" '+(isNew?'minlength="6"':'')+'>')}</label>${isNew?field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password'):''}${register?field('email',t('Email (tùy chọn — để khôi phục mật khẩu)','Email (optional — for password reset)'),'','email'):''}${rememberBox}<div id="login-error" role="alert">${message?esc(message):''}</div><button type="submit" class="button primary">${setup?t('Tạo tài khoản','Create account'):(register?uiText('Đăng ký'):uiText("Đăng nhập"))}</button>${googleBtn}<small id="login-session-note">${isNew?t('Mật khẩu từ 6 ký tự.', 'Use at least 6 characters.'):sessionNote}</small>${switchLinks}${landingLink}</form>`;
+  root.innerHTML=`<form id="login-form" data-setup="${setup}" data-register="${register}" class="login-card"><div class="recovery-heading"><div class="brand"><span class="brandmark">z</span><span>ZM Manager</span></div>${languagePicker()}</div><div class="eyebrow">${uiText("QUẢN TRỊ HỆ THỐNG")}</div><h2>${title}</h2><p>${sub}</p><label class="field"><span>Username</span><input name="username" autocomplete="username" required maxlength="80"></label><label class="field"><span>${uiText("Mật khẩu")}</span>${passwordControl('<input name="password" type="password" autocomplete="'+(isNew?'new-password':'current-password')+'" required maxlength="1000" '+(isNew?'minlength="6"':'')+'>')}</label>${isNew?field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password'):''}${register?field('email',t('Email (tùy chọn — để khôi phục mật khẩu)','Email (optional — for password reset)'),'','email'):''}${rememberBox}<div id="login-error" role="alert">${message?esc(message):''}</div><button type="submit" class="button primary">${setup?t('Tạo tài khoản','Create account'):(register?uiText('Đăng ký'):uiText("Đăng nhập"))}</button>${googleBtn}${demoBtn}<small id="login-session-note">${isNew?t('Mật khẩu từ 6 ký tự.', 'Use at least 6 characters.'):sessionNote}</small>${switchLinks}${landingLink}</form>`;
   const remEl=$('#login-remember');
   if(remEl){
     remEl.onchange=()=>{
@@ -273,6 +284,14 @@ document.addEventListener('click',async event=>{
     return;
   }
   if(act==='show-register'){showLogin('',false,true);return;}
+  if(act==='demo-preview'){
+    localStorage.setItem('mongo-manager-demo','true');
+    const rawNext=params.get('next')||'/vps/';
+    let dest='/vps/';
+    try{const u=new URL(rawNext,location.origin);if(u.origin===location.origin&&u.pathname!=='/login')dest=u.pathname+u.search+u.hash;}catch{}
+    location.href=dest;
+    return;
+  }
   if(act==='back-login'){showLogin();return;}
   if(act==='connect-remote'){openConnectModal();return;}
   if(act==='use-local-server'){

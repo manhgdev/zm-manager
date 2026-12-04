@@ -296,3 +296,11 @@ def test_remember_7_days_skips_idle_timeout(tmp_path):
         assert auth_mod._session_expired(stored, stored['seen'] + 31 * 60) is False
         assert auth_mod._session_expired(stored, stored['seen'] + 6 * 24 * 3600) is False
         assert auth_mod._session_expired(stored, stored['seen'] + 7 * 24 * 3600 + 1) is True
+
+
+def test_privacy_policy_public_route(tmp_path):
+    with client_for(tmp_path / 'data') as api:
+        res = api.get('/privacy')
+        assert res.status_code == 200
+        assert 'Chính sách bảo mật' in res.text
+        assert 'Privacy Policy' in res.text

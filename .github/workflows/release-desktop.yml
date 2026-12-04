@@ -83,17 +83,19 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Build Android APK
+      - name: Build Android APK & AAB
         working-directory: mobile/android
         env:
           ZM_APP_VERSION: ${{ inputs.version || github.ref_name }}
-        run: gradle assembleRelease --no-daemon
+        run: gradle assembleRelease bundleRelease --no-daemon
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: zm-manager-android
-          path: mobile/android/app/build/outputs/apk/release/*.apk
+          path: |
+            mobile/android/app/build/outputs/apk/release/*.apk
+            mobile/android/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
 
   build-ios:
@@ -156,6 +158,8 @@ jobs:
           mv "release-assets/ZM Manager.exe" "release-assets/ZM-Manager-${VERSION}-Windows.exe"
           apk_file=$(ls release-assets/*.apk | head -n 1)
           mv "$apk_file" "release-assets/ZM-Manager-${VERSION}-Android.apk"
+          aab_file=$(ls release-assets/*.aab | head -n 1)
+          mv "$aab_file" "release-assets/ZM-Manager-${VERSION}-Android.aab"
           mv release-assets/ZM-Manager-iOS-unsigned.ipa "release-assets/ZM-Manager-${VERSION}-iOS-unsigned.ipa"
 
       - name: Publish GitHub Release
@@ -168,4 +172,5 @@ jobs:
             release-assets/ZM-Manager-*-macOS.dmg
             release-assets/ZM-Manager-*-Windows.exe
             release-assets/ZM-Manager-*-Android.apk
+            release-assets/ZM-Manager-*-Android.aab
             release-assets/ZM-Manager-*-iOS-unsigned.ipa

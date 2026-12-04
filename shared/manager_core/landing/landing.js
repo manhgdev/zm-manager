@@ -136,6 +136,7 @@
       nav_mongo: 'MongoDB Manager',
       nav_vps: 'ZM VPS Manager',
       nav_gallery: 'Screenshots',
+      nav_privacy: 'Privacy Policy',
       nav_security: 'Security',
       btn_login: 'Sign in',
       btn_start: 'Get started',
