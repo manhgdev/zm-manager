@@ -353,8 +353,13 @@ td .site-warning{display:block;margin-top:4px}
 }
 .demo-toggle{display:inline-flex;align-items:center;gap:5px}
 @media(max-width:680px){
-  .button:not(.small),.panel-head .actions .button:not(.small){height:auto;min-height:34px;padding:7px 12px;font-size:11.5px}
-  .button.small,.panel-head .actions .button.small{height:auto;min-height:28px;padding:4px 9px;font-size:10.5px}
+  .button:not(.small),.panel-head .actions .button:not(.small){height:auto;min-height:29px;padding:4px 9px;font-size:11px}
+  .button.small,.panel-head .actions .button.small{height:auto;min-height:24px;padding:3px 7px;font-size:10px}
+  .page-heading .actions{gap:5px}
+  .term-host-select-box{min-width:140px;min-height:29px;padding:2px 8px;font-size:11px}
+  .term-controls .button{min-height:24px;height:24px;padding:0 6px;font-size:11px}
+  .term-controls .term-icon-btn{min-width:24px;padding:0 5px;font-size:11.5px}
+  .term-chip{padding:2px 7px;font-size:10.5px}
 }
 .login-card .button,.login-card .button:not(.small){min-height:44px;height:auto;padding:11px 18px;font-size:13.5px;font-weight:650}
 .modal-footer .button,.modal-footer .button:not(.small){min-height:36px;height:auto;padding:8px 16px;font-size:12px;gap:6px}
@@ -617,7 +622,7 @@ body:has(.term-shell.is-fullscreen){position:fixed!important;inset:0!important;w
 }
 .demo-toggle{display:inline-flex;align-items:center;gap:5px}
 @media(max-width:680px){
-  .shell main[data-section="terminal"]{padding:6px 0 0}
+  .shell main[data-section="terminal"]{padding:14px 0 0}
   .shell main[data-section="terminal"] .page-heading{padding-inline:12px;margin-bottom:8px}
   .shell main[data-section="terminal"] .term-shell{border-radius:0;border-inline:0}
   .term-head{padding:5px 8px;gap:5px}
@@ -669,7 +674,9 @@ body:has(.term-shell.is-fullscreen){position:fixed!important;inset:0!important;w
 .sftp-tab-close:hover{color:#9d3f35}
 .sftp-tab-add{width:28px;height:28px;border-radius:7px;border:1px dashed #c7d5cc;background:transparent;color:#4b6355;font-size:16px;line-height:1;display:inline-grid;place-items:center;flex-shrink:0;cursor:pointer}
 .sftp-tab-add:hover{background:#eef5f0;color:#145638;border-color:#98c4aa}
-.sftp-top-actions{display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;margin-left:auto}
+.sftp-top-actions{display:flex;gap:6px;flex-wrap:nowrap;flex:0 1 auto;max-width:100%;min-width:0;margin-left:auto;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.sftp-top-actions::-webkit-scrollbar{display:none}
+.sftp-top-actions>*{flex-shrink:0}
 .sftp-stage{position:relative;height:max(480px,calc(100vh - 340px));min-height:460px}
 .sftp-shell.is-fullscreen .sftp-stage{flex:1;height:auto;min-height:0}
 .sftp-canvas{position:relative;width:100%;height:100%}
@@ -836,6 +843,15 @@ body:has(.term-shell.is-fullscreen){position:fixed!important;inset:0!important;w
 .deploy-dir-item small{margin-left:auto;color:var(--muted);font-family:ui-monospace,monospace;font-size:11px}
 .deploy-dir-empty{padding:20px;text-align:center;color:var(--muted);font-size:12.5px}
 @media(max-width:720px){#popup .deploy-form .deploy-name-dir,#popup .deploy-form .deploy-git-top,.deploy-grid-2,.deploy-grid-3,.deploy-summary-grid{grid-template-columns:1fr}#popup .deploy-form .deploy-dir-input-row{flex-wrap:wrap}}
+@media(max-width:680px){
+  .page-heading h2,.page-heading .eyebrow{display:none}
+  .page-heading p{font-size:11px;line-height:1.35;margin:0}
+  .page-heading{margin-bottom:10px;gap:6px;flex-direction:column;align-items:stretch}
+  .shell .page-heading .actions .button,.panel-head .actions .button,.vps-machine .actions .button,.vps-section-actions .button,.vps-sections .vps-section-actions .button.small,.sc-toolbar-actions .button,.docker-panel header .actions .button,.deploy-app-actions .button,.fw-actions .button,.sftp-top-actions .button,.button-row .button{min-height:26px;height:auto;padding:3px 8px;font-size:10.5px;gap:4px}
+  .shell .page-heading .actions .button svg,.panel-head .actions .button svg,.vps-machine .actions .button svg,.vps-section-actions .button svg,.sc-toolbar-actions .button svg,.docker-panel header .actions .button svg,.deploy-app-actions .button svg{width:12px;height:12px}
+  .sc-modes button,.sc-index button{padding:4px 8px;font-size:11px}
+  .panel-head .actions .search-box{height:26px;font-size:10.5px}
+}
 
 
 

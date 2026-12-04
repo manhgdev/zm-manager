@@ -450,7 +450,7 @@ async function render(){
     deploy:['Tải mã nguồn qua Git hoặc Upload vào thư mục bất kỳ, tự động cài gói, build và chạy đa dạng loại web.','Deploy source code via Git or Upload to any folder, install dependencies, build and run multiple web stacks.'],
     servers:['Quản lý kết nối SSH, cài đặt và dịch vụ trên từng máy.','Manage SSH connections, installs and services on each server.'],
     firewall:['Quản lý UFW và Oracle Cloud Firewall, mở hoặc đóng port ở cả hai lớp.','Manage UFW and Oracle Cloud Firewall, opening or closing ports on both layers.'],
-    terminal:['Kết nối SSH trực tiếp dạng terminal (giống Termius) nhiều tab cùng lúc.','Interactive multi-tab SSH terminal (Termius-style) right in your browser.'],
+    terminal:['Kết nối SSH trực tiếp nhiều tab cùng lúc.','Interactive multi-tab SSH terminal right in your browser.'],
     sftp:['Quản lý và truyền file SFTP 2 khung song song (giống Termius) giữa máy tính và các VPS.','Termius-style dual-pane SFTP file manager for transfers between your computer and servers.'],
     sysadmin:['Tạo user Linux, phân quyền sudo/nhóm/SSH keys và chia ổ, mount, phân quyền thư mục.','Create Linux users, manage sudo/groups/SSH keys, partitions, mounts and folder permissions.'],
     domains:['Quản lý cấu hình website, định tuyến và chứng chỉ SSL trên VPS.','Manage website configurations, routes and SSL certificates on this server.'],

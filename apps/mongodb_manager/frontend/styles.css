@@ -365,8 +365,9 @@ td .password-control input[readonly] { min-width:9rem; padding-block:7px; border
   .button svg{width:13px;height:13px}
 }
 @media(max-width:680px){
-  .button:not(.small){min-height:34px;padding:7px 12px;font-size:11.5px}
-  .button.small{min-height:28px;padding:4px 9px;font-size:10.5px}
+  .button:not(.small){min-height:29px;padding:4px 9px;font-size:11px}
+  .button.small{min-height:24px;padding:3px 7px;font-size:10px}
+  .page-heading .actions{gap:5px}
 }
 .login-card .button,.login-card .button:not(.small){min-height:40px;height:auto;padding:9px 16px;font-size:13.5px;font-weight:650}
 @media(min-width:681px){
@@ -390,6 +391,14 @@ select:not([multiple])::picker-icon{display:none!important}
 input[type=search]{-webkit-appearance:none;appearance:none}
 .cluster-picker select{background-color:transparent!important;background-position:right 2px center!important;padding-right:18px!important}
 .language-picker{padding:0 22px 0 8px;height:28px;line-height:normal;font-size:11px}
+@media(max-width:680px){
+  .page-heading h2,.page-heading .eyebrow{display:none}
+  .page-heading p{font-size:11px;line-height:1.35;margin:0}
+  .page-heading{margin-bottom:10px;gap:6px;flex-direction:column;align-items:stretch}
+  .page-heading .actions .button,.panel-head .actions .button,.button-row .button,.actions .button{min-height:26px;height:auto;padding:3px 8px;font-size:10.5px;gap:4px}
+  .page-heading .actions .button svg,.panel-head .actions .button svg,.actions .button svg{width:12px;height:12px}
+  .panel-head .actions .search-box{height:26px;font-size:10.5px}
+}
 
 
 
