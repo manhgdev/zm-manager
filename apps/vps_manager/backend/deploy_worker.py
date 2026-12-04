@@ -534,7 +534,7 @@ def detect_from_files(target_dir: Path) -> dict:
 
     if req_file.is_file() or pyproject_file.is_file() or (target_dir / "manage.py").is_file():
         reqs = req_file.read_text(errors="replace").lower() if req_file.is_file() else ""
-        install_cmd = f".venv/bin/pip install -r {req_file.name}" if req_file.is_file() else ".venv/bin/pip install -e ."
+        install_cmd = f".venv/bin/python -m pip install -r {req_file.name}" if req_file.is_file() else ".venv/bin/python -m pip install -e ."
         if (target_dir / "manage.py").is_file():
             fw, start_cmd, port = "Django", ".venv/bin/python manage.py runserver 127.0.0.1:${PORT:-8000}", 8000
         elif (target_dir / "gateway" / "app.py").is_file() and (target_dir / "apps" / "vps_manager").is_dir():
