@@ -1,17 +1,19 @@
-import UIKit
+import SwiftUI
+
+private struct WebContainerView: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> WebViewController {
+        WebViewController()
+    }
+
+    func updateUIViewController(_ uiViewController: WebViewController, context: Context) {}
+}
 
 @main
-class AppDelegate: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
-
-    func application(
-        _ application: UIApplication,
-        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-    ) -> Bool {
-        let win = UIWindow(frame: UIScreen.main.bounds)
-        win.rootViewController = WebViewController()
-        win.makeKeyAndVisible()
-        window = win
-        return true
+struct ZMManagerApp: App {
+    var body: some Scene {
+        WindowGroup {
+            WebContainerView()
+                .ignoresSafeArea(.container, edges: .bottom)
+        }
     }
 }

@@ -562,6 +562,19 @@ document.addEventListener('change',event=>{
   else actions.prepend(sel);
   if(langEl&&langEl.parentElement===actions)sel.insertAdjacentElement('afterend',langEl);
   fitWidth();
+  const syncLangLabels=()=>{
+    const compact=window.innerWidth<=680;
+    if(langEl){
+      for(const opt of langEl.options){
+        if(opt.value==='vi')opt.textContent=compact?'VI':'Tiếng Việt';
+        else if(opt.value==='en')opt.textContent=compact?'EN':'English';
+      }
+    }
+    const vpsLink=document.getElementById('open-vps');
+    if(vpsLink)vpsLink.textContent=compact?'VPS ↗':'ZM VPS Manager ↗';
+  };
+  syncLangLabels();
+  window.addEventListener('resize',syncLangLabels);
 })();
 
 function hostOsBadge(s){

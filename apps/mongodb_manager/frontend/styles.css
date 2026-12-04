@@ -312,22 +312,35 @@ td .password-control input[readonly] { min-width:9rem; padding-block:7px; border
 .ssh-key-hint:empty{display:none !important}
 .ssh-key-hint.is-error{color:#b91c1c}
 
+.demo-toggle{display:inline-flex;align-items:center;gap:5px}
 .topbar{position:sticky;top:0;z-index:40;backdrop-filter:blur(8px)}
 @media(max-width:680px){
   #sidebar{z-index:60}
-  .topbar{padding:6px 12px;gap:4px}
-  .breadcrumb{min-height:36px;padding-right:124px;gap:9px}
-  .breadcrumb .icon-button{width:36px;height:36px;min-height:36px;font-size:23px}
-  .breadcrumb strong{font-size:16px;font-weight:650}
-  #open-vps{position:absolute;top:11px;right:12px;min-height:26px;height:26px;padding:0 9px;font-size:10.5px}
-  .top-actions{flex-wrap:nowrap;gap:5px;width:100%;overflow-x:auto;scrollbar-width:none}
+  .topbar{height:48px;flex-direction:row;flex-wrap:nowrap;align-items:center;padding:0 10px;gap:6px}
+  .breadcrumb{min-height:0;padding-right:0;gap:6px;flex:1 1 auto;min-width:0}
+  .breadcrumb .icon-button{width:32px;height:32px;min-height:32px;font-size:21px}
+  .breadcrumb .icon-button svg{width:20px;height:20px}
+  .breadcrumb strong{font-size:15px;font-weight:700;color:var(--ink)}
+  #open-vps{position:static;min-height:28px;height:28px;padding:0 8px;font-size:11px}
+  .top-actions{flex-wrap:nowrap;gap:5px;width:auto;flex:0 0 auto;overflow-x:auto;scrollbar-width:none}
   .top-actions::-webkit-scrollbar{display:none}
-  .top-actions :is(select,button){min-height:26px;height:26px;font-size:10.5px;white-space:nowrap}
+  .top-actions :is(select,button,a){min-height:28px;height:28px;font-size:11px;white-space:nowrap}
   .top-actions .language-picker{padding:0 18px 0 7px;line-height:normal}
-  .top-actions .demo-toggle{padding:0 8px;white-space:nowrap}
-  .top-actions .account-actions{margin-inline-start:auto;display:flex;align-items:center;gap:5px;flex-shrink:0}
-  .top-actions .account-actions .avatar{width:22px;height:22px;font-size:9px}
-  .top-actions #logout{padding:0 4px}
+  .top-actions .demo-toggle{padding:0 6px;min-width:28px;display:inline-flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap}
+  .top-actions .demo-toggle .demo-label{display:none}
+  .top-actions .demo-toggle[aria-pressed="true"]{background:#eaf5ec;border-color:#186b4b;color:#186b4b}
+  .top-actions .account-actions{margin-inline-start:0;display:flex;align-items:center;gap:4px;flex-shrink:0}
+  .top-actions .account-actions .avatar{width:24px;height:24px;font-size:9px}
+  .top-actions #logout-button{padding:0 4px;min-width:26px;display:inline-flex;align-items:center;justify-content:center}
+  .top-actions #logout-button .logout-label{display:none}
+  main{padding:14px 12px 20px}
+  .page-heading{gap:10px;margin-bottom:14px}
+  .page-heading h2{font-size:20px;letter-spacing:-.5px;margin-bottom:4px}
+  .metrics{gap:8px;margin-bottom:14px}
+  .metric{padding:13px 12px}
+  .metric-head{font-size:11px;margin-bottom:8px}
+  .metric-value{font-size:18px;letter-spacing:-.4px;margin-bottom:6px}
+  .metric-note{font-size:10.5px}
 }
 .topbar{gap:14px}
 .topbar .breadcrumb{min-width:0;flex:1 1 auto;display:flex;align-items:center;gap:10px;overflow:hidden;white-space:nowrap}

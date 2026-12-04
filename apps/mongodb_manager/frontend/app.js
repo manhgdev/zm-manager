@@ -236,7 +236,12 @@ function updateChrome(){
   $('#navigation').innerHTML=nav.filter(([id])=>id!=='integrations'||currentAuth?.role==='admin').map(([id,title,glyph,group])=>`${group?`<div class="nav-label">${group}</div>`:''}<a class="nav-link ${currentRoute===id?'active':''}" href="#${id}" aria-label="${esc(title)}" title="${esc(title)}">${icon(glyph)}<span>${title}</span>${id==='jobs'&&jobs().some(j=>j.status==='running')?'<span class="nav-count">LIVE</span>':''}</a>`).join('');
   $('#profile-select').innerHTML=profiles().length?profiles().map(p=>`<option value="${esc(p.id)}" ${profile()?.id===p.id?'selected':''}>${esc(p.name)}</option>`).join(''):("<option>"+uiText("Chưa có cụm")+"</option>");
   $('#breadcrumb').textContent=currentRoute==='accounts'?uiText('Người dùng'):(nav.find(n=>n[0]===currentRoute)?.[1]||uiText("Tổng quan"));
-  $('#demo-toggle').textContent=demo?uiText("● Đang xem thử"):uiText("Xem thử giao diện");
+  const demoBtn=$('#demo-toggle');
+  const demoLabel=demo?uiText("● Đang xem thử"):uiText("Xem thử giao diện");
+  demoBtn.innerHTML=`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg><span class="demo-label">${esc(demoLabel)}</span>`;
+  demoBtn.title=demoLabel;
+  demoBtn.setAttribute('aria-label',demoLabel);
+  demoBtn.setAttribute('aria-pressed',String(demo));
   $('#demo-banner').hidden=!demo;
   $('#footer-time').textContent=demo?uiText("Chế độ minh họa"):'127.0.0.1 · Local workspace';
 }
@@ -1980,7 +1985,12 @@ function showLogin(){managerLogin();}
 async function enterWorkspace(auth){
   currentAuth=auth;
   csrfToken=auth.csrf||'';$('#login-root').replaceChildren();$('#login-root').hidden=true;document.body.classList.remove('auth-pending');
-  $('#logout-button').hidden=!auth.enabled;$('#logout-button').textContent=uiText("Đăng xuất");
+  const logoutBtn=$('#logout-button');
+  logoutBtn.hidden=!auth.enabled;
+  const logoutTxt=uiText("Đăng xuất");
+  logoutBtn.innerHTML=`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg><span class="logout-label">${esc(logoutTxt)}</span>`;
+  logoutBtn.title=logoutTxt;
+  logoutBtn.setAttribute('aria-label',logoutTxt);
   const roleTag=window.zmWorkspaceHelper?window.zmWorkspaceHelper.roleLabel(auth.role,uiLanguage==='en'):(auth.role||'');
   $('#admin-username').textContent=auth.username||'';
   const accountLabel=dataLabel('Tài khoản của tôi','My account')+' · '+auth.username;

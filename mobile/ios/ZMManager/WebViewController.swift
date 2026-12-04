@@ -39,6 +39,7 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         config.userContentController = contentController
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
+        config.applicationNameForUserAgent = "ZMManagerApp/1.0"
 
         webView = CleanWKWebView(frame: .zero, configuration: config)
         webView.translatesAutoresizingMaskIntoConstraints = false
@@ -46,10 +47,6 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .automatic
-
-        // Append ZMManagerApp/1.0 so backend treats this client as a persistent app session.
-        let baseUA = WKWebView().value(forKey: "userAgent") as? String ?? "Mozilla/5.0"
-        webView.customUserAgent = baseUA + " ZMManagerApp/1.0"
 
         refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
         webView.scrollView.refreshControl = refreshControl
