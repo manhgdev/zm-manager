@@ -1154,21 +1154,21 @@ async function terminalPage(view,path,rev){
     if(!keybar)return;
     const mk=(label,attrs,cls='')=>`<button type="button" class="term-key${cls?' '+cls:''}" ${attrs}>${label}</button>`;
     const mainKeys=[
-      mk('Esc','data-seq="\x1b"','is-fn'),
-      mk('Tab','data-seq="\t"','is-fn'),
-      mk('Ctrl','data-mod="ctrl" id="term-mod-ctrl"','is-mod'),
-      mk('Alt','data-mod="alt" id="term-mod-alt"','is-mod'),
+      mk('esc','data-seq="\x1b"','is-fn'),
+      mk('tab','data-seq="\t"','is-fn'),
+      mk('ctrl','data-mod="ctrl" id="term-mod-ctrl"','is-mod'),
+      mk('alt','data-mod="alt" id="term-mod-alt"','is-mod'),
+      mk('/','data-seq="/"'),
+      mk('|','data-seq="|"'),
+      mk('~','data-seq="~"'),
+      mk('-','data-seq="-"'),
       mk('^C','data-raw="\x03" title="Ctrl+C"','is-danger'),
       mk('←','data-seq="\x1b[D" data-repeat="1"','is-arrow'),
       mk('↓','data-seq="\x1b[B" data-repeat="1"','is-arrow'),
       mk('↑','data-seq="\x1b[A" data-repeat="1"','is-arrow'),
       mk('→','data-seq="\x1b[C" data-repeat="1"','is-arrow'),
-      mk('/','data-seq="/"'),
-      mk('-','data-seq="-"'),
-      mk('|','data-seq="|"'),
-      mk('~','data-seq="~"'),
       mk('_','data-seq="_"'),
-      mk('Fn','data-action="fn" id="term-keybar-fn"','is-fn'),
+      mk('fn','data-action="fn" id="term-keybar-fn"','is-fn'),
       mk('📋','data-action="paste" title="'+vt('Dán','Paste')+'"','is-fn'),
       mk('⌨','data-action="kbd" title="'+vt('Hiện/ẩn bàn phím ảo','Toggle soft keyboard')+'"','is-fn')
     ].join('');
@@ -1206,12 +1206,12 @@ async function terminalPage(view,path,rev){
     if(c){
       c.classList.toggle('is-armed',termModState.ctrl==='armed');
       c.classList.toggle('is-locked',termModState.ctrl==='locked');
-      c.textContent=termModState.ctrl==='locked'?'Ctrl🔒':'Ctrl';
+      c.textContent=termModState.ctrl==='locked'?'ctrl🔒':'ctrl';
     }
     if(a){
       a.classList.toggle('is-armed',termModState.alt==='armed');
       a.classList.toggle('is-locked',termModState.alt==='locked');
-      a.textContent=termModState.alt==='locked'?'Alt🔒':'Alt';
+      a.textContent=termModState.alt==='locked'?'alt🔒':'alt';
     }
     if(f)f.classList.toggle('is-armed',keybarFnOpen);
   };
