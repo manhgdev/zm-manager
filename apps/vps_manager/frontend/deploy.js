@@ -540,7 +540,7 @@ async function deployPage(view, path, rev) {
   scanBtn.className = 'button';
   scanBtn.dataset.tone = 'configure';
   scanBtn.id = 'deploy-scan-btn';
-  scanBtn.textContent = vt('Quét app chạy tay', 'Scan Manual Apps');
+  scanBtn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/><path d="m16 16-1.9-1.9"/></svg> ' + escapeHTML(vt('Quét app chạy tay', 'Scan Manual Apps'));
 
   const addBtn = document.createElement('button');
   addBtn.type = 'button';
@@ -611,7 +611,7 @@ async function deployPage(view, path, rev) {
           <p>${vt('Các tiến trình PM2, Docker, Systemd, Nginx hoặc cổng đang chạy chưa nằm trong danh sách quản lý.', 'PM2, Docker, Systemd, Nginx or listening processes not yet tracked in Deploy & Web Apps.')}</p>
         </div>
         <div class="deploy-discover-head-actions">
-          <button type="button" class="button small" data-tone="create" id="deploy-import-all-btn">${vt('Nhận tất cả', 'Import All')}</button>
+          <button type="button" class="button small" data-tone="create" id="deploy-import-all-btn"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg> ${vt('Nhận tất cả', 'Import All')}</button>
         </div>
       </div>
       <div class="panel-body" id="deploy-discover-list"></div>
@@ -854,8 +854,8 @@ async function deployPage(view, path, rev) {
           ${item.live?.detail ? `<small class="deploy-detail-line">${escapeHTML(item.live.detail)}</small>` : ''}
         </div>
         <div class="deploy-app-actions">
-          <button type="button" class="button small" data-tone="create" data-op="import-one">${vt('Nhận vào danh sách', 'Import')}</button>
-          <button type="button" class="button small" data-tone="configure" data-op="import-edit">${vt('Cấu hình & Nhận', 'Configure & Import')}</button>
+          <button type="button" class="button small" data-tone="create" data-op="import-one"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/></svg> ${vt('Nhận vào danh sách', 'Import')}</button>
+          <button type="button" class="button small" data-tone="configure" data-op="import-edit"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg> ${vt('Cấu hình & Nhận', 'Configure & Import')}</button>
         </div>
       `;
       row.querySelector('[data-op="import-one"]').onclick = async btnEv => {
@@ -1254,18 +1254,18 @@ async function deployPage(view, path, rev) {
         </div>
 
         <div class="deploy-grid-2">
-          <label class="field" id="dp-install-wrap">${vt('Lệnh cài dependencies', 'Install command')}<input name="install_cmd" value="${escapeHTML(initial.install_cmd ?? preset.install)}" placeholder="npm install / cargo fetch"></label>
-          <label class="field" id="dp-build-wrap">${vt('Lệnh Build (tùy chọn)', 'Build command (optional)')}<input name="build_cmd" value="${escapeHTML(initial.build_cmd ?? preset.build)}" placeholder="npm run build / cargo build --release"></label>
-          <label class="field wide" id="dp-start-wrap">${vt('Lệnh khởi chạy (Start / Dev)', 'Start / Dev command')}<input name="start_cmd" value="${escapeHTML(initial.start_cmd ?? preset.start)}" placeholder="npm run start / ./target/release/app"></label>
+          <label class="field" id="dp-install-wrap">${vt('Lệnh cài dependencies', 'Install command')}<input name="install_cmd" value="${escapeHTML(initial.install_cmd ?? '')}" placeholder="npm install / cargo fetch"></label>
+          <label class="field" id="dp-build-wrap">${vt('Lệnh Build (tùy chọn)', 'Build command (optional)')}<input name="build_cmd" value="${escapeHTML(initial.build_cmd ?? '')}" placeholder="npm run build / cargo build --release"></label>
+          <label class="field wide" id="dp-start-wrap">${vt('Lệnh khởi chạy (Start / Dev)', 'Start / Dev command')}<input name="start_cmd" value="${escapeHTML(initial.start_cmd ?? '')}" placeholder="npm run start / ./target/release/app"></label>
           <label class="field" id="dp-out-wrap">${vt('Thư mục Output / Root tĩnh', 'Output / Document root')}<input name="output_dir" value="${escapeHTML(initial.output_dir ?? preset.output)}" placeholder="dist / build / public / ."></label>
           <label class="field" id="dp-df-wrap" hidden>${vt('Tệp Dockerfile', 'Dockerfile path')}<input name="dockerfile_path" value="${escapeHTML(initial.dockerfile_path || 'Dockerfile')}" placeholder="Dockerfile"></label>
           <label class="field" id="dp-cmp-wrap" hidden>${vt('Tệp Compose', 'Compose file')}<input name="compose_file" value="${escapeHTML(initial.compose_file || 'compose.yaml')}" placeholder="compose.yaml"></label>
           <div class="field" id="dp-port-wrap">
             <span>${vt('Port ứng dụng', 'App port')}</span>
-            <input name="port" type="number" min="1" max="65535" value="${initPort}">
+            <input name="port" type="number" min="1" max="65535" value="${isEdit || initial.port ? initPort : ''}" placeholder="${initPort || 3000}">
             <div id="dp-port-hint" class="deploy-port-hint" hidden></div>
           </div>
-          <label class="field" id="dp-cport-wrap" hidden>${vt('Port trong Container', 'Container port')}<input name="container_port" type="number" min="1" max="65535" value="${Number(initial.container_port || initPort)}"></label>
+          <label class="field" id="dp-cport-wrap" hidden>${vt('Port trong Container', 'Container port')}<input name="container_port" type="number" min="1" max="65535" value="${initial.container_port || initial.port ? Number(initial.container_port || initPort) : ''}" placeholder="${initPort || 3000}"></label>
         </div>
 
         <div class="deploy-checks">
@@ -1494,9 +1494,9 @@ async function deployPage(view, path, rev) {
       const pt = DEPLOY_PRESETS[els.project_type.value]?.label[vpsEnglish ? 1 : 0] || els.project_type.value;
       const pm = els.package_manager.value;
       const rt = els.runtime_mode.value;
-      const pNum = Number(els.port.value || 3000);
-      const conflict = rt !== 'none' ? buildUsedPortMap(excludeId).get(pNum) : null;
-      const where = rt === 'none' ? (els.output_dir.value.trim() || '.') : ':' + pNum;
+      const pNum = Number(els.port.value || 0);
+      const conflict = rt !== 'none' && pNum ? buildUsedPortMap(excludeId).get(pNum) : null;
+      const where = rt === 'none' ? (els.output_dir.value.trim() || '.') : (pNum ? ':' + pNum : vt('chưa nhập port', 'port unset'));
       box.innerHTML = `
         <strong>${escapeHTML(els.name.value.trim() || resolveAutoName({allowTargetDir: true}) || 'my-web-app')} → <code>${escapeHTML(els.target_dir.value.trim() || '/var/www/my-web-app')}</code></strong>
         <div class="deploy-wiz-summary-meta">

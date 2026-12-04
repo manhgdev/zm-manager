@@ -153,3 +153,216 @@ def test_cloudflare_token_saved_and_loaded_per_workspace(tmp_path):
             "token": "cfut_saved_token_1234567890",
             "name": "zm",
         }
+
+
+def test_detect_project_zm_manager_python_8765(tmp_path):
+    from apps.vps_manager.backend.deploy_worker import detect_from_files
+
+    (tmp_path / "requirements-web.txt").write_text("fastapi\nuvicorn\n", encoding="utf-8")
+    (tmp_path / "gateway").mkdir()
+    (tmp_path / "gateway" / "app.py").write_text("app = None\n", encoding="utf-8")
+    (tmp_path / "apps" / "vps_manager").mkdir(parents=True)
+    info = detect_from_files(tmp_path)
+    assert info["project_type"] == "python"
+    assert info["port"] == 8765
+    assert info["nginx_kind"] == "proxy"
+    assert "requirements-web.txt" in info["install_cmd"]
+
+
+def test_deploy_status_skips_pm2_god_daemon_in_cwd_to_port(monkeypatch, tmp_path):
+    from apps.vps_manager.backend import deploy_worker
+
+    app_dir = tmp_path / "zm-manager"
+    app_dir.mkdir()
+    norm_dir = str(app_dir)
+
+    monkeypatch.setattr(deploy_worker, "probe_used_ports", lambda: [4003, 8765])
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_listening_pids",
+        lambda: [
+            {"pid": 2143419, "port": 4003, "process": "PM2 v7.0.4: God"},
+            {"pid": 9999, "port": 8765, "process": "python3"},
+        ],
+    )
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_nginx_vhosts",
+        lambda: ({4003: ["api.zm.io.vn"], 8765: ["vm.zm.io.vn"]}, []),
+    )
+    monkeypatch.setattr(deploy_worker, "_probe_git_dir", lambda d, run_user="root": {})
+    monkeypatch.setattr(
+        deploy_worker,
+        "run_root",
+        lambda *a, **k: type("P", (), {"stdout": "inactive\ndead\n0\n"})(),
+    )
+    monkeypatch.setattr(
+        deploy_worker.os,
+        "readlink",
+        lambda path: norm_dir if path in ("/proc/2143419/cwd", "/proc/9999/cwd") else "",
+    )
+
+    res = deploy_worker.deploy_status({
+        "apps": [
+            {
+                "id": "8",
+                "name": "zm-manager",
+                "runtime_mode": "systemd",
+                "target_dir": norm_dir,
+                "output_dir": ".",
+                "managed_origin": "discovered",
+                "port": 0,
+                "nginx_domain": "",
+            }
+        ]
+    })
+    st = res["statuses"]["8"]
+    assert st["listening_port"] == 8765
+    assert st["nginx_domain"] == "vm.zm.io.vn"
+    assert st["port_listening"] is True
+
+
+def test_deploy_discover_finds_sibling_pm2_processes_in_same_dir(monkeypatch, tmp_path):
+    from apps.vps_manager.backend import deploy_worker
+
+    proj_dir = tmp_path / "monorepo"
+    proj_dir.mkdir()
+    norm_dir = str(proj_dir)
+
+    monkeypatch.setattr(deploy_worker, "_scan_nginx_vhosts", lambda: ({}, []))
+    monkeypatch.setattr(deploy_worker, "_scan_listening_pids", lambda: [])
+    monkeypatch.setattr(deploy_worker, "_scan_compose_projects", lambda: {})
+    monkeypatch.setattr(deploy_worker, "_scan_docker_containers", lambda: {})
+    monkeypatch.setattr(deploy_worker, "_scan_custom_systemd_units", lambda *a, **k: ([], set()))
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_pm2_all",
+        lambda users: {
+            "3000-api": {"name": "3000-api", "user": "root", "cwd": norm_dir, "status": "online", "pid": 101, "restarts": 0},
+            "3000-cron": {"name": "3000-cron", "user": "root", "cwd": norm_dir, "status": "online", "pid": 102, "restarts": 0},
+            "3001-socket": {"name": "3001-socket", "user": "root", "cwd": norm_dir, "status": "online", "pid": 103, "restarts": 0},
+        },
+    )
+
+    res = deploy_worker.deploy_discover({
+        "login_user": "root",
+        "existing_apps": [
+            {
+                "id": "1",
+                "name": "3000-api",
+                "service_name": "3000-api",
+                "runtime_mode": "pm2",
+                "target_dir": norm_dir,
+            }
+        ],
+    })
+    names = [item["name"] for item in res["discovered"]]
+    assert "3000-api" not in names
+    assert "3000-cron" in names
+    assert "3001-socket" in names
+
+
+def test_deploy_discover_skips_duplicate_systemd_and_pm2_same_dir_port(monkeypatch, tmp_path):
+    from apps.vps_manager.backend import deploy_worker
+
+    zm_dir = tmp_path / "zm-manager"
+    zm_dir.mkdir()
+    norm_dir = str(zm_dir)
+
+    monkeypatch.setattr(deploy_worker, "_scan_nginx_vhosts", lambda: ({}, []))
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_listening_pids",
+        lambda: [{"pid": 5001, "port": 8765, "process": "python3"}],
+    )
+    monkeypatch.setattr(deploy_worker, "_scan_compose_projects", lambda: {})
+    monkeypatch.setattr(deploy_worker, "_scan_docker_containers", lambda: {})
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_custom_systemd_units",
+        lambda *a, **k: (
+            [{
+                "service_name": "mongodb-manager",
+                "name": "mongodb-manager",
+                "run_user": "root",
+                "target_dir": norm_dir,
+                "start_cmd": "uvicorn gateway.app:app --port 8765",
+                "port": 8765,
+                "state": "running",
+                "detail": "systemd · active",
+                "pid": 5001,
+            }],
+            {5001},
+        ),
+    )
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_pm2_all",
+        lambda users: {
+            "mongodb-manager": {"name": "mongodb-manager", "user": "root", "cwd": norm_dir, "status": "online", "pid": 5001, "restarts": 0},
+        },
+    )
+
+    res = deploy_worker.deploy_discover({
+        "login_user": "root",
+        "existing_apps": [
+            {
+                "id": "8",
+                "name": "zm-manager",
+                "service_name": "zm-manager",
+                "runtime_mode": "systemd",
+                "target_dir": norm_dir,
+                "port": 8765,
+            }
+        ],
+    })
+    assert res["discovered"] == []
+
+
+def test_deploy_discover_keeps_sibling_when_port_from_other_app(monkeypatch, tmp_path):
+    from apps.vps_manager.backend import deploy_worker
+
+    proj_dir = tmp_path / "api_express"
+    proj_dir.mkdir()
+    norm_dir = str(proj_dir)
+
+    monkeypatch.setattr(deploy_worker, "_scan_nginx_vhosts", lambda: ({}, []))
+    monkeypatch.setattr(deploy_worker, "_scan_listening_pids", lambda: [])
+    monkeypatch.setattr(deploy_worker, "_scan_compose_projects", lambda: {})
+    monkeypatch.setattr(deploy_worker, "_scan_docker_containers", lambda: {})
+    monkeypatch.setattr(deploy_worker, "_scan_custom_systemd_units", lambda *a, **k: ([], set()))
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_pm2_all",
+        lambda users: {
+            "4003": {"name": "4003", "user": "root", "cwd": norm_dir, "status": "online", "pid": 1, "restarts": 0},
+            "3000-cron": {"name": "3000-cron", "user": "root", "cwd": norm_dir, "status": "online", "pid": 2, "pm_port": 3000, "restarts": 0},
+        },
+    )
+
+    res = deploy_worker.deploy_discover({
+        "login_user": "root",
+        "existing_apps": [
+            {
+                "id": "1",
+                "name": "4003",
+                "service_name": "4003",
+                "runtime_mode": "pm2",
+                "target_dir": norm_dir,
+                "port": 4003,
+                "start_cmd": "",
+            },
+            {
+                "id": "2",
+                "name": "pm2-logrotate",
+                "service_name": "pm2-logrotate",
+                "runtime_mode": "pm2",
+                "target_dir": "/root/.pm2/modules/x",
+                "port": 3000,
+                "start_cmd": "",
+            },
+        ],
+    })
+    names = [item["name"] for item in res["discovered"]]
+    assert "3000-cron" in names
+    assert "4003" not in names

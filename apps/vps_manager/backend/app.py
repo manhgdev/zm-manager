@@ -958,6 +958,8 @@ def register(app):
                 "runtime_mode": a.get("runtime_mode", "none"),
                 "run_user": a.get("run_user", ""),
                 "nginx_domain": a.get("nginx_domain", ""),
+                "start_cmd": a.get("start_cmd", ""),
+                "port": a.get("port", 0),
             }
             for a in app.state.store.all("vps-apps")
             if a.get("machine_id") == ident

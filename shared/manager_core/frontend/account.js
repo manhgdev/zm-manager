@@ -50,6 +50,7 @@ const loginIcons={
   register:svgIcon('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/>'),
   forgot:svgIcon('<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>'),
   back:svgIcon('<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>'),
+  login:svgIcon('<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/>'),
   privacy:svgIcon('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>')
 };
 function button(label, action, glyph='', tone=''){
@@ -121,7 +122,7 @@ function showRecoveryForm(){
     </label>
     <label class="field"><span>${t('Mã xác nhận 6 số','6-digit code')}</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" style="letter-spacing:.2em;font-weight:600"></label>
     <div class="recovery-passwords">${field('password',t('Mật khẩu mới','New password'),'','password',t('Ít nhất 6 ký tự','At least 6 characters'))}${field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password')}</div>
-    <div id="login-error" role="alert"></div><button type="submit" class="button primary">${t('Đặt lại mật khẩu','Reset password')}</button>${button(t('Quay lại đăng nhập','Back to sign in'),'back-login',loginIcons.back,'text-button')}</form>`;
+    <div id="login-error" role="alert"></div><button type="submit" class="button primary">${t('Đặt lại mật khẩu','Reset password')}</button><div style="display:flex;justify-content:center">${button(t('Quay lại đăng nhập','Back to sign in'),'back-login',loginIcons.back,'text-button')}</div></form>`;
   for(const input of $('#recovery-form').querySelectorAll('input'))input.required=true;
   $('#recovery-form').elements.password.minLength=6;
 }
@@ -136,7 +137,7 @@ function showLogin(message='',setup=false,register=false){
   const switchLinks=setup
     ?`<div style="display:flex;flex-direction:column;gap:8px;align-items:center">${button(t('Đã có tài khoản? Kết nối máy chủ Web','Already have an account? Connect Web Server'),'connect-remote','','text-button')}${desktopMode?button(t('Bỏ qua, dùng ngay trên máy này','Skip, use locally on this device'),'quick-local-setup','','text-button'):''}</div>`
     :(register
-    ?button(t('Đã có tài khoản? Đăng nhập','Already have an account? Sign in'),'back-login',loginIcons.back,'text-button')
+    ?`<div style="display:flex;justify-content:center">${button(t('Đã có tài khoản? Đăng nhập','Already have an account? Sign in'),'back-login',loginIcons.login,'text-button')}</div>`
     :`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap">${allowRegistration?button(t('Đăng ký tài khoản mới','Create an account'),'show-register',loginIcons.register,'text-button'):'<span></span>'}${button(t('Quên mật khẩu?','Forgot password?'),'forgot-password',loginIcons.forgot,'text-button')}</div>`);
   const landingLink=`<div style="display:flex;justify-content:center;gap:14px;flex-wrap:wrap;padding-top:12px;margin-top:2px;border-top:1px solid #edf2ee"><a href="/" class="text-button">${loginIcons.back}${t('Trang giới thiệu','Overview')}</a><a href="/privacy" class="text-button">${loginIcons.privacy}${t('Chính sách bảo mật','Privacy Policy')}</a></div>`;
   const demoBtn=(!setup&&!register)?`<button type="button" class="button" data-act="demo-preview" style="justify-content:center;width:100%">${t('Xem thử giao diện (Demo)','Try Demo Mode')}</button>`:'';

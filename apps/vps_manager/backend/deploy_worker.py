@@ -312,7 +312,7 @@ def detect_from_files(target_dir: Path) -> dict:
     dockerfiles = [name for name in ("Dockerfile", "dockerfile") if (target_dir / name).is_file()]
     pkg_file = target_dir / "package.json"
     composer_file = target_dir / "composer.json"
-    req_file = target_dir / "requirements.txt"
+    req_file = next((target_dir / f for f in ("requirements.txt", "requirements-web.txt") if (target_dir / f).is_file()), target_dir / "requirements.txt")
     pyproject_file = target_dir / "pyproject.toml"
     go_mod = target_dir / "go.mod"
     index_html = target_dir / "index.html"
@@ -534,11 +534,13 @@ def detect_from_files(target_dir: Path) -> dict:
 
     if req_file.is_file() or pyproject_file.is_file() or (target_dir / "manage.py").is_file():
         reqs = req_file.read_text(errors="replace").lower() if req_file.is_file() else ""
-        install_cmd = ".venv/bin/pip install -r requirements.txt" if req_file.is_file() else ".venv/bin/pip install -e ."
+        install_cmd = f".venv/bin/pip install -r {req_file.name}" if req_file.is_file() else ".venv/bin/pip install -e ."
         if (target_dir / "manage.py").is_file():
             fw, start_cmd, port = "Django", ".venv/bin/python manage.py runserver 127.0.0.1:${PORT:-8000}", 8000
+        elif (target_dir / "gateway" / "app.py").is_file() and (target_dir / "apps" / "vps_manager").is_dir():
+            fw, start_cmd, port = "FastAPI (ZM Manager)", ".venv/bin/python -m uvicorn gateway.app:app --host 127.0.0.1 --port ${PORT:-8765}", 8765
         elif "fastapi" in reqs or "uvicorn" in reqs:
-            entry = "app.main:app" if (target_dir / "app" / "main.py").is_file() else "main:app"
+            entry = "app.main:app" if (target_dir / "app" / "main.py").is_file() else ("web.app:app" if (target_dir / "web" / "app.py").is_file() else "main:app")
             fw, start_cmd, port = "FastAPI", f".venv/bin/uvicorn {entry} --host 127.0.0.1 --port ${{PORT:-8000}}", 8000
         elif "flask" in reqs:
             fw, start_cmd, port = "Flask", ".venv/bin/gunicorn -b 127.0.0.1:${PORT:-5000} app:app", 5000
@@ -1836,6 +1838,9 @@ def deploy_status(p: dict) -> dict:
     pid_to_port = {int(lr["pid"]): int(lr["port"]) for lr in listen_rows if lr.get("pid")}
     cwd_to_port: dict[str, int] = {}
     for lr in listen_rows:
+        proc_lower = (lr.get("process") or "").lower()
+        if "pm2" in proc_lower:
+            continue
         pid = lr.get("pid")
         if pid:
             try:
@@ -2207,7 +2212,7 @@ _DISCOVER_SKIP_PROCS = {
     "sshd", "nginx", "systemd", "dockerd", "docker-proxy", "containerd", "containerd-shim",
     "mongod", "postgres", "mysqld", "mariadbd", "redis-server", "caddy", "haproxy",
     "php-fpm", "rpcbind", "avahi-daemon", "cupsd", "chronyd", "ntpd", "dnsmasq", "named",
-    "exim4", "postfix", "master", "udevd", "systemd-resolved",
+    "exim4", "postfix", "master", "udevd", "systemd-resolved", "pm2",
 }
 
 
@@ -2283,7 +2288,7 @@ def _scan_nginx_vhosts() -> tuple[dict[int, list[str]], list[dict]]:
     files: list[Path] = []
     if (nginx_root / "nginx.conf").is_file():
         files.append(nginx_root / "nginx.conf")
-    for sub, pat in (("sites-enabled", "*"), ("conf.d", "*.conf"), ("sites-available", "*")):
+    for sub, pat in (("sites-enabled", "*"), ("conf.d", "*.conf")):
         d = nginx_root / sub
         if d.is_dir():
             files.extend(sorted(p for p in d.glob(pat) if p.is_file()))
@@ -2539,6 +2544,11 @@ def deploy_discover(p: dict) -> dict:
         if a.get("runtime_mode") == "docker_compose" and a.get("target_dir")
     }
     existing_domains = {str(a.get("nginx_domain") or "").strip().lower() for a in existing_apps if a.get("nginx_domain")}
+    existing_dir_ports = {
+        (posixpath.normpath(str(a.get("target_dir") or "")), int(a.get("port") or 0))
+        for a in existing_apps
+        if a.get("target_dir") and int(a.get("port") or 0) > 0
+    }
 
     port_domains, static_sites = _scan_nginx_vhosts()
     listen_rows = _scan_listening_pids()
@@ -2561,6 +2571,17 @@ def deploy_discover(p: dict) -> dict:
 
     # 1. PM2 processes across users
     pm2_map = _scan_pm2_all(_pm2_users_to_scan(login_user, existing_apps))
+    matched_pm2_names: set[str] = set()
+    for a in existing_apps:
+        if a.get("runtime_mode") == "pm2":
+            m_entry = _match_pm2_entry(
+                pm2_map,
+                a.get("service_name") or "",
+                a.get("start_cmd") or "",
+                Path(a.get("target_dir") or "/"),
+            )
+            if m_entry and m_entry.get("name"):
+                matched_pm2_names.add(m_entry["name"])
     for pm_name, pm in pm2_map.items():
         if pm.get("pid"):
             known_pids.add(int(pm["pid"]))
@@ -2568,7 +2589,7 @@ def deploy_discover(p: dict) -> dict:
         if not cwd and pm.get("exec_path"):
             cwd = posixpath.dirname(pm["exec_path"])
         norm_cwd = posixpath.normpath(cwd) if cwd.startswith("/") else ""
-        if pm_name in existing_names or (norm_cwd and norm_cwd in existing_dirs and any(a.get("runtime_mode") == "pm2" and posixpath.normpath(str(a.get("target_dir") or "")) == norm_cwd for a in existing_apps)):
+        if pm_name in existing_names or pm_name in matched_pm2_names:
             continue
         if not SERVICE_NAME_RE.fullmatch(pm_name):
             continue
@@ -2576,6 +2597,8 @@ def deploy_discover(p: dict) -> dict:
         sug = _safe_detect_dir(target_dir) or {}
         pid = pm.get("pid")
         desc_port = _find_descendant_port(int(pid) if pid else None, pid_port_map) or pm.get("pm_port")
+        if desc_port and norm_cwd and (norm_cwd, int(desc_port)) in existing_dir_ports:
+            continue
         port = desc_port or sug.get("port") or 3000
         if desc_port:
             claimed_ports.add(int(desc_port))
@@ -2689,6 +2712,8 @@ def deploy_discover(p: dict) -> dict:
     known_pids.update(sys_pids)
     for su in systemd_units:
         tdir = posixpath.normpath(su["target_dir"])
+        if tdir != "/opt" and tdir in existing_dirs:
+            continue
         sug = _safe_detect_dir(tdir) or {}
         if tdir != "/opt":
             claimed_dirs.add(tdir)
