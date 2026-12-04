@@ -196,7 +196,13 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('click',async event=>{
   const gBtn=event.target.closest('#google-login-btn');
-  const openExt=window.pywebview?.api?.open_external?(u=>window.pywebview.api.open_external(u)):(window.zmAndroid?.openExternal?(u=>({ok:Boolean(window.zmAndroid.openExternal(u))})):null);
+  const openExt=window.pywebview?.api?.open_external
+    ?(u=>window.pywebview.api.open_external(u))
+    :(window.zmAndroid?.openExternal
+      ?(u=>({ok:Boolean(window.zmAndroid.openExternal(u))}))
+      :(window.webkit?.messageHandlers?.zmOpenExternal
+        ?(u=>{window.webkit.messageHandlers.zmOpenExternal.postMessage(u);return {ok:true};})
+        :null));
   if(gBtn&&openExt){
     event.preventDefault();
     const err=$('#login-error');

@@ -1,0 +1,26 @@
+name: ZMManager
+options:
+  bundleIdPrefix: com.zm
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    PRODUCT_BUNDLE_IDENTIFIER: com.zm.manager
+    PRODUCT_NAME: ZMManager
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    GENERATE_INFOPLIST_FILE: false
+targets:
+  ZMManager:
+    type: application
+    platform: iOS
+    sources:
+      - path: ZMManager
+    settings:
+      base:
+        INFOPLIST_FILE: ZMManager/Info.plist
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: false
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""

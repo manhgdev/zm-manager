@@ -431,7 +431,9 @@ dialog#modal:has(.sftp-editor-area) .modal-body{max-height:80vh;display:flex;fle
 }
 
 .term-shell{background:#0d1117;border:1px solid #222a36;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 12px 32px rgba(0,0,0,.18)}
-.term-shell.is-fullscreen{position:fixed;inset:12px;z-index:90;border-radius:12px}
+.term-shell.is-fullscreen{position:fixed;inset:12px;z-index:90;border-radius:12px;overscroll-behavior:none}
+html:has(.term-shell.is-fullscreen),body:has(.term-shell.is-fullscreen){overflow:hidden!important;overscroll-behavior:none!important;height:100%!important}
+body:has(.term-shell.is-fullscreen){position:fixed!important;inset:0!important;width:100%!important}
 .term-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:#161b22;border-bottom:1px solid #262e3a;flex-wrap:wrap}
 .term-tabs{display:flex;align-items:center;gap:6px;overflow-x:auto;flex:1 1 240px;min-width:min(240px,100%);scrollbar-width:none}
 .term-tabs::-webkit-scrollbar{display:none}

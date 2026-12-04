@@ -1333,19 +1333,22 @@ async function terminalPage(view,path,rev){
     if(!shell.isConnected)return;
     const vv=window.visualViewport;
     if(!vv)return;
-    const kbdOpen=vv.height<window.innerHeight*0.84;
-    if(shell.classList.contains('is-fullscreen')){
+    const isFs=shell.classList.contains('is-fullscreen');
+    if(isFs){
+      if(vv.offsetTop>0||window.scrollY>0)window.scrollTo(0,0);
       shell.style.top=Math.max(0,vv.offsetTop)+'px';
       shell.style.height=vv.height+'px';
       shell.style.bottom='auto';
-      if(keybar){keybar.classList.remove('is-floating');keybar.style.bottom='';}
+      if(keybar){keybar.classList.remove('is-floating');keybar.style.top='';keybar.style.bottom='';}
     }else{
       shell.style.top='';shell.style.height='';shell.style.bottom='';
       if(keybar&&!keybar.hidden){
+        const kbdOpen=vv.height<window.innerHeight*0.84;
         const focusedInTerm=shell.contains(document.activeElement);
         const floatIt=kbdOpen&&focusedInTerm;
         keybar.classList.toggle('is-floating',floatIt);
-        keybar.style.bottom=floatIt?Math.max(0,window.innerHeight-(vv.offsetTop+vv.height))+'px':'';
+        keybar.style.bottom='';
+        keybar.style.top=floatIt?Math.max(0,vv.offsetTop+vv.height-keybar.offsetHeight)+'px':'';
       }
     }
     fitWorkspacePanes(getActiveWorkspace());

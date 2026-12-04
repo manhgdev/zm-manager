@@ -1,4 +1,4 @@
-name: Release Apps (macOS, Windows & Android)
+name: Release Apps (macOS, Windows, Android & iOS)
 
 on:
   push:
@@ -96,8 +96,29 @@ jobs:
           path: mobile/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Build iOS unsigned IPA
+        env:
+          ZM_APP_VERSION: ${{ inputs.version || github.ref_name }}
+        run: chmod +x mobile/ios/build-ipa.sh && ./mobile/ios/build-ipa.sh
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zm-manager-ios
+          path: mobile/ios/ZM-Manager-iOS-unsigned.ipa
+          if-no-files-found: error
+
   release:
-    needs: [build-macos, build-windows, build-android]
+    needs: [build-macos, build-windows, build-android, build-ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -121,6 +142,12 @@ jobs:
           name: zm-manager-android
           path: release-assets
 
+      - name: Download iOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: zm-manager-ios
+          path: release-assets
+
       - name: Rename assets with version
         env:
           VERSION: ${{ inputs.version || github.ref_name }}
@@ -129,6 +156,7 @@ jobs:
           mv "release-assets/ZM Manager.exe" "release-assets/ZM-Manager-${VERSION}-Windows.exe"
           apk_file=$(ls release-assets/*.apk | head -n 1)
           mv "$apk_file" "release-assets/ZM-Manager-${VERSION}-Android.apk"
+          mv release-assets/ZM-Manager-iOS-unsigned.ipa "release-assets/ZM-Manager-${VERSION}-iOS-unsigned.ipa"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -140,3 +168,4 @@ jobs:
             release-assets/ZM-Manager-*-macOS.dmg
             release-assets/ZM-Manager-*-Windows.exe
             release-assets/ZM-Manager-*-Android.apk
+            release-assets/ZM-Manager-*-iOS-unsigned.ipa
