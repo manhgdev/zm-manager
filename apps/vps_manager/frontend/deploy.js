@@ -765,8 +765,8 @@ async function deployPage(view, path, rev) {
             ? `<button type="button" class="button small" data-tone="configure" data-op="restart">${deployActionIcon('restart')}<span>Restart</span></button><button type="button" class="button small" data-tone="warning" data-op="stop">${deployActionIcon('stop')}<span>Stop</span></button>`
             : `<button type="button" class="button small" data-tone="create" data-op="start">${deployActionIcon('start')}<span>Start</span></button>`) : ''}
           ${hasRuntime ? `<button type="button" class="button small" data-tone="info" data-op="logs">${deployActionIcon('logs')}<span>Log</span></button>` : ''}
-          <button type="button" class="button small" data-tone="configure" data-op="edit">${deployActionIcon('edit')}<span>${vt('Sửa', 'Edit')}</span></button>
           <button type="button" class="button small" data-op="sftp">${deployActionIcon('sftp')}<span>SFTP</span></button>
+          <button type="button" class="button small" data-tone="configure" data-op="edit">${deployActionIcon('edit')}<span>${vt('Sửa', 'Edit')}</span></button>
           <button type="button" class="button small" data-tone="remove" data-op="remove">${deployActionIcon('remove')}<span>${vt('Xóa', 'Delete')}</span></button>
         </div>
       `;
