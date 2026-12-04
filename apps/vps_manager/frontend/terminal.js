@@ -204,6 +204,70 @@ function applyStickyModifiers(data){
   return out;
 }
 
+const isIOSDevice=()=>/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+function focusPaneInput(pane){
+  if(!pane)return;
+  if(pane.iosInput)pane.iosInput.focus({preventScroll:true});
+  else pane.term?.focus();
+}
+function attachIosInputProxy(pane){
+  if(!isIOSDevice()||!pane?.bodyEl||!pane?.term)return;
+  const el=document.createElement('div');
+  el.className='term-ios-input';
+  el.contentEditable='true';
+  el.setAttribute('autocorrect','off');
+  el.setAttribute('autocapitalize','off');
+  el.setAttribute('autocomplete','off');
+  el.setAttribute('spellcheck','false');
+  el.setAttribute('aria-label','Terminal input');
+  pane.bodyEl.style.position='relative';
+  pane.bodyEl.append(el);
+  pane.iosInput=el;
+  let composing=false,handledKeyAt=0;
+  const clear=()=>{if(el.textContent)el.textContent='';};
+  el.addEventListener('compositionstart',()=>{composing=true;});
+  el.addEventListener('compositionend',e=>{
+    composing=false;
+    const txt=e.data||el.textContent||'';
+    clear();
+    if(txt)sendPaneInput(pane,txt);
+  });
+  el.addEventListener('beforeinput',e=>{
+    if(composing)return;
+    const t=e.inputType||'';
+    if(t==='insertLineBreak'||t==='insertParagraph'){
+      e.preventDefault();handledKeyAt=Date.now();sendPaneInput(pane,'\r');clear();
+    }else if(t==='deleteContentBackward'){
+      e.preventDefault();handledKeyAt=Date.now();sendPaneInput(pane,'\x7f');clear();
+    }else if((t==='insertText'||t==='insertFromPaste')&&e.data){
+      e.preventDefault();handledKeyAt=Date.now();sendPaneInput(pane,e.data,t==='insertFromPaste'?{raw:true}:undefined);clear();
+    }
+  });
+  el.addEventListener('input',()=>{
+    if(composing)return;
+    const txt=el.textContent||'';
+    clear();
+    if(txt&&(Date.now()-handledKeyAt)>20)sendPaneInput(pane,txt);
+  });
+  el.addEventListener('keydown',e=>{
+    if(e.isComposing||composing)return;
+    const map={Enter:'\r',Backspace:'\x7f',Escape:'\x1b',ArrowUp:'\x1b[A',ArrowDown:'\x1b[B',ArrowRight:'\x1b[C',ArrowLeft:'\x1b[D',Home:'\x1b[H',End:'\x1b[F',PageUp:'\x1b[5~',PageDown:'\x1b[6~',Delete:'\x1b[3~'};
+    if(e.key==='Tab'){e.preventDefault();handledKeyAt=Date.now();sendPaneInput(pane,e.shiftKey?'\x1b[Z':'\t');return;}
+    if(map[e.key]){e.preventDefault();handledKeyAt=Date.now();sendPaneInput(pane,map[e.key]);return;}
+    if((e.ctrlKey||e.altKey)&&!e.metaKey&&e.key&&e.key.length===1){
+      e.preventDefault();handledKeyAt=Date.now();
+      let d=e.key;
+      if(e.ctrlKey){const code=d.toUpperCase().charCodeAt(0);if(code>=65&&code<=90)d=String.fromCharCode(code-64);}
+      if(e.altKey)d='\x1b'+d;
+      sendPaneInput(pane,d,{raw:true});
+    }
+  });
+  if(pane.term.textarea){
+    pane.term.textarea.tabIndex=-1;
+    pane.term.textarea.addEventListener('focus',()=>{el.focus({preventScroll:true});});
+  }
+}
+
 function sendPaneInput(sourcePane,data,opts){
   if(!sourcePane||!data)return;
   const payload=opts?.raw?data:applyStickyModifiers(data);
@@ -630,6 +694,7 @@ async function terminalPage(view,path,rev){
       term.textarea.setAttribute('lang','en');
     }
     pane.term=term;pane.fitAddon=fitAddon;
+    attachIosInputProxy(pane);
 
     term.attachCustomKeyEventHandler(ev=>{
       if(!previewMode&&ev.key==='Enter'&&!ev.isComposing&&!ev.shiftKey&&!ev.ctrlKey&&!ev.altKey&&!ev.metaKey){
@@ -668,7 +733,7 @@ async function terminalPage(view,path,rev){
         for(const id of ws.paneIds)syncPaneChrome(termPanes.get(id));
       }
     });
-    pane.bodyEl.onclick=()=>pane.term?.focus();
+    pane.bodyEl.onclick=()=>focusPaneInput(pane);
 
     pane.headEl.addEventListener('pointerdown',e=>startPointerOp(e,pane,'move'));
     wrap.querySelector('.term-resize-n').addEventListener('pointerdown',e=>startPointerOp(e,pane,'n'));
@@ -1248,7 +1313,7 @@ async function terminalPage(view,path,rev){
     };
     const triggerKeyBtn=btn=>{
       const pane=getActivePane();
-      if(btn.dataset.mod){toggleMod(btn.dataset.mod);pane?.term?.focus();return;}
+      if(btn.dataset.mod){toggleMod(btn.dataset.mod);focusPaneInput(pane);return;}
       if(btn.dataset.action==='fn'){
         keybarFnOpen=!keybarFnOpen;
         const ext=$('#term-keybar-ext');
@@ -1268,10 +1333,10 @@ async function terminalPage(view,path,rev){
         return;
       }
       if(btn.dataset.action==='kbd'){
-        const ta=pane?.term?.textarea;
-        if(!ta)return;
-        if(document.activeElement===ta)ta.blur();
-        else pane.term.focus();
+        const targetEl=pane?.iosInput||pane?.term?.textarea;
+        if(!targetEl)return;
+        if(document.activeElement===targetEl)targetEl.blur();
+        else focusPaneInput(pane);
         return;
       }
       if(!pane)return;
