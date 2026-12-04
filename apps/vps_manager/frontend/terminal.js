@@ -168,15 +168,52 @@ function getActivePane(){
   return termPanes.get(ws.activePaneId)||termPanes.get(ws.paneIds[0])||null;
 }
 
-function sendPaneInput(sourcePane,data){
+const termModState={ctrl:'off',alt:'off',ctrlAt:0,altAt:0};
+let termModSyncFn=null;
+function syncTermModButtons(){if(typeof termModSyncFn==='function')termModSyncFn();}
+function applyStickyModifiers(data){
+  if(!data)return data;
+  const ctrlOn=termModState.ctrl!=='off',altOn=termModState.alt!=='off';
+  if(!ctrlOn&&!altOn)return data;
+  let out=data;
+  if(ctrlOn&&altOn&&/^\x1b\[[ABCDHF]$/.test(out)){
+    out='\x1b[1;7'+out.slice(2);
+  }else if(ctrlOn){
+    if(out.length===1){
+      const ch=out,u=ch.toUpperCase(),code=u.charCodeAt(0);
+      if(code>=65&&code<=90)out=String.fromCharCode(code-64);
+      else if(ch===' '||ch==='@')out='\x00';
+      else if(ch==='[')out='\x1b';
+      else if(ch==='\\')out='\x1c';
+      else if(ch===']')out='\x1d';
+      else if(ch==='^')out='\x1e';
+      else if(ch==='_'||ch==='-')out='\x1f';
+      else if(ch==='?')out='\x7f';
+    }else if(/^\x1b\[[ABCDHF]$/.test(out)){
+      out='\x1b[1;5'+out.slice(2);
+    }
+  }
+  if(altOn&&!(ctrlOn&&/^\x1b\[1;7/.test(out))){
+    if(/^\x1b\[[ABCDHF]$/.test(out))out='\x1b[1;3'+out.slice(2);
+    else if(out.length===1)out='\x1b'+out;
+  }
+  let changed=false;
+  if(termModState.ctrl==='armed'){termModState.ctrl='off';changed=true;}
+  if(termModState.alt==='armed'){termModState.alt='off';changed=true;}
+  if(changed)syncTermModButtons();
+  return out;
+}
+
+function sendPaneInput(sourcePane,data,opts){
   if(!sourcePane||!data)return;
+  const payload=opts?.raw?data:applyStickyModifiers(data);
   const ws=termWorkspaces.find(w=>w.id===sourcePane.workspaceId);
   const targets=(ws?.broadcast&&sourcePane.broadcastIncluded)
     ?ws.paneIds.map(id=>termPanes.get(id)).filter(p=>p&&p.broadcastIncluded)
     :[sourcePane];
   for(const p of targets){
-    if(previewMode){p.demoInput?.(data);continue;}
-    if(p.ws?.readyState===1)p.ws.send(JSON.stringify({type:'data',data}));
+    if(previewMode){p.demoInput?.(payload);continue;}
+    if(p.ws?.readyState===1)p.ws.send(JSON.stringify({type:'data',data:payload}));
   }
 }
 
@@ -244,7 +281,11 @@ function connectPane(pane,preserveScreen){
     pane.term.write('\r\nroot@'+pane.title+':~# ');
     let line='';
     pane.demoInput=d=>{
-      if(d==='\r'){
+      if(d==='\x03'){
+        line='';pane.term.write('^C\r\nroot@'+pane.title+':~# ');
+      }else if(d==='\x0c'){
+        pane.term.clear();pane.term.write('root@'+pane.title+':~# '+line);
+      }else if(d==='\r'){
         pane.term.write('\r\n');
         const cmd=line.trim();line='';
         if(cmd==='clear')pane.term.clear();
@@ -442,6 +483,7 @@ async function terminalPage(view,path,rev){
         +'<button type="button" class="button small term-bcast-toggle" id="term-broadcast" title="'+vt('Gõ đồng bộ tới tất cả VPS trong tab','Broadcast input to all panes')+'">Broadcast</button>'
         +'<button type="button" class="button small term-icon-btn" id="term-font-dn" title="Thu nhỏ chữ">A-</button>'
         +'<button type="button" class="button small term-icon-btn" id="term-font-up" title="Phóng to chữ">A+</button>'
+        +'<button type="button" class="button small term-icon-btn" id="term-keybar-toggle" title="'+vt('Bàn phím phụ (Ctrl / Alt / Mũi tên cho Mobile & iPad)','Accessory keyboard (Ctrl / Alt / Arrows for Mobile & iPad)')+'">⌨</button>'
         +'<button type="button" class="button small term-icon-btn" id="term-theme" aria-haspopup="listbox" aria-expanded="false" aria-label="Theme"></button>'
         +'<button type="button" class="button small term-icon-btn" id="term-clear" title="'+vt('Xoá màn hình','Clear')+'">⌫</button>'
         +'<button type="button" class="button small term-icon-btn" id="term-reconnect" title="'+vt('Kết nối lại','Reconnect')+'">↻</button>'
@@ -450,6 +492,7 @@ async function terminalPage(view,path,rev){
     +'</div>'
     +'<div class="term-snippets">'+snippets.map(([label,cmd,kind])=>'<button type="button" class="term-chip" data-kind="'+kind+'" data-cmd="'+escapeHTML(cmd)+'">'+escapeHTML(label)+'</button>').join('')+'</div>'
     +'<div class="term-stage" id="term-stage"></div>'
+    +'<div class="term-keybar" id="term-keybar" hidden></div>'
     +'</section>';
 
   const stage=$('#term-stage'),tabsBar=$('#term-tabs'),shell=$('#term-shell');
@@ -599,9 +642,23 @@ async function terminalPage(view,path,rev){
         else if(ev.type==='keypress'){ev.preventDefault();}
         return false;
       }
+      if((termModState.ctrl!=='off'||termModState.alt!=='off')&&ev.key&&ev.key.length===1&&!ev.isComposing&&!ev.ctrlKey&&!ev.altKey&&!ev.metaKey){
+        if(ev.type==='keydown'){
+          ev.preventDefault();
+          pane._suppressOnData={ch:ev.key,at:Date.now()};
+          sendPaneInput(pane,ev.key);
+        }else if(ev.type==='keypress'){ev.preventDefault();}
+        return false;
+      }
       return true;
     });
-    term.onData(data=>sendPaneInput(pane,data));
+    term.onData(data=>{
+      if(pane._suppressOnData&&pane._suppressOnData.ch===data&&(Date.now()-pane._suppressOnData.at)<60){
+        pane._suppressOnData=null;
+        return;
+      }
+      sendPaneInput(pane,data);
+    });
     term.onResize(({cols,rows})=>{if(pane.ws?.readyState===1)pane.ws.send(JSON.stringify({type:'resize',cols,rows}));});
 
     wrap.addEventListener('pointerdown',()=>{
@@ -955,7 +1012,7 @@ async function terminalPage(view,path,rev){
     chip.onclick=()=>{
       const pane=getActivePane();
       if(!pane?.term)return;
-      sendPaneInput(pane,chip.dataset.cmd+'\r');
+      sendPaneInput(pane,chip.dataset.cmd+'\r',{raw:true});
       pane.term.focus();
     };
   }
@@ -1038,6 +1095,7 @@ async function terminalPage(view,path,rev){
   $('#term-fullscreen').onclick=()=>{
     shell.classList.toggle('is-fullscreen');
     sessionStorage.setItem(TERM_FS_KEY,shell.classList.contains('is-fullscreen')?'1':'0');
+    syncViewportLayout();
     setTimeout(()=>fitWorkspacePanes(getActiveWorkspace()),50);
   };
   const getStageDropSide=(ev)=>{
@@ -1084,7 +1142,226 @@ async function terminalPage(view,path,rev){
     mergeWorkspaces(srcId,activeWsId,side);
   },true);
 
-  const onResize=()=>fitWorkspacePanes(getActiveWorkspace());
+  const keybar=$('#term-keybar'),keybarToggle=$('#term-keybar-toggle');
+  const KEYBAR_PREF_KEY='vps-term-keybar';
+  let keybarFnOpen=false;
+  const isTouchLike=()=>window.matchMedia?.('(pointer: coarse)').matches||window.innerWidth<=1024;
+  const isKeybarVisible=()=>{
+    const pref=localStorage.getItem(KEYBAR_PREF_KEY)||'auto';
+    return pref==='on'||(pref==='auto'&&isTouchLike());
+  };
+  const renderKeybar=()=>{
+    if(!keybar)return;
+    const mk=(label,attrs,cls='')=>`<button type="button" class="term-key${cls?' '+cls:''}" ${attrs}>${label}</button>`;
+    const mainKeys=[
+      mk('Esc','data-seq="\x1b"','is-fn'),
+      mk('Tab','data-seq="\t"','is-fn'),
+      mk('Ctrl','data-mod="ctrl" id="term-mod-ctrl"','is-mod'),
+      mk('Alt','data-mod="alt" id="term-mod-alt"','is-mod'),
+      mk('^C','data-raw="\x03" title="Ctrl+C"','is-danger'),
+      mk('←','data-seq="\x1b[D" data-repeat="1"','is-arrow'),
+      mk('↓','data-seq="\x1b[B" data-repeat="1"','is-arrow'),
+      mk('↑','data-seq="\x1b[A" data-repeat="1"','is-arrow'),
+      mk('→','data-seq="\x1b[C" data-repeat="1"','is-arrow'),
+      mk('/','data-seq="/"'),
+      mk('-','data-seq="-"'),
+      mk('|','data-seq="|"'),
+      mk('~','data-seq="~"'),
+      mk('_','data-seq="_"'),
+      mk('Fn','data-action="fn" id="term-keybar-fn"','is-fn'),
+      mk('📋','data-action="paste" title="'+vt('Dán','Paste')+'"','is-fn'),
+      mk('⌨','data-action="kbd" title="'+vt('Hiện/ẩn bàn phím ảo','Toggle soft keyboard')+'"','is-fn')
+    ].join('');
+    const fnKeys=[
+      mk('Home','data-seq="\x1b[H"','is-fn'),
+      mk('End','data-seq="\x1b[F"','is-fn'),
+      mk('PgUp','data-seq="\x1b[5~"','is-fn'),
+      mk('PgDn','data-seq="\x1b[6~"','is-fn'),
+      mk('Del','data-seq="\x1b[3~"','is-fn'),
+      mk('⇧Tab','data-seq="\x1b[Z"','is-fn'),
+      mk('^D','data-raw="\x04"','is-fn'),
+      mk('^Z','data-raw="\x1a"','is-fn'),
+      mk('^L','data-raw="\x0c"','is-fn'),
+      mk('^A','data-raw="\x01"','is-fn'),
+      mk('^E','data-raw="\x05"','is-fn'),
+      mk('^R','data-raw="\x12"','is-fn'),
+      mk('^W','data-raw="\x17"','is-fn'),
+      mk('&amp;','data-seq="&amp;"'),
+      mk('$','data-seq="$"'),
+      mk('*','data-seq="*"'),
+      mk('\\','data-seq="\\"'),
+      mk(';','data-seq=";"'),
+      mk(':','data-seq=":"'),
+      ...[
+        ['F1','\x1bOP'],['F2','\x1bOQ'],['F3','\x1bOR'],['F4','\x1bOS'],
+        ['F5','\x1b[15~'],['F6','\x1b[17~'],['F7','\x1b[18~'],['F8','\x1b[19~'],
+        ['F9','\x1b[20~'],['F10','\x1b[21~'],['F11','\x1b[23~'],['F12','\x1b[24~']
+      ].map(([l,s])=>mk(l,`data-seq="${s}"`,'is-fn'))
+    ].join('');
+    keybar.innerHTML=`<div class="term-keybar-ext" id="term-keybar-ext"${keybarFnOpen?'':' hidden'}>${fnKeys}</div><div class="term-keybar-main">${mainKeys}</div>`;
+    syncTermModButtons();
+  };
+  termModSyncFn=()=>{
+    const c=$('#term-mod-ctrl'),a=$('#term-mod-alt'),f=$('#term-keybar-fn');
+    if(c){
+      c.classList.toggle('is-armed',termModState.ctrl==='armed');
+      c.classList.toggle('is-locked',termModState.ctrl==='locked');
+      c.textContent=termModState.ctrl==='locked'?'Ctrl🔒':'Ctrl';
+    }
+    if(a){
+      a.classList.toggle('is-armed',termModState.alt==='armed');
+      a.classList.toggle('is-locked',termModState.alt==='locked');
+      a.textContent=termModState.alt==='locked'?'Alt🔒':'Alt';
+    }
+    if(f)f.classList.toggle('is-armed',keybarFnOpen);
+  };
+  const syncKeybarVisibility=()=>{
+    const show=isKeybarVisible();
+    if(keybar)keybar.hidden=!show;
+    if(keybarToggle)keybarToggle.classList.toggle('is-active',show);
+    setTimeout(()=>fitWorkspacePanes(getActiveWorkspace()),30);
+  };
+  if(keybar){
+    renderKeybar();
+    syncKeybarVisibility();
+    const toggleMod=which=>{
+      const now=Date.now(),atKey=which+'At',cur=termModState[which];
+      if(cur==='off'){
+        termModState[which]='armed';termModState[atKey]=now;
+      }else if(cur==='armed'&&(now-(termModState[atKey]||0))<380){
+        termModState[which]='locked';
+      }else{
+        termModState[which]='off';
+      }
+      syncTermModButtons();
+    };
+    const openPasteModal=()=>{
+      modal(vt('Dán văn bản vào Terminal','Paste text to Terminal'),
+        `<label class="field">${vt('Nội dung cần gửi','Text to send')}<textarea name="text" rows="4" autofocus placeholder="${vt('Dán lệnh hoặc đoạn text tại đây…','Paste command or text here…')}"></textarea></label>`,
+        async form=>{
+          const txt=String(form.get('text')||'');
+          if(!txt)return;
+          const p=getActivePane();
+          if(p)sendPaneInput(p,txt,{raw:true});
+          p?.term?.focus();
+        });
+    };
+    const triggerKeyBtn=btn=>{
+      const pane=getActivePane();
+      if(btn.dataset.mod){toggleMod(btn.dataset.mod);pane?.term?.focus();return;}
+      if(btn.dataset.action==='fn'){
+        keybarFnOpen=!keybarFnOpen;
+        const ext=$('#term-keybar-ext');
+        if(ext)ext.hidden=!keybarFnOpen;
+        syncTermModButtons();
+        fitWorkspacePanes(getActiveWorkspace());
+        return;
+      }
+      if(btn.dataset.action==='paste'){
+        if(navigator.clipboard?.readText){
+          navigator.clipboard.readText().then(txt=>{
+            if(txt&&pane)sendPaneInput(pane,txt,{raw:true});
+            else openPasteModal();
+            pane?.term?.focus();
+          }).catch(openPasteModal);
+        }else{openPasteModal();}
+        return;
+      }
+      if(btn.dataset.action==='kbd'){
+        const ta=pane?.term?.textarea;
+        if(!ta)return;
+        if(document.activeElement===ta)ta.blur();
+        else pane.term.focus();
+        return;
+      }
+      if(!pane)return;
+      if(btn.dataset.raw!==undefined)sendPaneInput(pane,btn.dataset.raw,{raw:true});
+      else if(btn.dataset.seq!==undefined)sendPaneInput(pane,btn.dataset.seq);
+    };
+    let repeatDelay=0,repeatTick=0,activePtr=null;
+    const stopRepeat=()=>{
+      if(repeatDelay){clearTimeout(repeatDelay);repeatDelay=0;}
+      if(repeatTick){clearInterval(repeatTick);repeatTick=0;}
+      if(activePtr?.btn)activePtr.btn.classList.remove('is-pressed');
+      activePtr=null;
+    };
+    keybar.addEventListener('mousedown',e=>{if(e.target.closest('.term-key'))e.preventDefault();});
+    keybar.addEventListener('pointerdown',e=>{
+      const btn=e.target.closest('.term-key');
+      if(!btn)return;
+      e.preventDefault();
+      stopRepeat();
+      btn.classList.add('is-pressed');
+      activePtr={btn,id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,repeated:false};
+      if(btn.dataset.repeat==='1'){
+        repeatDelay=setTimeout(()=>{
+          if(!activePtr||activePtr.moved)return;
+          activePtr.repeated=true;
+          triggerKeyBtn(btn);
+          repeatTick=setInterval(()=>{
+            if(!activePtr||activePtr.moved){stopRepeat();return;}
+            triggerKeyBtn(btn);
+          },68);
+        },320);
+      }
+    });
+    keybar.addEventListener('pointermove',e=>{
+      if(!activePtr||e.pointerId!==activePtr.id)return;
+      if(Math.hypot(e.clientX-activePtr.x,e.clientY-activePtr.y)>10){
+        activePtr.moved=true;
+        stopRepeat();
+      }
+    });
+    const onPtrEnd=e=>{
+      if(!activePtr||e.pointerId!==activePtr.id)return;
+      const {btn,moved,repeated}=activePtr;
+      stopRepeat();
+      if(!moved&&!repeated)triggerKeyBtn(btn);
+    };
+    keybar.addEventListener('pointerup',onPtrEnd);
+    keybar.addEventListener('pointercancel',stopRepeat);
+  }
+  if(keybarToggle){
+    keybarToggle.onclick=()=>{
+      const next=!isKeybarVisible();
+      localStorage.setItem(KEYBAR_PREF_KEY,next?'on':'off');
+      syncKeybarVisibility();
+    };
+  }
+
+  const syncViewportLayout=()=>{
+    if(!shell.isConnected)return;
+    const vv=window.visualViewport;
+    if(!vv)return;
+    const kbdOpen=vv.height<window.innerHeight*0.84;
+    if(shell.classList.contains('is-fullscreen')){
+      shell.style.top=Math.max(0,vv.offsetTop)+'px';
+      shell.style.height=vv.height+'px';
+      shell.style.bottom='auto';
+      if(keybar){keybar.classList.remove('is-floating');keybar.style.bottom='';}
+    }else{
+      shell.style.top='';shell.style.height='';shell.style.bottom='';
+      if(keybar&&!keybar.hidden){
+        const focusedInTerm=shell.contains(document.activeElement);
+        const floatIt=kbdOpen&&focusedInTerm;
+        keybar.classList.toggle('is-floating',floatIt);
+        keybar.style.bottom=floatIt?Math.max(0,window.innerHeight-(vv.offsetTop+vv.height))+'px':'';
+      }
+    }
+    fitWorkspacePanes(getActiveWorkspace());
+  };
+  if(window.visualViewport){
+    window.visualViewport.addEventListener('resize',syncViewportLayout);
+    window.visualViewport.addEventListener('scroll',syncViewportLayout);
+    shell.addEventListener('focusin',()=>setTimeout(syncViewportLayout,60));
+    shell.addEventListener('focusout',()=>setTimeout(syncViewportLayout,120));
+  }
+
+  const onResize=()=>{
+    if((localStorage.getItem(KEYBAR_PREF_KEY)||'auto')==='auto')syncKeybarVisibility();
+    syncViewportLayout();
+    fitWorkspacePanes(getActiveWorkspace());
+  };
   if(window.ResizeObserver)new ResizeObserver(onResize).observe(stage);
   window.addEventListener('resize',onResize);
   const onKeySave=e=>{
