@@ -30,10 +30,10 @@ async function fwSubmit(data,path){
 // Firewall page: Ubuntu UFW and Oracle Cloud (Security List / NSG) in one view.
 const fwStates={open:['Mở','Open','create'],restricted:['Giới hạn IP','Restricted','warning'],closed:['Đóng','Closed','remove'],denied:['Chặn','Denied','remove'],inactive:['UFW tắt','UFW off','warning']};
 const fwWarnings={
-  oci_blocked:['UFW đã mở nhưng Oracle Cloud vẫn chặn port này. Dùng “Mở port” và chọn Oracle Cloud.','UFW is open but Oracle Cloud still blocks this port. Use “Open port” and select Oracle Cloud.'],
-  ufw_blocked:['Oracle Cloud đã mở nhưng UFW đang chặn port này.','Oracle Cloud allows this port but UFW blocks it.'],
-  local_only:['Chỉ nghe 127.0.0.1 (nội bộ).','127.0.0.1 only (local).'],
-  blocked_elsewhere:['UFW/Oracle đã mở, LISTEN và truy cập nội bộ được nhưng bên ngoài không kết nối được. Kiểm tra iptables, NAT hoặc firewall của nhà cung cấp.','Both layers allow it and it works locally, yet outside connections fail. Check iptables, NAT or provider firewalls.']
+  oci_blocked:['Oracle Cloud đang chặn','Blocked by Oracle Cloud'],
+  ufw_blocked:['UFW đang chặn','Blocked by UFW'],
+  local_only:['Chỉ nội bộ (127.0.0.1)','Local only (127.0.0.1)'],
+  blocked_elsewhere:['Ngoài chưa vào được (kiểm tra iptables/NAT)','External blocked (check iptables/NAT)']
 };
 const fwTag=(state)=>{if(!state)return '—';const t=fwStates[state];return '<span class="site-tag" data-tone="'+t[2]+'">'+escapeHTML(vt(t[0],t[1]))+'</span>';};
 const fwRange=r=>r.min===r.max?String(r.min):r.min+'-'+r.max;
