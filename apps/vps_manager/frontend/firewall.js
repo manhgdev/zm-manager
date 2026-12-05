@@ -152,9 +152,10 @@ async function firewallPage(view,path,rev,force=false){
   }
 }
 function fwLayerFields(s,layers){
-  const ociOk=!!(s.oci&&s.link),ufwOk=s.ufw.installed;
+  const ociOk=!!(s.oci&&s.link);
+  const hostLabel=s.ufw.installed?'Ubuntu UFW':vt('Firewall máy chủ (iptables / firewalld)','Host firewall (iptables / firewalld)');
   const note=!s.oracle.detected?'':ociOk?'':'<small>'+escapeHTML(vt('Chưa liên kết tài khoản OCI: SSH không sửa được Security List. Đóng popup và làm theo hướng dẫn “Kết nối Oracle Cloud” trên trang Firewall.','No OCI account linked: SSH cannot change Security Lists. Close this popup and follow “Connect Oracle Cloud” on the Firewall page.'))+'</small>';
-  return '<fieldset><legend>'+vt('Áp dụng cho','Apply to')+'</legend><label><input type="checkbox" name="ufw" '+(ufwOk&&layers.includes('ufw')?'checked':'')+(ufwOk?'':' disabled')+'> Ubuntu UFW</label>'
+  return '<fieldset><legend>'+vt('Áp dụng cho','Apply to')+'</legend><label><input type="checkbox" name="ufw" '+(layers.includes('ufw')?'checked':'')+'> '+escapeHTML(hostLabel)+'</label>'
    +(s.oracle.detected?' <label><input type="checkbox" name="oci" '+(ociOk&&layers.includes('oci')?'checked':'')+(ociOk?'':' disabled')+'> Oracle Cloud</label>'+note:'')+'</fieldset>';
 }
 function fwSelected(form){return ['ufw','oci'].filter(k=>form.get(k));}
@@ -169,7 +170,7 @@ function fwOpenDialog(s,path,preset={}){
      const protocols=['tcp','udp'].filter(k=>form.get(k)),selected=fwSelected(form);
      if(!selected.length)throw new Error(vt('Chọn ít nhất một lớp firewall.','Select at least one firewall layer.'));
      if(!protocols.length)throw new Error(vt('Chọn TCP hoặc UDP.','Select TCP or UDP.'));
-     return fwSubmit({op:'open',port:form.get('port').trim(),protocols,source:form.get('source').trim(),layers:selected,oci_target:form.get('oci_target')||'auto'},path);
+     return fwSubmit({op:'open',port:form.get('port').trim(),protocols,source:form.get('source').trim(),layers:selected,oci_target:form.get('oci_target')||'auto',fallback_host:!s.ufw.installed},path);
    });
 }
 function fwCloseDialog(s,path,r){
@@ -178,7 +179,7 @@ function fwCloseDialog(s,path,r){
    +'<p><small>'+escapeHTML(vt('Chỉ xóa rule khớp chính xác port, giao thức và source. Rule rộng hơn được giữ nguyên.','Only rules matching port, protocol and source exactly are removed. Wider rules are kept.'))+'</small></p>'
    +(vnic&&s.link?'<input type="hidden" name="oci_target" value="auto">':''),
    form=>{const selected=fwSelected(form);if(!selected.length)throw new Error(vt('Chọn ít nhất một lớp firewall.','Select at least one firewall layer.'));
-     return fwSubmit({op:'close',port:fwRange(r),protocols:[r.proto],source:form.get('source').trim(),layers:selected,oci_target:'auto'},path);});
+     return fwSubmit({op:'close',port:fwRange(r),protocols:[r.proto],source:form.get('source').trim(),layers:selected,oci_target:'auto',fallback_host:!s.ufw.installed},path);});
 }
 function ociAccountDialog(s,path,account){
   const edit=!!account,a=account||{auth:'api_key',region:s.oracle.region||''};
@@ -267,7 +268,7 @@ function fwBulkDialog(s,path,op,rows){
       if(!selected.length)throw new Error(vt('Chọn ít nhất một lớp firewall.','Select at least one firewall layer.'));
       if($('dialog')?.open)$('dialog').close();
       (async()=>{
-        for(const r of rows)await fwSubmit({op,port:fwRange(r),protocols:[r.proto],source:src,layers:selected,oci_target:'auto'},path);
+        for(const r of rows)await fwSubmit({op,port:fwRange(r),protocols:[r.proto],source:src,layers:selected,oci_target:'auto',fallback_host:!s.ufw.installed},path);
       })();
     });
 }

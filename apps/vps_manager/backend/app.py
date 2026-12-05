@@ -169,6 +169,7 @@ class FirewallChange(BaseModel):
     source: str = Field(default="", max_length=64)
     layers: list[Literal["ufw", "oci"]] = Field(default_factory=lambda: ["ufw"], max_length=2)
     oci_target: str = Field(default="auto", max_length=200)
+    fallback_host: bool = False
 
 
 class OciAccount(BaseModel):
