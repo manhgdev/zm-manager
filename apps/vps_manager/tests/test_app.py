@@ -447,3 +447,57 @@ def test_scan_pm2_all_parses_bare_numeric_port_env(monkeypatch):
     monkeypatch.setattr(deploy_worker, "user_env_cmd", lambda *a, **k: DummyProc())
     found = deploy_worker._scan_pm2_all(["root"])
     assert found["3000-cron"]["pm_port"] == 3000
+
+
+def test_start_runtime_pm2_reloads_in_place_when_existing(monkeypatch, tmp_path):
+    from apps.vps_manager.backend import deploy_worker
+
+    app_dir = tmp_path / "api"
+    app_dir.mkdir()
+    (app_dir / "pm2.api.json").write_text('{"apps":[{"name":"api-4003"}]}', encoding="utf-8")
+
+    cmds: list[str] = []
+    monkeypatch.setattr(deploy_worker, "user_env_cmd", lambda user, cmd, **k: cmds.append(cmd))
+    monkeypatch.setattr(deploy_worker, "atomic_write", lambda path, content, **k: path.write_text(content, encoding="utf-8"))
+
+    # 1. Direct PM2: first deploy uses pm2 start
+    monkeypatch.setattr(deploy_worker, "_scan_pm2_all", lambda users: {})
+    res_first = deploy_worker.start_runtime(
+        {"runtime_mode": "pm2", "service_name": "api-4003", "start_cmd": "pm2 start pm2.api.json", "port": 4003},
+        app_dir,
+        "root",
+        [],
+    )
+    assert res_first.get("reloaded") is None
+    assert "pm2 start pm2.api.json" in cmds[-1]
+
+    # 2. Direct PM2: existing process uses pm2 reload --update-env without pm2 delete/start
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_pm2_all",
+        lambda users: {"api-4003": {"name": "api-4003", "exec_path": str(app_dir / "index.js"), "cwd": str(app_dir)}},
+    )
+    res_reload = deploy_worker.start_runtime(
+        {"runtime_mode": "pm2", "service_name": "api-4003", "start_cmd": "pm2 start pm2.api.json", "port": 4003},
+        app_dir,
+        "root",
+        [],
+    )
+    assert res_reload.get("reloaded") is True
+    assert cmds[-1] == "pm2 reload api-4003 --update-env && pm2 save"
+
+    # 3. Wrapper .zm-run.py: existing process pointing to .zm-run.py uses pm2 reload --update-env
+    runner_path = str(app_dir / ".zm-run.py")
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_pm2_all",
+        lambda users: {"my-web": {"name": "my-web", "exec_path": runner_path, "cwd": str(app_dir)}},
+    )
+    res_wrap = deploy_worker.start_runtime(
+        {"runtime_mode": "pm2", "service_name": "my-web", "start_cmd": "bun run start", "port": 3000},
+        app_dir,
+        "root",
+        [],
+    )
+    assert res_wrap.get("reloaded") is True
+    assert cmds[-1] == "pm2 reload my-web --update-env && pm2 save"

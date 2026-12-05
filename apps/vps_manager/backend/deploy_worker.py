@@ -1454,16 +1454,34 @@ def start_runtime(p: dict, target_dir: Path, run_user: str, secrets: list[str]) 
             raise ValueError("Nhập lệnh khởi chạy (ví dụ: npm run start, bun run start hoặc pm2 start pm2.api.json) cho PM2.")
         tokens = _parse_direct_pm2_tokens(start_cmd)
         if tokens:
-            emit(f"Khởi chạy trực tiếp bằng PM2 ({start_cmd})…")
             pm2_map = _scan_pm2_all([run_user])
+            matched = _match_pm2_entry(pm2_map, service_name, start_cmd, target_dir)
+            has_legacy_wrapper = (target_dir / ".zm-run.py").exists() or bool(
+                matched and posixpath.basename(matched.get("exec_path") or "") == ".zm-run.py"
+            )
+            if matched and matched.get("name") and not has_legacy_wrapper:
+                pm_name = matched["name"]
+                emit(f"Tải lại tiến trình PM2 đang chạy ({pm_name})…")
+                stale_del = f"pm2 delete {shlex.quote(service_name)} >/dev/null 2>&1 || true; " if service_name != pm_name and service_name in pm2_map else ""
+                cmd = f"{stale_del}pm2 reload {shlex.quote(pm_name)} --update-env && pm2 save"
+                user_env_cmd(run_user, cmd, cwd=target_dir, timeout=120, stream=True, secrets=secrets)
+                return {"runtime": "pm2", "service_name": service_name, "direct_pm2": True, "reloaded": True}
+            emit(f"Khởi chạy trực tiếp bằng PM2 ({start_cmd})…")
             wrap_cleanup = _cleanup_pm2_wrapper_cmd(target_dir, service_name)
             del_targets = _direct_pm2_delete_targets(pm2_map, service_name, start_cmd, target_dir)
             del_cmds = " ".join(f"pm2 delete {shlex.quote(t)} >/dev/null 2>&1 || true;" for t in del_targets)
             cmd = f"{wrap_cleanup} {del_cmds} pm2 start {shlex.join(tokens)} && pm2 save"
             user_env_cmd(run_user, cmd, cwd=target_dir, timeout=120, stream=True, secrets=secrets)
             return {"runtime": "pm2", "service_name": service_name, "direct_pm2": True}
-        emit(f"Khởi chạy bằng PM2 ({service_name})…")
         runner = write_pm2_runner(target_dir, start_cmd, port, run_user, service_name=service_name)
+        pm2_map = _scan_pm2_all([run_user])
+        existing = pm2_map.get(service_name)
+        if existing and posixpath.normpath(existing.get("exec_path") or "") == posixpath.normpath(str(runner)):
+            emit(f"Tải lại tiến trình PM2 đang chạy ({service_name})…")
+            cmd = f"pm2 reload {shlex.quote(service_name)} --update-env && pm2 save"
+            user_env_cmd(run_user, cmd, cwd=target_dir, timeout=120, stream=True, secrets=secrets)
+            return {"runtime": "pm2", "service_name": service_name, "reloaded": True}
+        emit(f"Khởi chạy bằng PM2 ({service_name})…")
         del_cmds = f"pm2 delete {shlex.quote(service_name)} >/dev/null 2>&1 || true;"
         cmd = (
             f"{del_cmds} "
