@@ -1,6 +1,17 @@
 const dockerTabs=new Map();
 const ICON_REFRESH='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
 const ICON_GEAR='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
+const DOCKER_BTN_ICONS={
+  logs:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M12 15h5"/>',
+  start:'<polygon points="6 4 20 12 6 20 6 4"/>',
+  stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  restart:'<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
+  sftp:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+  edit:'<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  remove:'<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M10 11v6"/><path d="M14 11v6"/>',
+  check:'<polyline points="20 6 9 17 4 12"/>',
+};
+const dockerIcon=k=>`<svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${DOCKER_BTN_ICONS[k]||''}</svg>`;
 function formatBytes(bytes){
   if(!bytes)return '0 B';
   const units=['B','KB','MB','GB'];let i=0,val=bytes;
@@ -8,14 +19,19 @@ function formatBytes(bytes){
   return (i===0?val:val.toFixed(1))+' '+units[i];
 }
 async function dockerPage(view,path,rev){
-  const host=$('#hosts').value,tab=dockerTabs.get(host)||sessionStorage.getItem('vps-docker-tab:'+host)||'portable';
-  view.textContent=vt('Đang kiểm tra Docker…','Checking Docker…');
+  const host=$('#hosts').value,savedTab=dockerTabs.get(host)||sessionStorage.getItem('vps-docker-tab:'+host);
+  view.innerHTML='<div class="loading"><span class="spinner"></span>'+escapeHTML(vt('Đang kiểm tra Docker…','Checking Docker…'))+'</div>';
   const state=await api(path+'/docker/status');
   if(rev!==revision)return;
+  const containers=state.containers||[],hasRunning=containers.some(c=>c.State==='running');
+  const tab=savedTab||(hasRunning?'containers':'portable');
   const ready=state.active&&state.compose;
   const tabTitle=tab==='compose'?'Docker Compose':tab==='portable'?vt('Đóng gói & Di chuyển VPS','Portable Stack (Export / Deploy)'):'Container';
-  view.innerHTML=`<div class="vps-sections"><button data-dtab="portable">${vt('Đóng gói & Di chuyển','Portable Stack')}</button><button data-dtab="containers">Container</button><button data-dtab="compose">Compose</button>
-    <div class="vps-section-actions"><button type="button" class="button small icon-btn" data-setup>${ICON_GEAR}<span>${vt('Cài đặt Docker','Docker Setup')}</span></button><button type="button" class="button small icon-btn" data-refresh>${ICON_REFRESH}<span>${vt('Làm mới','Refresh')}</span></button></div></div><section class="vps-box docker-panel"><header><h2>${tabTitle}</h2>
+  const tabButtons=hasRunning
+    ? `<button data-dtab="containers">Container</button><button data-dtab="compose">Compose</button><button data-dtab="portable">${vt('Đóng gói & Di chuyển','Portable Stack')}</button>`
+    : `<button data-dtab="portable">${vt('Đóng gói & Di chuyển','Portable Stack')}</button><button data-dtab="containers">Container</button><button data-dtab="compose">Compose</button>`;
+  view.innerHTML=`<div class="vps-sections">${tabButtons}
+    <div class="vps-section-actions"><button type="button" class="button small icon-btn" data-tone="configure" data-setup>${ICON_GEAR}<span>${vt('Cài đặt Docker','Docker Setup')}</span></button><button type="button" class="button small icon-btn" data-tone="info" data-refresh>${ICON_REFRESH}<span>${vt('Làm mới','Refresh')}</span></button></div></div><section class="vps-box docker-panel"><header><h2>${tabTitle}</h2>
     <span>${escapeHTML([state.engine?'Docker Engine':'',state.active?vt('Đang chạy','Running'):vt('Chưa kết nối daemon','Daemon unavailable'),state.compose?'Compose '+state.compose:''].filter(Boolean).join(' · '))}</span></header><div class="docker-body"></div></section>`;
   for(const btn of view.querySelectorAll('[data-dtab]')){
     btn.setAttribute('aria-pressed',String(btn.dataset.dtab===tab));
@@ -36,7 +52,7 @@ async function dockerPage(view,path,rev){
   }
   body.insertAdjacentHTML('beforeend',guideHtml);
   if(!ready){
-    const fix=document.createElement('button');fix.className='button small icon-btn';fix.innerHTML=ICON_GEAR+'<span>'+vt('Mở bộ Docker','Open Docker kit')+'</span>';
+    const fix=document.createElement('button');fix.className='button small icon-btn';fix.dataset.tone='configure';fix.innerHTML=ICON_GEAR+'<span>'+vt('Mở bộ Docker','Open Docker kit')+'</span>';
     fix.onclick=openDockerKit;
     body.append(fix);
     if(state.error){const reason=document.createElement('p');reason.textContent=state.error;body.append(reason);}
@@ -45,8 +61,13 @@ async function dockerPage(view,path,rev){
   if(tab==='compose'){
     body.insertAdjacentHTML('beforeend',`<form class="compose-form"><label class="field">${vt('File Compose trên VPS','Compose file on server')}<input name="filename" placeholder="/opt/app/compose.yaml" required></label>
     <label><input type="checkbox" name="pull"> ${vt('Tải image mới trước khi triển khai','Pull images before deploying')}</label>
-    <button class="button small" type="submit">${vt('Kiểm tra cấu hình','Check configuration')}</button><p role="alert"></p></form>`);
+    <div class="actions"><button class="button small icon-btn" data-tone="create" type="submit">${dockerIcon('check')}<span>${vt('Kiểm tra cấu hình','Check configuration')}</span></button><button type="button" class="button small icon-btn" data-compose-sftp>${dockerIcon('sftp')}<span>SFTP</span></button></div><p role="alert"></p></form>`);
     const form=body.querySelector('form');
+    form.querySelector('[data-compose-sftp]').onclick=()=>{
+      const raw=form.elements.filename.value.trim();
+      const dir=raw&&raw.includes('/')?raw.slice(0,raw.lastIndexOf('/'))||'/':'/opt';
+      window.openSftpForMachine?.(host,dir,{singlePane:true});
+    };
     form.onsubmit=async e=>{
       e.preventDefault();const btn=form.querySelector('button'), filename=form.elements.filename.value.trim(),pull=form.elements.pull.checked;
       btn.disabled=true;form.querySelector('[role=alert]').textContent='';
@@ -58,24 +79,72 @@ async function dockerPage(view,path,rev){
     };
     return;
   }
-  if(!state.containers.length){body.append(document.createTextNode(vt('Chưa có container trên VPS.','No containers on this server.')));return;}
-  for(const [idx,c] of state.containers.entries()){
-    const row=document.createElement('section');row.className='docker-row';
-    row.innerHTML='<div><span class="row-number">'+(idx+1)+'.</span> <strong>'+escapeHTML(c.Names)+'</strong><code>'+escapeHTML(c.Image)+'</code></div><div>'+escapeHTML(c.Status)+'<small>'+escapeHTML(c.Ports)+'</small></div><div class="docker-actions"></div>';
-    for(const op of ['logs',...(c.State==='running'?['stop','restart']:['start'])]){
-      const btn=document.createElement('button');btn.type='button';btn.className='button small';btn.textContent=({logs:'Log',start:'Start',stop:'Stop',restart:'Restart'})[op];
-      btn.onclick=async()=>{
-        if(op!=='logs'){modal(btn.textContent+' · '+escapeHTML(c.Names),'<p>'+escapeHTML($('#hosts').selectedOptions[0].textContent)+' · '+escapeHTML(c.Image)+'</p>',()=>submit('docker/container',{container:c.ID,operation:op}));return;}
-        btn.disabled=true;
-        try{const result=await api(path+'/docker/logs?'+new URLSearchParams({container:c.ID}));
-          if(btn.isConnected)modal('Log · '+escapeHTML(c.Names),'<pre>'+escapeHTML(result.text||vt('Chưa có log.','No logs yet.'))+'</pre>',async()=>{});
-        }catch(err){if(btn.isConnected)modal('Docker','<p>'+escapeHTML(err.message)+'</p>',async()=>{});}
-        finally{btn.disabled=false;}
+  if(!containers.length){body.insertAdjacentHTML('beforeend','<p class="stack-muted">'+escapeHTML(vt('Chưa có container trên VPS.','No containers on this server.'))+'</p>');return;}
+  body.insertAdjacentHTML('beforeend',`<div class="table-wrap"><table><thead><tr><th>#</th><th>Container</th><th>${vt('Trạng thái','Status')}</th><th>Port</th><th></th></tr></thead><tbody></tbody></table></div><div class="panel-foot" id="docker-pager"></div>`);
+  const tbody=body.querySelector('tbody'),pager=body.querySelector('#docker-pager');
+  let dPage=1,dPageSize=Number(sessionStorage.getItem('vps-docker-ps')||25);
+  const opMeta={logs:{label:'Log',tone:'info'},start:{label:'Start',tone:'create'},stop:{label:'Stop',tone:'remove'},restart:{label:'Restart',tone:'warning'}};
+  function drawDockerPage(){
+    tbody.replaceChildren();
+    const totalPages=Math.max(1,Math.ceil(containers.length/dPageSize));
+    if(dPage>totalPages)dPage=totalPages;
+    const start=(dPage-1)*dPageSize,slice=containers.slice(start,start+dPageSize);
+    for(const [pos,c] of slice.entries()){
+      const running=c.State==='running',tone=running?'create':c.State==='exited'?'remove':'warning';
+      const portHtml=c.Ports
+        ?String(c.Ports).split(/,\s*/).filter(Boolean).map(p=>'<span class="docker-port-item">'+escapeHTML(p)+'</span>').join('')
+        :'—';
+      const tr=document.createElement('tr');
+      tr.innerHTML='<td class="row-number">'+(start+pos+1)+'</td>'
+        +'<td class="docker-name"><strong>'+escapeHTML(c.Names)+'</strong><code title="'+escapeHTML(c.Image)+'">'+escapeHTML(c.Image)+'</code></td>'
+        +'<td><span class="site-tag" data-tone="'+tone+'">'+escapeHTML(c.Status||c.State||'—')+'</span></td>'
+        +'<td class="docker-ports">'+portHtml+'</td>'
+        +'<td><div class="docker-actions button-row"></div></td>';
+      const act=tr.querySelector('.docker-actions');
+      for(const op of ['logs',...(running?['stop','restart']:['start'])]){
+        const meta=opMeta[op],btn=document.createElement('button');
+        btn.type='button';btn.className='button small icon-btn';btn.dataset.tone=meta.tone;btn.innerHTML=dockerIcon(op)+'<span>'+meta.label+'</span>';
+        btn.onclick=async()=>{
+          if(op!=='logs'){modal(meta.label+' · '+escapeHTML(c.Names),'<p>'+escapeHTML($('#hosts').selectedOptions[0].textContent)+' · '+escapeHTML(c.Image)+'</p>',()=>submit('docker/container',{container:c.ID,operation:op}));return;}
+          btn.disabled=true;
+          try{const result=await api(path+'/docker/logs?'+new URLSearchParams({container:c.ID}));
+            if(btn.isConnected)modal('Log · '+escapeHTML(c.Names),'<pre>'+escapeHTML(result.text||vt('Chưa có log.','No logs yet.'))+'</pre>',async()=>{});
+          }catch(err){if(btn.isConnected)modal('Docker','<p>'+escapeHTML(err.message)+'</p>',async()=>{});}
+          finally{btn.disabled=false;}
+        };
+        act.append(btn);
+      }
+      if(c.compose_dir&&typeof window.openSftpForMachine==='function'){
+        const sftpBtn=document.createElement('button');
+        sftpBtn.type='button';sftpBtn.className='button small icon-btn';sftpBtn.innerHTML=dockerIcon('sftp')+'<span>SFTP</span>';
+        sftpBtn.onclick=()=>window.openSftpForMachine(host,c.compose_dir,{singlePane:true});
+        act.append(sftpBtn);
+      }
+      const editBtn=document.createElement('button');
+      editBtn.type='button';editBtn.className='button small icon-btn';editBtn.dataset.tone='configure';editBtn.innerHTML=dockerIcon('edit')+'<span>'+vt('Sửa','Edit')+'</span>';
+      editBtn.onclick=()=>{
+        const composeNote=c.compose_dir?'<p><small>'+escapeHTML(vt('Thư mục Compose: ','Compose directory: '))+'<code>'+escapeHTML(c.compose_dir)+'</code></small></p>':'';
+        modal(vt('Sửa container','Edit container')+' · '+escapeHTML(c.Names),
+          '<p>'+escapeHTML($('#hosts').selectedOptions[0].textContent)+' · <code>'+escapeHTML(c.Image)+'</code></p>'
+          +'<label class="field">'+vt('Tên container','Container name')+'<input name="name" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}" value="'+escapeHTML(c.Names)+'"></label>'
+          +composeNote,
+          form=>submit('docker/container',{container:c.ID,operation:'rename',name:form.get('name').trim()}));
       };
-      row.lastElementChild.append(btn);
+      act.append(editBtn);
+      const delBtn=document.createElement('button');
+      delBtn.type='button';delBtn.className='button small icon-btn';delBtn.dataset.tone='remove';delBtn.innerHTML=dockerIcon('remove')+'<span>'+vt('Xóa','Delete')+'</span>';
+      delBtn.onclick=()=>modal(vt('Xóa container','Delete container')+' · '+escapeHTML(c.Names),
+        '<p>'+escapeHTML($('#hosts').selectedOptions[0].textContent)+' · <code>'+escapeHTML(c.Image)+'</code></p><p><small>'+escapeHTML(vt('Chạy docker rm -f để xóa container khỏi VPS.','Runs docker rm -f to remove this container from the server.'))+'</small></p>',
+        ()=>submit('docker/container',{container:c.ID,operation:'remove'}));
+      act.append(delBtn);
+      tbody.append(tr);
     }
-    body.append(row);
+    pager.innerHTML='<div class="actions"><label style="font-size:11px;display:inline-flex;align-items:center;gap:6px">'+vt('Hiển thị','Show')+' <select id="docker-ps" style="padding:3px 6px;border:1px solid var(--line);border-radius:6px">'+[10,25,50,100].map(n=>'<option value="'+n+'"'+(dPageSize===n?' selected':'')+'>'+n+'</option>').join('')+'</select></label><span>'+vt('Trang ','Page ')+dPage+'/'+totalPages+' ('+containers.length+' container)</span></div><div class="actions"><button type="button" class="button small" id="docker-prev"'+(dPage<=1?' disabled':'')+'>‹ '+vt('Trước','Prev')+'</button><button type="button" class="button small" id="docker-next"'+(dPage>=totalPages?' disabled':'')+'>'+vt('Sau','Next')+' ›</button></div>';
+    pager.querySelector('#docker-ps').onchange=e=>{dPageSize=Number(e.target.value);sessionStorage.setItem('vps-docker-ps',String(dPageSize));dPage=1;drawDockerPage();};
+    pager.querySelector('#docker-prev').onclick=()=>{if(dPage>1){dPage--;drawDockerPage();}};
+    pager.querySelector('#docker-next').onclick=()=>{if(dPage<totalPages){dPage++;drawDockerPage();}};
   }
+  drawDockerPage();
 }
 
 async function renderPortableStack(body,path,rev,guideHtml=''){

@@ -117,7 +117,7 @@ def status(machine, store, ident, call):
     hint = [machine["port"]] if machine.get("mode") == "ssh" else []
     data = call("fw-status", {"ssh_ports": hint})
     link, account = link_for(store, ident)
-    result = dict(data, accounts=[oci.public_account(a) for a in store.all("oci-accounts")], link=None, oci=None, oci_error="")
+    result = dict(data, host_blocks=bool(data.get("host_blocks")), accounts=[oci.public_account(a) for a in store.all("oci-accounts")], link=None, oci=None, oci_error="")
     if link and account:
         result["link"] = {"account_id": account["id"], "account": account["name"], "region": link.get("region", "")}
         if data["oracle"].get("detected"):
@@ -138,8 +138,8 @@ def run_change(machine, store, ident, params, call, emit):
         raise ValueError("Chọn ít nhất một lớp firewall.")
     hint = [machine["port"]] if machine.get("mode") == "ssh" else []
     info = call("fw-info", {"ssh_ports": hint})
-    if op == "enable":
-        return call("fw-ufw", {"op": "enable", "ssh_ports": info["ssh_ports"]})
+    if op in {"enable", "install"}:
+        return call("fw-ufw", {"op": op, "ssh_ports": info["ssh_ports"]})
     lo, hi = parse_range(params["port"])
     source = parse_source(params["source"])
     protocols = [p for p in ("tcp", "udp") if p in params["protocols"]]

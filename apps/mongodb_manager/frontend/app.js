@@ -116,7 +116,7 @@ async function api(path, options={}) {
     throw error;
   }
   const verb=(options.method||'GET').toUpperCase();
-  if(verb!=='GET'&&!path.startsWith('/auth/')&&path!=='/plans'&&path!=='/machines/connection-test'){statusCache.clear();queryCache.clear();window.zmUiCache?.del('mongo:');}
+  if(verb!=='GET'&&!path.startsWith('/auth/')&&path!=='/plans'&&path!=='/machines/connection-test'&&!/^\/profiles\/[^/]+\/documents$/.test(path)){statusCache.clear();queryCache.clear();window.zmUiCache?.del('mongo:');}
   return data;
 }
 function toast(message,error=false){const el=document.createElement('div');el.className='toast'+(error?' error':'');el.textContent=message;$('#toasts').append(el);setTimeout(()=>el.remove(),5500);}
@@ -2028,7 +2028,19 @@ async function enterWorkspace(auth){
   }else{
     await refreshState();await render();
   }
+  warmMongoDataTab();
   clearInterval(pollTimer);pollTimer=setInterval(poll,2500);
+}
+function warmMongoDataTab(){
+  const pid=profile()?.id;
+  if(demo||!pid)return;
+  const qKey=`${pid}:databases`;
+  const existing=queryCache.get(qKey)||window.zmUiCache?.getEntry('mongo:query:'+qKey);
+  if(existing&&Date.now()-existing.ts<=15000)return;
+  api(`/profiles/${pid}/query/databases`).then(data=>{
+    queryCache.set(qKey,{data,ts:Date.now()});
+    window.zmUiCache?.set('mongo:query:'+qKey,data);
+  }).catch(()=>{});
 }
 async function boot(){
   try{

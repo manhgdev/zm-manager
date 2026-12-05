@@ -443,6 +443,10 @@ def test_deploy_api_upload_create_orchestration_and_secrets(tmp_path, monkeypatc
             return {"text": "listening on 3000"}
         if action == "deploy-remove":
             return {"removed": params["service_name"]}
+        if action == "fw-info":
+            return {"ufw_installed": True, "ufw": {"installed": True, "active": True, "rules": []}, "ssh_ports": [22], "oracle": {"detected": False}, "host_blocks": False, "host_open_ports": []}
+        if action in {"fw-ufw", "fw-host"}:
+            return {"results": [{"layer": "ufw", "proto": "tcp", "status": "created", "detail": "ok"}]}
         raise AssertionError(action)
 
     monkeypatch.setattr(module, "worker", fake_worker)
@@ -733,6 +737,10 @@ def test_multilang_auto_detection_and_catalog_api(tmp_path, monkeypatch):
             return {"sites": [], "php_sockets": []}
         if action == "deploy-status":
             return {"statuses": {}}
+        if action == "fw-info":
+            return {"ufw_installed": True, "ufw": {"installed": True, "active": True, "rules": []}, "ssh_ports": [22], "oracle": {"detected": False}, "host_blocks": False, "host_open_ports": []}
+        if action in {"fw-ufw", "fw-host"}:
+            return {"results": [{"layer": "ufw", "proto": "tcp", "status": "created", "detail": "ok"}]}
         return {"ok": True}
 
     monkeypatch.setattr(module, "worker", fake_worker)
@@ -1223,6 +1231,11 @@ def test_all_15_project_types_api_nginx_and_ufw(tmp_path, monkeypatch):
             return {"websites": [w["domain"] for w in params.get("websites") or []]}
         if action == "deploy-status":
             return {"statuses": {}}
+        if action == "fw-info":
+            return {"ufw_installed": True, "ufw": {"installed": True, "active": True, "rules": []}, "ssh_ports": [22], "oracle": {"detected": False}, "host_blocks": False, "host_open_ports": []}
+        if action in {"fw-ufw", "fw-host"}:
+            fw_changes.append({"port": params["port"], "op": params["op"]})
+            return {"results": [{"layer": "ufw", "proto": "tcp", "status": "created", "detail": "ok"}]}
         return {"ok": True}
 
     def fake_fw_run_change(machine, store, ident, req, fw_cb, emit):
@@ -1295,7 +1308,7 @@ def test_all_15_project_types_api_nginx_and_ufw(tmp_path, monkeypatch):
         assert php_site["kind"] == "PHP"
         assert php_site["backend"] == "unix:/run/php/php8.3-fpm.sock"
         # Verify open_firewall fired for PM2 & Systemd even when public_port=False
-        opened_ports = sorted(c["port"] for c in fw_changes)
+        opened_ports = sorted(c["port"] for c in fw_changes if c["port"] not in {"80", "443"})
         assert opened_ports == ["3000", "8080"]
 
 

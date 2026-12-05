@@ -306,7 +306,70 @@ def parse_env_example(path: Path) -> list[str]:
     return keys[:80]
 
 
+def _enrich_db_and_storage(target_dir: Path, suggestion: dict) -> dict:
+    """Detect database drivers/ORMs, SQLite files, suggested volumes, and migration commands."""
+    detected_dbs: list[str] = []
+    suggested_volumes: list[str] = []
+    suggested_migrate = ""
+
+    def add_db(kind: str) -> None:
+        if kind not in detected_dbs:
+            detected_dbs.append(kind)
+
+    pkg_text = (target_dir / "package.json").read_text(errors="replace").lower() if (target_dir / "package.json").is_file() else ""
+    req_text = ""
+    for rf in ("requirements.txt", "requirements-web.txt", "pyproject.toml"):
+        if (target_dir / rf).is_file():
+            req_text += "\n" + (target_dir / rf).read_text(errors="replace").lower()
+    prisma_file = target_dir / "prisma" / "schema.prisma"
+    prisma_text = prisma_file.read_text(errors="replace").lower() if prisma_file.is_file() else ""
+    combined = pkg_text + "\n" + req_text + "\n" + prisma_text
+
+    if any(k in combined for k in ('"pg"', '"postgres"', '"@vercel/postgres"', "psycopg2", "psycopg", "asyncpg", 'provider = "postgresql"')):
+        add_db("postgres")
+    if any(k in combined for k in ('"mysql2"', '"mysql"', "pymysql", "aiomysql", "mysqlclient", 'provider = "mysql"')):
+        add_db("mysql")
+    if any(k in combined for k in ('"mongoose"', '"mongodb"', "pymongo", "motor", 'provider = "mongodb"')):
+        add_db("mongo")
+    if any(k in combined for k in ('"redis"', '"ioredis"', '"@upstash/redis"', '"bullmq"', "redis")):
+        add_db("redis")
+    has_sqlite_file = any(
+        any(p.glob(ext))
+        for p in (target_dir, target_dir / "data", target_dir / "prisma")
+        if p.is_dir()
+        for ext in ("*.db", "*.sqlite", "*.sqlite3")
+    )
+    if has_sqlite_file or any(k in combined for k in ('"better-sqlite3"', '"sqlite3"', "aiosqlite", 'provider = "sqlite"')):
+        add_db("sqlite")
+
+    if prisma_file.is_file() or '"prisma"' in pkg_text:
+        suggested_migrate = "npx prisma migrate deploy"
+    elif (target_dir / "alembic.ini").is_file():
+        suggested_migrate = ".venv/bin/alembic upgrade head" if (target_dir / ".venv").is_dir() else "alembic upgrade head"
+    elif (target_dir / "manage.py").is_file():
+        suggested_migrate = ".venv/bin/python manage.py migrate --noinput"
+    elif (target_dir / "artisan").is_file():
+        suggested_migrate = "php artisan migrate --force"
+
+    if "sqlite" in detected_dbs or (target_dir / "data").is_dir():
+        suggested_volumes.append("data:/app/data")
+    if prisma_file.is_file() and "sqlite" in detected_dbs:
+        suggested_volumes.append("prisma:/app/prisma")
+    if (target_dir / "uploads").is_dir():
+        suggested_volumes.append("uploads:/app/uploads")
+
+    suggestion["detected_dbs"] = detected_dbs
+    suggestion["suggested_volumes"] = suggested_volumes
+    suggestion["suggested_migrate_cmd"] = suggested_migrate
+    return suggestion
+
+
 def detect_from_files(target_dir: Path) -> dict:
+    """Analyze a directory and infer project preset, package manager, commands, runtime, and DB/storage hints."""
+    return _enrich_db_and_storage(target_dir, _detect_base_from_files(target_dir))
+
+
+def _detect_base_from_files(target_dir: Path) -> dict:
     """Analyze a directory and infer project preset, package manager, commands, and runtime."""
     compose_candidates = [name for name in ("compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml") if (target_dir / name).is_file()]
     dockerfiles = [name for name in ("Dockerfile", "dockerfile") if (target_dir / name).is_file()]
@@ -1540,6 +1603,24 @@ def start_runtime(p: dict, target_dir: Path, run_user: str, secrets: list[str]) 
             "--restart", "unless-stopped",
             "-p", f"{bind_ip}:{port}:{container_port}",
         ]
+        nets = run_root(["docker", "--host", "unix:///var/run/docker.sock", "network", "ls", "--format", "{{.Name}}"], timeout=15, check=False).stdout.splitlines()
+        if "zm-net" in nets:
+            run_args += ["--network", "zm-net"]
+        for spec in p.get("volumes") or []:
+            raw = str(spec or "").strip()
+            if ":" not in raw:
+                continue
+            host_part, cont_part = raw.split(":", 1)
+            host_part, cont_part = host_part.strip(), cont_part.strip()
+            if not cont_part.startswith("/") or ".." in Path(cont_part).parts:
+                raise ValueError(f"Đường dẫn container volume không hợp lệ: '{cont_part}'.")
+            if host_part.startswith("/"):
+                hpath = validate_target_dir(host_part)
+            else:
+                rel = validate_relative_path(host_part, "data")
+                hpath = Path("/var/lib/zm-volumes") / service_name / rel
+            hpath.mkdir(parents=True, exist_ok=True)
+            run_args += ["-v", f"{hpath}:{cont_part}"]
         if (target_dir / ".env").is_file():
             run_args += ["--env-file", str(target_dir / ".env")]
         run_args.append(f"{service_name}:latest")
@@ -1577,6 +1658,29 @@ def deploy_run(p: dict) -> dict:
         emit(f"Đang build: {build_cmd}")
         user_env_cmd(run_user, build_cmd, cwd=target_dir, timeout=1200, stream=True, extra_env=extra_build_env, secrets=secrets)
 
+    migrate_cmd = (p.get("migrate_cmd") or "").strip()
+    if migrate_cmd:
+        for chk in p.get("linked_db_checks") or []:
+            cname, eng = chk.get("container_name") or "", chk.get("engine") or ""
+            if cname and eng:
+                emit(f"Đợi database {cname} sẵn sàng…")
+                deadline = time.time() + 30
+                while time.time() < deadline:
+                    if eng == "postgres":
+                        pr = run_root(["docker", "--host", "unix:///var/run/docker.sock", "exec", cname, "pg_isready", "-U", chk.get("username") or "postgres"], timeout=10, check=False)
+                    elif eng in {"mysql", "mariadb"}:
+                        bin_name = "mariadb-admin" if eng == "mariadb" else "mysqladmin"
+                        pr = run_root(["docker", "--host", "unix:///var/run/docker.sock", "exec", cname, bin_name, "ping", "-h", "127.0.0.1", "--silent"], timeout=10, check=False)
+                    elif eng == "redis":
+                        pr = run_root(["docker", "--host", "unix:///var/run/docker.sock", "exec", cname, "redis-cli", "ping"], timeout=10, check=False)
+                    else:
+                        break
+                    if pr.returncode == 0:
+                        break
+                    time.sleep(1.2)
+        emit(f"Chạy migration: {migrate_cmd}")
+        user_env_cmd(run_user, migrate_cmd, cwd=target_dir, timeout=600, stream=True, extra_env=extra_build_env, secrets=secrets)
+
     runtime = p.get("runtime_mode") or "none"
     if runtime != "none" and not p.get("_no_defer") and is_manager_install(target_dir):
         # Restarting the Manager here would kill the job that is running this worker.
@@ -1584,6 +1688,38 @@ def deploy_run(p: dict) -> dict:
         rt_meta = {"runtime": runtime, "service_name": p.get("service_name") or "", "deferred_runtime": True}
     else:
         rt_meta = start_runtime(p, target_dir, run_user, secrets)
+        hc_path = (p.get("healthcheck_path") or "").strip()
+        if hc_path and runtime != "none":
+            if not hc_path.startswith("/"):
+                hc_path = "/" + hc_path
+            hc_port = int(p.get("port") or 3000)
+            hc_url = f"http://127.0.0.1:{hc_port}{hc_path}"
+            emit(f"Kiểm tra healthcheck {hc_url}…")
+            import urllib.request
+            import urllib.error
+            deadline = time.time() + 25
+            hc_ok = False
+            last_err = ""
+            while time.time() < deadline:
+                try:
+                    req = urllib.request.Request(hc_url, method="GET")
+                    with urllib.request.urlopen(req, timeout=3) as resp:
+                        if resp.status < 500:
+                            emit(f"Healthcheck OK (HTTP {resp.status}).")
+                            hc_ok = True
+                            break
+                        last_err = f"HTTP {resp.status}"
+                except urllib.error.HTTPError as exc:
+                    if exc.code < 500:
+                        emit(f"Healthcheck OK (HTTP {exc.code}).")
+                        hc_ok = True
+                        break
+                    last_err = f"HTTP {exc.code}"
+                except Exception as exc:
+                    last_err = str(exc)
+                time.sleep(1.2)
+            if not hc_ok:
+                raise RuntimeError(f"Healthcheck {hc_url} thất bại sau 25s ({last_err}).")
     return {
         "target_dir": str(target_dir),
         "run_user": run_user,
@@ -2523,6 +2659,35 @@ def _scan_docker_standalone_containers() -> list[dict]:
     return rows
 
 
+def _scan_compose_container_map() -> dict[str, dict]:
+    if not shutil.which("docker"):
+        return {}
+    proc = run_root(["docker", "--host", "unix:///var/run/docker.sock", "ps", "--all", "--format", "{{json .}}"], timeout=15, check=False)
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return {}
+    by_project: dict[str, dict] = {}
+    for line in (proc.stdout or "").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        labels = row.get("Labels") or ""
+        proj_m = re.search(r"(?:^|,)com\.docker\.compose\.project=([^,]+)", labels)
+        if not proj_m:
+            continue
+        proj = proj_m.group(1).strip()
+        entry = by_project.setdefault(proj, {"containers": [], "ports": []})
+        cname = (row.get("Names") or "").split(",")[0].strip()
+        if cname:
+            entry["containers"].append(cname)
+        pm = re.search(r":(\d+)->\d+/", row.get("Ports") or "")
+        if pm:
+            pnum = int(pm.group(1))
+            if pnum not in entry["ports"]:
+                entry["ports"].append(pnum)
+    return by_project
+
+
 def _scan_custom_systemd_units(existing_names: set[str], pid_port_map: dict[int, int]) -> tuple[list[dict], set[int]]:
     unit_dir = Path("/etc/systemd/system")
     if not unit_dir.is_dir():
@@ -2684,7 +2849,9 @@ def deploy_discover(p: dict) -> dict:
         discovered.append(item)
 
     # 2. Docker Compose projects
-    for cfg_path, cp in _scan_compose_projects().items():
+    compose_projects = _scan_compose_projects()
+    compose_containers = _scan_compose_container_map() if compose_projects else {}
+    for cfg_path, cp in compose_projects.items():
         norm_cfg = posixpath.normpath(cfg_path)
         if norm_cfg in existing_compose:
             continue
@@ -2696,6 +2863,13 @@ def deploy_discover(p: dict) -> dict:
             continue
         low_st = (cp.get("status") or "").lower()
         claimed_dirs.add(tdir)
+        cinfo = compose_containers.get(cp.get("name") or "") or compose_containers.get(proj_name) or {}
+        cnames = cinfo.get("containers") or []
+        cports = cinfo.get("ports") or []
+        real_port = cports[0] if cports else 3000
+        if cports:
+            claimed_ports.update(cports)
+        detail = f"Compose · {cp.get('status') or 'unknown'}" + (f" · {', '.join(cnames)}" if cnames else "")
         item = {
             "discovery_id": f"compose:{norm_cfg}",
             "discovery_source": "docker_compose",
@@ -2711,16 +2885,17 @@ def deploy_discover(p: dict) -> dict:
             "build_cmd": "",
             "start_cmd": "",
             "output_dir": ".",
-            "port": 3000,
+            "port": int(real_port),
             "run_user": "root",
             "nginx_domain": "",
             "nginx_names": [],
             "live": {
                 "state": "running" if "running" in low_st or "up" in low_st else "stopped",
-                "detail": f"Compose · {cp.get('status') or 'unknown'}",
-                "port_listening": False,
+                "detail": detail,
+                "port_listening": bool(cports),
             },
         }
+        attach_domain(item)
         discovered.append(item)
 
     # 3. Standalone Docker containers

@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 from typing import Literal
 from .hostname_worker import valid_hostname
-from . import deploy_service, deploy_transfer, deploy_worker, firewall_service, oci_firewall, sftp_service, stack_transfer
+from . import db_service, deploy_service, deploy_transfer, deploy_worker, firewall_service, oci_firewall, sftp_service, stack_transfer
 from .terminal import run_terminal_session
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
@@ -112,6 +112,8 @@ def worker(machine, action, params, emit):
         return run_worker(machine,ROOT/"backend/firewall_worker.py",{"action":action,"params":params},True,emit)
     if action.startswith("docker-"):
         return run_worker(machine,ROOT/"backend/docker_worker.py",{"action":action,"params":params},True,emit)
+    if action.startswith("db-"):
+        return run_worker(machine, ROOT / "backend/db_worker.py", {"action": action, "params": params}, True, emit)
     if action.startswith("stack-"):
         import getpass
         params = dict(params, login_user=machine["user"] if machine["mode"] == "ssh" else getpass.getuser())
@@ -163,7 +165,7 @@ class GitOperation(BaseModel):
 
 
 class FirewallChange(BaseModel):
-    op: Literal["open", "close", "enable"] = "open"
+    op: Literal["open", "close", "enable", "install"] = "open"
     port: str = Field(default="", max_length=20)
     protocols: list[Literal["tcp", "udp"]] = Field(default_factory=lambda: ["tcp"], max_length=2)
     source: str = Field(default="", max_length=64)
@@ -879,6 +881,10 @@ def register(app):
         dockerfile_path: str = Field(default="Dockerfile", max_length=256)
         compose_file: str = Field(default="compose.yaml", max_length=256)
         docker_pull: bool = False
+        volumes: list[str] = Field(default_factory=list, max_length=20)
+        migrate_cmd: str = Field(default="", max_length=1000)
+        linked_dbs: list[str] = Field(default_factory=list, max_length=10)
+        healthcheck_path: str = Field(default="", max_length=256)
         port: int = Field(default=3000, ge=1, le=65535)
         container_port: int = Field(default=3000, ge=1, le=65535)
         public_port: bool = False
@@ -913,6 +919,111 @@ def register(app):
     class DeployRemoveBody(BaseModel):
         delete_files: bool = False
         force: bool = False
+
+    class DatabaseCreateBody(BaseModel):
+        name: str = Field(min_length=1, max_length=60)
+        engine: Literal["postgres", "mysql", "mariadb", "redis", "mongo"] = "postgres"
+        username: str = Field(default="", max_length=64)
+        password: str = Field(default="", max_length=128)
+        db_name: str = Field(default="", max_length=64)
+        host_port: int | None = Field(default=None, ge=1024, le=65535)
+        public_port: bool = False
+
+    class DatabaseControlBody(BaseModel):
+        operation: Literal["start", "stop", "restart", "backup"]
+
+    @app.get("/api/vps/machines/{ident}/databases")
+    def list_databases(ident: str):
+        machine = record("machines", ident)
+        recs = [d for d in app.state.store.all("vps-databases") if d.get("machine_id") == ident]
+        live_map = {}
+        docker_ready = False
+        status_error = ""
+        try:
+            res = worker(machine, "db-status", {}, lambda _: None)
+            docker_ready = bool(res.get("docker_ready"))
+            live_map = res.get("containers") or {}
+            status_error = res.get("error") or ""
+        except (OSError, ValueError, RuntimeError) as exc:
+            status_error = str(exc)
+        items = [
+            db_service.public_database(r, live_map.get(r["container_name"]), lambda s: s)
+            for r in recs
+        ]
+        return {"databases": items, "docker_ready": docker_ready, "error": status_error}
+
+    @app.post("/api/vps/machines/{ident}/databases", status_code=202)
+    def create_database(ident: str, body: DatabaseCreateBody):
+        machine = record("machines", ident)
+        try:
+            saved, password = db_service.create_database_record(app.state.store, ident, body.model_dump(), lambda s: s)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        spec = db_service.ENGINE_SPECS[saved["engine"]]
+        params = {
+            "db_id": saved["id"],
+            "engine": saved["engine"],
+            "image": saved["image"],
+            "container_name": saved["container_name"],
+            "host_port": saved["host_port"],
+            "internal_port": saved["internal_port"],
+            "container_data_dir": spec["data_dir"],
+            "public_port": saved["public_port"],
+            "username": saved["username"],
+            "password": password,
+            "db_name": saved["db_name"],
+            "env": db_service.container_env(saved["engine"], saved["username"], password, saved["db_name"]),
+        }
+        return queue_job(ident, "db-create", params, machine)
+
+    @app.get("/api/vps/machines/{ident}/databases/{db_id}/logs")
+    def database_logs(ident: str, db_id: str):
+        machine = record("machines", ident)
+        rec = record("vps-databases", db_id)
+        if rec.get("machine_id") != ident:
+            raise HTTPException(404, "Không tìm thấy database trên VPS này.")
+        try:
+            return worker(machine, "db-control", {"container_name": rec["container_name"], "operation": "logs"}, lambda _: None)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @app.post("/api/vps/machines/{ident}/databases/{db_id}/control", status_code=202)
+    def control_database(ident: str, db_id: str, body: DatabaseControlBody):
+        machine = record("machines", ident)
+        rec = record("vps-databases", db_id)
+        if rec.get("machine_id") != ident:
+            raise HTTPException(404, "Không tìm thấy database trên VPS này.")
+        return queue_job(
+            ident,
+            "db-control",
+            {
+                "container_name": rec["container_name"],
+                "operation": body.operation,
+                "engine": rec["engine"],
+                "username": rec.get("username") or "",
+                "password": rec.get("password_enc") or "",
+                "db_name": rec.get("db_name") or "",
+            },
+            machine,
+        )
+
+    @app.delete("/api/vps/machines/{ident}/databases/{db_id}", status_code=202)
+    def delete_database(ident: str, db_id: str, delete_data: bool = False):
+        machine = record("machines", ident)
+        rec = record("vps-databases", db_id)
+        if rec.get("machine_id") != ident:
+            raise HTTPException(404, "Không tìm thấy database trên VPS này.")
+        return queue_job(
+            ident,
+            "db-control",
+            {
+                "db_id": db_id,
+                "container_name": rec["container_name"],
+                "operation": "remove",
+                "delete_data": bool(delete_data),
+            },
+            machine,
+        )
 
     @app.post("/api/vps/deploy/uploads")
     async def deploy_upload_archive(
@@ -1255,6 +1366,7 @@ def register(app):
         labels={"hostname":"Đổi hostname","docker-deploy":"Docker Compose",
                 "stack-export":"Đóng gói Portable Stack","stack-deploy":"Triển khai Portable Stack",
                 "deploy-run":"Deploy ứng dụng","deploy-control":"Điều khiển ứng dụng","deploy-remove":"Gỡ ứng dụng",
+                "db-create":"Tạo Database","db-control":"Quản lý Database",
                 "maintain":"Bảo trì gói hệ thống","install":"Cài phần mềm","uninstall":"Gỡ phần mềm","native-install":"Cài phần mềm","service-control":"Quản lý dịch vụ","password":"Đặt mật khẩu Linux","firewall":"Firewall","cloudflare-token":"Token Cloudflare"}
         labels.update({"git-"+k:v for k,v in GIT_ACTIONS.items()})
         if action=="docker-container":
@@ -1380,6 +1492,23 @@ def register(app):
                             emit(f"Đang đẩy gói mã nguồn {local_archive.name} lên VPS…")
                             stack_transfer.transfer_bundle(machine, "put", local_archive, remote_tmp)
                             app_cfg["remote_archive"] = remote_tmp
+                        if app_cfg.get("linked_dbs"):
+                            db_recs = []
+                            for did in app_cfg["linked_dbs"]:
+                                try:
+                                    drec = store.get("vps-databases", did)
+                                    if drec.get("machine_id") == ident:
+                                        db_recs.append(drec)
+                                except KeyError:
+                                    pass
+                            if db_recs:
+                                for_docker = app_cfg.get("runtime_mode") == "dockerfile"
+                                injected_env, _ = db_service.inject_db_env(app_cfg.get("env_content") or "", db_recs, lambda s: s, for_docker=for_docker)
+                                app_cfg["env_content"] = injected_env
+                                app_cfg["linked_db_checks"] = [
+                                    {"container_name": d["container_name"], "engine": d["engine"], "username": d.get("username") or ""}
+                                    for d in db_recs
+                                ]
                         res = worker(machine, "deploy-run", app_cfg, emit)
                         if app_cfg.get("nginx_domain"):
                             domain = app_cfg["nginx_domain"]
@@ -1474,6 +1603,11 @@ def register(app):
                     params = dict(body if isinstance(body, dict) else body.model_dump())
                     result = worker(machine, "deploy-remove", params, emit)
                     store.delete("vps-apps", params["app_id"])
+                elif action == "db-control":
+                    payload = dict(body if isinstance(body, dict) else body.model_dump())
+                    result = worker(machine, "db-control", payload, emit)
+                    if payload.get("operation") == "remove" and payload.get("db_id"):
+                        store.delete("vps-databases", payload["db_id"])
                 else:
                     payload = body if isinstance(body, dict) else body.model_dump()
                     result = worker(machine, action, payload, emit)

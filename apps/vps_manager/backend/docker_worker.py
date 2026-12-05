@@ -55,7 +55,18 @@ def execute(action, p):
         state["active"] = True
         for line in output.splitlines():
             row = json.loads(line)
-            state["containers"].append({k:row.get(k,"") for k in ("ID","Names","Image","State","Status","Ports")})
+            item = {k: row.get(k, "") for k in ("ID", "Names", "Image", "State", "Status", "Ports")}
+            compose_dir = ""
+            for part in (row.get("Labels") or "").split(","):
+                if part.startswith("com.docker.compose.project.working_dir="):
+                    compose_dir = part.split("=", 1)[1].strip()
+                    break
+                if not compose_dir and part.startswith("com.docker.compose.project.config_files="):
+                    cfg = part.split("=", 1)[1].split(";")[0].strip()
+                    if cfg.startswith("/"):
+                        compose_dir = str(Path(cfg).parent)
+            item["compose_dir"] = compose_dir
+            state["containers"].append(item)
         return state
     if action in {"docker-logs","docker-container"}:
         ident = p["container"]
@@ -64,8 +75,19 @@ def execute(action, p):
         if action == "docker-logs":
             return {"text":cli(["logs","--tail","200","--timestamps",ident],logs=True)[-65536:]}
         operation=p["operation"]
-        if operation not in {"start","stop","restart"}:
+        if operation not in {"start","stop","restart","rename","remove"}:
             raise ValueError("Thao tác container không hợp lệ.")
+        if operation=="rename":
+            new_name=(p.get("name") or "").strip()
+            if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}",new_name):
+                raise ValueError("Tên container không hợp lệ (chỉ gồm chữ, số, ., _, -).")
+            emit("rename · "+ident[:12]+" -> "+new_name)
+            cli(["rename",ident,new_name],60)
+            return {"name":new_name}
+        if operation=="remove":
+            emit("rm -f · "+ident[:12])
+            cli(["rm","-f",ident],120)
+            return {"removed":True}
         emit(operation+" · "+ident[:12])
         cli([operation,ident],120)
         return {"state":cli(["inspect","--format","{{.State.Status}}",ident])}

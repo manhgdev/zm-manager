@@ -87,6 +87,13 @@ async function previewVps(path,data,method='GET'){
           suggestion:{project_type:'node_ssr',package_manager:'pnpm',runtime_mode:'pm2',install_cmd:'pnpm install',build_cmd:'pnpm run build',start_cmd:'pnpm run start',output_dir:'.',port:3000,nginx_kind:'proxy',framework:'Next.js SSR',has_dockerfile:true,has_compose:false,env_example_keys:['NODE_ENV','PORT','MONGODB_URI']}
         };
       }
+      case machine+'/databases':return {
+        docker_ready:true,error:'',
+        databases:[
+          {id:'demo-pg',machine_id:'demo',name:'billing-postgres',engine:'postgres',label:'PostgreSQL 16',image:'postgres:16-alpine',container_name:'zm-db-billing-postgres',host_port:5432,internal_port:5432,public_port:false,username:'postgres',db_name:'billing',data_dir:'/var/lib/zm-databases/billing-postgres/data',env_var:'DATABASE_URL',host_url:'postgresql://postgres:demo@127.0.0.1:5432/billing',docker_url:'postgresql://postgres:demo@zm-db-billing-postgres:5432/billing',live:{state:'running',status:'Up 3 days (healthy)',size_bytes:14680064}},
+          {id:'demo-redis',machine_id:'demo',name:'cache-redis',engine:'redis',label:'Redis 7',image:'redis:7-alpine',container_name:'zm-db-cache-redis',host_port:6379,internal_port:6379,public_port:false,username:'',db_name:'0',data_dir:'/var/lib/zm-databases/cache-redis/data',env_var:'REDIS_URL',host_url:'redis://:demo@127.0.0.1:6379/0',docker_url:'redis://:demo@zm-db-cache-redis:6379/0',live:{state:'running',status:'Up 3 days (healthy)',size_bytes:1048576}}
+        ]
+      };
       case machine+'/deploy/discover':return {
         discovered:[
           {discovery_id:'pm2:manual-billing-api',discovery_source:'pm2',name:'manual-billing-api',service_name:'manual-billing-api',target_dir:'/opt/billing-api',source_type:'existing',project_type:'node_ssr',package_manager:'npm',runtime_mode:'pm2',install_cmd:'npm install',build_cmd:'',start_cmd:'',output_dir:'.',port:4100,run_user:'root',nginx_domain:'billing.example.test',nginx_names:[],live:{state:'running',detail:'PM2 (manual-billing-api) · online (restarts: 1)',port_listening:true}}

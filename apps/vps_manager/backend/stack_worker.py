@@ -326,6 +326,11 @@ def do_export(p):
                 tar.add(dump_file, arcname="mongodb/dump.archive.gz")
                 manifest["mongodb"] = {"included": True, "size": dump_file.stat().st_size}
 
+            if Path("/var/lib/zm-volumes").is_dir() and any(Path("/var/lib/zm-volumes").iterdir()):
+                emit("Đóng gói Persistent Volumes (/var/lib/zm-volumes)…")
+                add_dir_to_tar(tar, Path("/var/lib/zm-volumes"), "volumes")
+                manifest["zm_volumes"] = True
+
             manifest_file = tmp / "zm-stack-manifest.json"
             manifest_file.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
             tar.add(manifest_file, arcname="zm-stack-manifest.json")
@@ -473,6 +478,12 @@ def do_deploy(p):
                 cfg = dest_dir / (proj.get("config_name") or "compose.yaml")
                 run_cmd(["docker", "--host", "unix:///var/run/docker.sock", "compose", "-f", str(cfg), "up", "-d", "--build"], timeout=1200)
                 summary["compose"].append(name)
+
+        # 2b. Restore Persistent Volumes (/var/lib/zm-volumes)
+        if restore_apps and (tmp / "volumes").is_dir():
+            emit("Khôi phục Persistent Volumes -> /var/lib/zm-volumes…")
+            Path("/var/lib/zm-volumes").mkdir(parents=True, exist_ok=True)
+            shutil.copytree(tmp / "volumes", Path("/var/lib/zm-volumes"), dirs_exist_ok=True)
 
         # 3. Restore Nginx & SSL
         if restore_nginx and (manifest.get("nginx_sites") or []):

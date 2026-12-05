@@ -209,6 +209,24 @@ def normalize_app_fields(body_dict: dict, existing: dict | None, app_id: str, ma
     if ".env" not in preserve:
         preserve.insert(0, ".env")
 
+    volumes = []
+    for v_raw in body_dict.get("volumes") or []:
+        spec = str(v_raw or "").strip()
+        if ":" not in spec:
+            continue
+        hpart, cpart = spec.split(":", 1)
+        hpart, cpart = hpart.strip(), cpart.strip()
+        if not hpart or not cpart.startswith("/"):
+            continue
+        volumes.append(f"{hpart}:{cpart}")
+        if not hpart.startswith("/"):
+            rel_v = deploy_worker.validate_relative_path(hpart, "")
+            if rel_v and rel_v != "." and rel_v not in preserve:
+                preserve.append(rel_v)
+
+    linked_dbs = [str(d).strip() for d in (body_dict.get("linked_dbs") or []) if str(d).strip()][:10]
+    migrate_cmd = (body_dict.get("migrate_cmd") or "").strip()[:1000]
+
     return {
         "id": app_id,
         "machine_id": machine["id"],
@@ -235,6 +253,10 @@ def normalize_app_fields(body_dict: dict, existing: dict | None, app_id: str, ma
         "dockerfile_path": dockerfile_path,
         "compose_file": compose_file,
         "docker_pull": bool(body_dict.get("docker_pull", False)),
+        "volumes": volumes,
+        "migrate_cmd": migrate_cmd,
+        "linked_dbs": linked_dbs,
+        "healthcheck_path": (body_dict.get("healthcheck_path") or "").strip()[:256],
         "port": int(body_dict.get("port") or 3000),
         "container_port": int(body_dict.get("container_port") or body_dict.get("port") or 3000),
         "public_port": bool(body_dict.get("public_port", False)),

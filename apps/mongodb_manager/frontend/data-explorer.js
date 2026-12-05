@@ -110,13 +110,30 @@ async function openDataExplorer(database,position=null){
     ?{_id:i+1,username:'user_'+String(i+1).padStart(2,'0'),active:i%2===0,metadata:{tags:['demo'],sequence:i+1}}
     :{_id:i+1,event:i%2?'sign_in':'page_view',metadata:{source:'web',sequence:i+1}});
 
-  root.innerHTML=`<button class="text-button" data-back>← Databases</button><div class="loading">${uiText('Đang tải…')}</div>`;
-  root.querySelector('[data-back]').onclick=backToDatabases;
   let collections;
-  try{
-    collections=demo?['users','events'].map(name=>({name,indexes:[{name:'_id_',key:{_id:1}}]})):
-      await api('/profiles/'+pid+'/query/namespaces?database='+encodeURIComponent(database));
-  }catch(e){if(active())root.querySelector('.loading').outerHTML=errorBox(e.message);return;}
+  const nsKey=`ns:${pid}:${database}`;
+  const nsCached=demo?null:(typeof queryCache!=='undefined'&&queryCache.get(nsKey))||window.zmUiCache?.getEntry('mongo:'+nsKey);
+  if(nsCached){
+    collections=nsCached.data;
+    if(typeof queryCache!=='undefined')queryCache.set(nsKey,{data:collections,ts:nsCached.ts});
+    if(Date.now()-nsCached.ts>15000){
+      api('/profiles/'+pid+'/query/namespaces?database='+encodeURIComponent(database)).then(fresh=>{
+        if(typeof queryCache!=='undefined')queryCache.set(nsKey,{data:fresh,ts:Date.now()});
+        window.zmUiCache?.set('mongo:'+nsKey,fresh);
+      }).catch(()=>{});
+    }
+  }else{
+    root.innerHTML=`<button class="text-button" data-back>← Databases</button><div class="loading">${uiText('Đang tải…')}</div>`;
+    root.querySelector('[data-back]').onclick=backToDatabases;
+    try{
+      collections=demo?['users','events'].map(name=>({name,indexes:[{name:'_id_',key:{_id:1}}]})):
+        await api('/profiles/'+pid+'/query/namespaces?database='+encodeURIComponent(database));
+      if(!demo){
+        if(typeof queryCache!=='undefined')queryCache.set(nsKey,{data:collections,ts:Date.now()});
+        window.zmUiCache?.set('mongo:'+nsKey,collections);
+      }
+    }catch(e){if(active())root.querySelector('.loading').outerHTML=errorBox(e.message);return;}
+  }
   if(!active())return;
   root.innerHTML=`<div class="data-path"><button type="button" class="icon-button" data-panel aria-controls="collection-sidebar"></button><button class="text-button" data-back>Databases</button> / <strong>${esc(database)}</strong></div>
     <div class="data-layout"><aside id="collection-sidebar" class="data-sidebar"><h2>Collections <small>${collections.length}</small></h2>
@@ -372,7 +389,27 @@ async function openDataExplorer(database,position=null){
           const value=filter.field?JSON.parse(filter.value):null;
           const rows=demoRows().filter(d=>!filter.field||JSON.stringify(filter.field.split('.').reduce((o,k)=>o?.[k],d))===JSON.stringify(value));
           page={records:rows.slice(offset,offset+limit),more:rows.length>offset+limit};
-        }else page=await api('/profiles/'+pid+'/documents',{method:'POST',body:JSON.stringify({database,collection:c.name,offset,limit,...filter})});
+        }else{
+          const canCacheFirst=!filter.field&&!filter.value&&offset===0;
+          const docKey=`docs:${pid}:${database}:${c.name}:${limit}`;
+          const cachedDoc=canCacheFirst?((typeof queryCache!=='undefined'&&queryCache.get(docKey))||window.zmUiCache?.getEntry('mongo:'+docKey)):null;
+          if(cachedDoc){
+            page=cachedDoc.data;
+            if(typeof queryCache!=='undefined')queryCache.set(docKey,{data:page,ts:cachedDoc.ts});
+            if(Date.now()-cachedDoc.ts>15000){
+              api('/profiles/'+pid+'/documents',{method:'POST',body:JSON.stringify({database,collection:c.name,offset,limit,...filter})}).then(fresh=>{
+                if(typeof queryCache!=='undefined')queryCache.set(docKey,{data:fresh,ts:Date.now()});
+                window.zmUiCache?.set('mongo:'+docKey,fresh);
+              }).catch(()=>{});
+            }
+          }else{
+            page=await api('/profiles/'+pid+'/documents',{method:'POST',body:JSON.stringify({database,collection:c.name,offset,limit,...filter})});
+            if(canCacheFirst){
+              if(typeof queryCache!=='undefined')queryCache.set(docKey,{data:page,ts:Date.now()});
+              window.zmUiCache?.set('mongo:'+docKey,page);
+            }
+          }
+        }
         if(!active()||seq!==request)return;
         const rows=page.records;
         if(!rows.length&&!batches.length&&pageIndex>0){pageIndex--;return load();}

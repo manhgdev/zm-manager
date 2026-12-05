@@ -32,7 +32,7 @@ const fwStates={open:['Mở','Open','create'],restricted:['Giới hạn IP','Res
 const fwWarnings={
   oci_blocked:['Oracle Cloud đang chặn','Blocked by Oracle Cloud'],
   ufw_blocked:['UFW đang chặn','Blocked by UFW'],
-  local_only:['Chỉ nội bộ (127.0.0.1)','Local only (127.0.0.1)'],
+  local_only:['Only 127.0.0.1','Only 127.0.0.1'],
   blocked_elsewhere:['Ngoài chưa vào được (kiểm tra iptables/NAT)','External blocked (check iptables/NAT)']
 };
 const fwTag=(state)=>{if(!state)return '—';const t=fwStates[state];return '<span class="site-tag" data-tone="'+t[2]+'">'+escapeHTML(vt(t[0],t[1]))+'</span>';};
@@ -55,8 +55,9 @@ async function firewallPage(view,path,rev,force=false){
   fwRef.innerHTML=VPS_REFRESH_SVG+' '+escapeHTML(vt('Làm mới','Refresh'));
   heading.append(bulkOpen,bulkClose,mk('+ '+vt('Mở port','Open port'),'create',()=>fwOpenDialog(s,path),''),fwRef);
   if(oracle.detected)heading.append(mk(vt('Cấu hình Oracle Cloud','Oracle Cloud setup'),'configure',()=>ociDialog(s,path),''));
-  if(s.ufw.installed&&!s.ufw.active)heading.append(mk(vt('Bật UFW (giữ SSH)','Enable UFW (keep SSH)'),'warning',()=>modal('UFW','<p>'+escapeHTML(vt('Cho phép cổng SSH '+s.ssh_ports.join(', ')+'/tcp rồi bật UFW.','Allow SSH port '+s.ssh_ports.join(', ')+'/tcp, then enable UFW.'))+'</p>',()=>fwSubmit({op:'enable',layers:['ufw']},path)),''));
-  const ufwText=!s.ufw.installed?vt('UFW chưa cài','UFW not installed'):s.ufw.active?vt('UFW đang bật','UFW active'):vt('UFW đang tắt','UFW inactive');
+  if(!s.ufw.installed)heading.append(mk(vt('Cài & bật UFW (giữ SSH)','Install & enable UFW (keep SSH)'),'warning',()=>modal('UFW','<p>'+escapeHTML(vt('Cài đặt UFW, cho phép cổng SSH '+s.ssh_ports.join(', ')+'/tcp rồi bật UFW.','Install UFW, allow SSH port '+s.ssh_ports.join(', ')+'/tcp, then enable UFW.'))+'</p>',()=>fwSubmit({op:'install',layers:['ufw']},path)),''));
+  else if(!s.ufw.active)heading.append(mk(vt('Bật UFW (giữ SSH)','Enable UFW (keep SSH)'),'warning',()=>modal('UFW','<p>'+escapeHTML(vt('Cho phép cổng SSH '+s.ssh_ports.join(', ')+'/tcp rồi bật UFW.','Allow SSH port '+s.ssh_ports.join(', ')+'/tcp, then enable UFW.'))+'</p>',()=>fwSubmit({op:'enable',layers:['ufw']},path)),''));
+  const ufwText=!s.ufw.installed?(s.host_blocks?vt('UFW chưa cài (đang dùng iptables/firewalld)','UFW not installed (using iptables/firewalld)'):vt('Chưa cài firewall · Đang mở toàn bộ','No firewall installed · All ports open')):s.ufw.active?vt('UFW đang bật','UFW active'):vt('UFW đang tắt','UFW inactive');
   let oracleText='';
   if(oracle.detected)oracleText=' · Oracle Cloud · '+escapeHTML(oracle.region)+' · '+escapeHTML(oracle.shape)+' · '+(linked?escapeHTML(s.link.account):vt('chưa liên kết tài khoản','account not linked'));
   const notes=[];
@@ -152,10 +153,11 @@ async function firewallPage(view,path,rev,force=false){
   }
 }
 function fwLayerFields(s,layers){
-  const ociOk=!!(s.oci&&s.link);
+  const ociOk=!!(s.oci&&s.link),hostOk=s.ufw.installed||!!s.host_blocks;
   const hostLabel=s.ufw.installed?'Ubuntu UFW':vt('Firewall máy chủ (iptables / firewalld)','Host firewall (iptables / firewalld)');
+  const hostNote=hostOk?'':'<small>'+escapeHTML(vt('Chưa cài UFW và chưa có rule chặn trên iptables/firewalld (máy đang mở toàn bộ). Bấm “Cài & bật UFW (giữ SSH)” trên trang Firewall để quản lý đóng/mở port.','No UFW installed and no blocking rules on iptables/firewalld (all ports are open). Click “Install & enable UFW (keep SSH)” on the Firewall page to manage ports.'))+'</small>';
   const note=!s.oracle.detected?'':ociOk?'':'<small>'+escapeHTML(vt('Chưa liên kết tài khoản OCI: SSH không sửa được Security List. Đóng popup và làm theo hướng dẫn “Kết nối Oracle Cloud” trên trang Firewall.','No OCI account linked: SSH cannot change Security Lists. Close this popup and follow “Connect Oracle Cloud” on the Firewall page.'))+'</small>';
-  return '<fieldset><legend>'+vt('Áp dụng cho','Apply to')+'</legend><label><input type="checkbox" name="ufw" '+(layers.includes('ufw')?'checked':'')+'> '+escapeHTML(hostLabel)+'</label>'
+  return '<fieldset><legend>'+vt('Áp dụng cho','Apply to')+'</legend><label><input type="checkbox" name="ufw" '+(hostOk&&layers.includes('ufw')?'checked':'')+(hostOk?'':' disabled')+'> '+escapeHTML(hostLabel)+'</label>'+hostNote
    +(s.oracle.detected?' <label><input type="checkbox" name="oci" '+(ociOk&&layers.includes('oci')?'checked':'')+(ociOk?'':' disabled')+'> Oracle Cloud</label>'+note:'')+'</fieldset>';
 }
 function fwSelected(form){return ['ufw','oci'].filter(k=>form.get(k));}

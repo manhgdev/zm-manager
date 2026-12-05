@@ -472,14 +472,23 @@ function deployBadgeMeta(state) {
   return map[state] || map.unknown;
 }
 
+const deployTabs = new Map();
+
 async function deployPage(view, path, rev) {
+  const hostId = $('#hosts').value;
+  const activeTab = deployTabs.get(hostId) || sessionStorage.getItem('vps-deploy-tab:' + hostId) || 'apps';
   if (!vpsGetCache.has(path + '/apps')) {
     view.innerHTML = `<div class="loading"><span class="spinner"></span> ${escapeHTML(vt('Đang tải danh sách ứng dụng…', 'Loading deployed apps…'))}</div>`;
   }
-  const hostId = $('#hosts').value;
   let data = {apps: [], status_error: ''};
+  let dbData = {databases: [], docker_ready: false, error: ''};
   try {
-    data = await api(path + '/apps?refresh=true');
+    const [appsRes, dbRes] = await Promise.all([
+      api(path + '/apps?refresh=true'),
+      api(path + '/databases').catch(() => ({databases: [], docker_ready: false, error: ''})),
+    ]);
+    data = appsRes;
+    dbData = dbRes || dbData;
   } catch (err) {
     if (rev !== revision) return;
     view.innerHTML = `<article class="panel"><div class="panel-body"><p role="alert">${escapeHTML(err.message)}</p></div></article>`;
@@ -488,6 +497,7 @@ async function deployPage(view, path, rev) {
   if (rev !== revision) return;
 
   const apps = data.apps || [];
+  const databases = dbData.databases || [];
   let liveUsedPorts = Array.isArray(data.used_ports) ? data.used_ports : [];
   const buildUsedPortMap = (excludeAppId = '') => {
     const map = new Map();
@@ -543,7 +553,7 @@ async function deployPage(view, path, rev) {
   scanBtn.className = 'button';
   scanBtn.dataset.tone = 'configure';
   scanBtn.id = 'deploy-scan-btn';
-  scanBtn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/><path d="m16 16-1.9-1.9"/></svg> ' + escapeHTML(vt('Quét app chạy tay', 'Scan Manual Apps'));
+  scanBtn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/><path d="m16 16-1.9-1.9"/></svg> ' + escapeHTML(vt('Quét app', 'Scan Apps'));
 
   const addBtn = document.createElement('button');
   addBtn.type = 'button';
@@ -552,7 +562,57 @@ async function deployPage(view, path, rev) {
   addBtn.id = 'deploy-new-btn';
   addBtn.textContent = '+ ' + vt('Deploy Project mới', 'New Deployment');
   addBtn.onclick = () => openDeployModal();
-  $('#heading-actions').append(refreshBtn, scanBtn, addBtn);
+  const addDbBtn = document.createElement('button');
+  addDbBtn.type = 'button';
+  addDbBtn.className = 'button';
+  addDbBtn.dataset.tone = 'create';
+  addDbBtn.textContent = '+ ' + vt('Tạo Database', 'New Database');
+  addDbBtn.onclick = () => openCreateDbModal();
+  if (activeTab === 'databases') {
+    $('#heading-actions').append(refreshBtn, addDbBtn);
+  } else {
+    $('#heading-actions').append(refreshBtn, scanBtn, addBtn);
+  }
+
+  const subTabsHtml = `<div class="vps-sections" style="margin-bottom:12px">
+    <button type="button" data-dptab="apps" aria-pressed="${activeTab === 'apps'}">${vt('Ứng dụng', 'Apps')} (${apps.length})</button>
+    <button type="button" data-dptab="databases" aria-pressed="${activeTab === 'databases'}">Databases (${databases.length})</button>
+  </div>`;
+
+  function openCreateDbModal(presetEngine = 'postgres', onCreated = null) {
+    const engines = [
+      ['postgres', 'PostgreSQL 16 (5432)'],
+      ['mysql', 'MySQL 8.4 (3306)'],
+      ['mariadb', 'MariaDB 11 (3306)'],
+      ['redis', 'Redis 7 (6379)'],
+      ['mongo', 'MongoDB 7 (27017)'],
+    ];
+    modal(vt('Tạo Database trên VPS', 'Create Managed Database'), `
+      <div class="deploy-grid-2">
+        <label class="field">${vt('Tên Database', 'Database label')}<input name="name" required placeholder="app-db" value="app-db"></label>
+        <label class="field">Engine<select name="engine">${engines.map(([k, l]) => `<option value="${k}" ${k === presetEngine ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="field">${vt('Tên DB (Database name)', 'Database name')}<input name="db_name" placeholder="app" value="app"></label>
+        <label class="field">Username<input name="username" placeholder="postgres / app"></label>
+        <label class="field">${vt('Password (để trống = tự sinh mạnh)', 'Password (blank = auto-generate)')}<input name="password" type="password" autocomplete="new-password" placeholder="••••••••"></label>
+        <label class="field">${vt('Port trên host (để trống = tự chọn)', 'Host port (blank = auto)')}<input name="host_port" type="number" min="1024" max="65535" placeholder="5432"></label>
+      </div>
+      <div class="deploy-checks"><label><input type="checkbox" name="public_port"> ${vt('Mở công khai 0.0.0.0 (mặc định chỉ nghe 127.0.0.1 & zm-net)', 'Bind 0.0.0.0 publicly (default 127.0.0.1 & zm-net)')}</label></div>
+    `, async form => {
+      const payload = {
+        name: (form.get('name') || '').toString().trim(),
+        engine: form.get('engine'),
+        db_name: (form.get('db_name') || '').toString().trim(),
+        username: (form.get('username') || '').toString().trim(),
+        password: (form.get('password') || '').toString(),
+        host_port: form.get('host_port') ? Number(form.get('host_port')) : null,
+        public_port: form.get('public_port') === 'on',
+      };
+      const jobRes = await api(path + '/databases', payload);
+      if ($('dialog')?.open) $('dialog').close();
+      if (jobRes?.id) await trackJobBanner(jobRes.id);
+      if (typeof onCreated === 'function') await onCreated();
+    });
+  }
 
   const quickPresets = [
     {key: 'node_ssr', title: 'Node.js / Bun · PM2', sub: 'npm / bun / yarn / pnpm · Next, Nest, Express'},
@@ -610,17 +670,84 @@ async function deployPage(view, path, rev) {
     <section class="panel deploy-discover-panel" id="deploy-discover-panel" hidden style="margin-bottom:14px">
       <div class="panel-head">
         <div>
-          <h2 id="deploy-discover-title">${vt('Ứng dụng chạy bằng tay phát hiện trên VPS', 'Manually Run Apps Detected on VPS')}</h2>
+          <h2 id="deploy-discover-title">${vt('Ứng dụng phát hiện trên VPS', 'Apps Detected on VPS')}</h2>
           <p>${vt('Các tiến trình PM2, Docker, Systemd, Nginx hoặc cổng đang chạy chưa nằm trong danh sách quản lý.', 'PM2, Docker, Systemd, Nginx or listening processes not yet tracked in Deploy & Web Apps.')}</p>
         </div>
         <div class="deploy-discover-head-actions">
           <button type="button" class="button small" data-tone="create" id="deploy-import-all-btn"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg> ${vt('Nhận tất cả', 'Import All')}</button>
+          <button type="button" class="button small" id="deploy-discover-toggle" aria-expanded="true"></button>
         </div>
       </div>
       <div class="panel-body" id="deploy-discover-list"></div>
     </section>`;
 
+  if (activeTab === 'databases') {
+    const dbRowsHtml = databases.length
+      ? `<div class="table-wrap"><table><thead><tr><th>#</th><th>Database</th><th>${vt('Trạng thái', 'Status')}</th><th>${vt('Port / Dung lượng', 'Port / Size')}</th><th>${vt('Kết nối', 'Connection')}</th><th></th></tr></thead><tbody id="db-tbody"></tbody></table></div>`
+      : `<p class="stack-muted" style="margin:0">${escapeHTML(vt('Chưa có Managed Database nào trên VPS này. Bấm “+ Tạo Database” để khởi tạo PostgreSQL, MySQL, MariaDB, Redis hoặc MongoDB.', 'No Managed Databases on this VPS yet. Click “+ New Database” to create PostgreSQL, MySQL, MariaDB, Redis or MongoDB.'))}</p>`;
+    view.innerHTML = `${subTabsHtml}
+      ${dbData.error ? `<div class="callout error" style="margin-bottom:12px">${escapeHTML(dbData.error)}</div>` : ''}
+      <section class="panel"><div class="panel-head"><div><h2>Managed Databases</h2><p>${vt('Chạy trong container Docker cô lập trên network nội bộ zm-net, dữ liệu lưu bền vững tại /var/lib/zm-databases/.', 'Isolated Docker containers on internal zm-net with persistent storage in /var/lib/zm-databases/.')}</p></div></div><div class="panel-body">${dbRowsHtml}</div></section>`;
+    for (const tb of view.querySelectorAll('[data-dptab]')) {
+      tb.onclick = () => {deployTabs.set(hostId, tb.dataset.dptab); sessionStorage.setItem('vps-deploy-tab:' + hostId, tb.dataset.dptab); render();};
+    }
+    const dbTbody = view.querySelector('#db-tbody');
+    if (dbTbody) {
+      const fmtSz = b => !b ? '0 B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
+      for (const [idx, db] of databases.entries()) {
+        const running = db.live?.state === 'running';
+        const tone = running ? 'create' : db.live?.state === 'exited' ? 'remove' : 'warning';
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td class="row-number">${idx + 1}</td>
+          <td><strong>${escapeHTML(db.name)}</strong><small class="deploy-detail-line">${escapeHTML(db.label)} · <code>${escapeHTML(db.container_name)}</code></small></td>
+          <td><span class="site-tag" data-tone="${tone}">${escapeHTML(db.live?.status || db.live?.state || '—')}</span></td>
+          <td><code>${db.public_port ? '0.0.0.0' : '127.0.0.1'}:${db.host_port}</code><small class="deploy-detail-line">${escapeHTML(fmtSz(db.live?.size_bytes || 0))}</small></td>
+          <td><div class="button-row"><button type="button" class="button small" data-tone="info" data-copy-host>${vt('Copy Host URI', 'Copy Host URI')}</button><button type="button" class="button small" data-tone="configure" data-copy-docker>${vt('Copy Docker URI', 'Copy Docker URI')}</button></div></td>
+          <td><div class="button-row">
+            ${running
+              ? `<button type="button" class="button small" data-tone="remove" data-dbop="stop">Stop</button><button type="button" class="button small" data-tone="warning" data-dbop="restart">Restart</button>`
+              : `<button type="button" class="button small" data-tone="create" data-dbop="start">Start</button>`}
+            <button type="button" class="button small" data-tone="info" data-dbop="logs">Log</button>
+            <button type="button" class="button small" data-tone="create" data-dbop="backup">Backup</button>
+            <button type="button" class="button small" data-db-sftp>SFTP</button>
+            <button type="button" class="button small" data-tone="remove" data-db-del>${vt('Xóa', 'Delete')}</button>
+          </div></td>`;
+        tr.querySelector('[data-copy-host]').onclick = () => navigator.clipboard?.writeText(db.host_url);
+        tr.querySelector('[data-copy-docker]').onclick = () => navigator.clipboard?.writeText(db.docker_url);
+        tr.querySelector('[data-db-sftp]').onclick = () => window.openSftpForMachine?.(hostId, db.data_dir, {singlePane: true});
+        for (const opBtn of tr.querySelectorAll('[data-dbop]')) {
+          const op = opBtn.dataset.dbop;
+          opBtn.onclick = async () => {
+            if (op === 'logs') {
+              opBtn.disabled = true;
+              try {
+                const res = await api(`${path}/databases/${encodeURIComponent(db.id)}/logs`);
+                modal(`Log · ${escapeHTML(db.name)}`, `<pre>${escapeHTML(res.text || vt('Chưa có log.', 'No logs yet.'))}</pre>`, async () => {});
+              } finally {opBtn.disabled = false;}
+              return;
+            }
+            const job = await api(`${path}/databases/${encodeURIComponent(db.id)}/control`, {operation: op});
+            if (job?.id) return trackJobBanner(job.id);
+          };
+        }
+        tr.querySelector('[data-db-del]').onclick = () => {
+          modal(vt('Xóa Database', 'Delete Database') + ' · ' + escapeHTML(db.name),
+            `<p><code>${escapeHTML(db.container_name)}</code></p><label><input type="checkbox" name="delete_data"> ${vt('Xóa luôn thư mục dữ liệu trên VPS (không thể hoàn tác)', 'Also delete data directory on VPS (irreversible)')}</label>`,
+            async form => {
+              const delData = form.get('delete_data') === 'on';
+              const job = await api(`${path}/databases/${encodeURIComponent(db.id)}?delete_data=${delData}`, undefined, 'DELETE');
+              if ($('dialog')?.open) $('dialog').close();
+              if (job?.id) return trackJobBanner(job.id);
+            });
+        };
+        dbTbody.append(tr);
+      }
+    }
+    return;
+  }
+
   view.innerHTML = `
+    ${subTabsHtml}
     <div class="deploy-summary-grid">
       <div class="vps-box deploy-stat"><span>${vt('Tổng dự án trên VPS', 'Total apps on VPS')}</span><strong>${apps.length}</strong></div>
       <div class="vps-box deploy-stat"><span>${vt('Đang chạy / Sẵn sàng', 'Running / Ready')}</span><strong style="color:#166044">${runningCount}</strong></div>
@@ -630,6 +757,9 @@ async function deployPage(view, path, rev) {
     ${discoverSectionHtml}
     ${hasApps ? listSectionHtml + presetsSectionHtml : presetsSectionHtml + listSectionHtml}
   `;
+  for (const tb of view.querySelectorAll('[data-dptab]')) {
+    tb.onclick = () => {deployTabs.set(hostId, tb.dataset.dptab); sessionStorage.setItem('vps-deploy-tab:' + hostId, tb.dataset.dptab); render();};
+  }
 
   for (const btn of view.querySelectorAll('.deploy-preset-card')) {
     btn.onclick = () => openDeployModal({project_type: btn.dataset.preset});
@@ -807,7 +937,34 @@ async function deployPage(view, path, rev) {
   const discoverList = $('#deploy-discover-list');
   const discoverTitle = $('#deploy-discover-title');
   const importAllBtn = $('#deploy-import-all-btn');
+  const discoverToggleBtn = $('#deploy-discover-toggle');
+  const DISCOVER_COLLAPSED_KEY = 'vps-deploy-discover-collapsed';
+  let discoverCollapsed = localStorage.getItem(DISCOVER_COLLAPSED_KEY) === 'true';
   let discoveredApps = [];
+
+  function syncDiscoverCollapsed(forceExpand = false) {
+    if (forceExpand) {
+      discoverCollapsed = false;
+      localStorage.setItem(DISCOVER_COLLAPSED_KEY, 'false');
+    }
+    const collapsed = discoverCollapsed && discoveredApps.length > 0;
+    discoverPanel.classList.toggle('is-collapsed', collapsed);
+    discoverList.hidden = collapsed;
+    if (discoverToggleBtn) {
+      discoverToggleBtn.hidden = !discoveredApps.length;
+      discoverToggleBtn.setAttribute('aria-expanded', String(!collapsed));
+      discoverToggleBtn.innerHTML = collapsed
+        ? `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg> ${vt('Mở rộng', 'Expand')} (${discoveredApps.length})`
+        : `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg> ${vt('Thu nhỏ', 'Collapse')}`;
+    }
+  }
+  if (discoverToggleBtn) {
+    discoverToggleBtn.onclick = () => {
+      discoverCollapsed = !discoverCollapsed;
+      localStorage.setItem(DISCOVER_COLLAPSED_KEY, String(discoverCollapsed));
+      syncDiscoverCollapsed();
+    };
+  }
 
   async function importDiscovered(items) {
     if (!items.length) return;
@@ -822,46 +979,56 @@ async function deployPage(view, path, rev) {
     if (errMsg) {
       discoverPanel.hidden = false;
       importAllBtn.hidden = true;
-      discoverTitle.textContent = vt('Quét app chạy bằng tay trên VPS', 'Scan Manually Run Apps');
+      if (discoverToggleBtn) discoverToggleBtn.hidden = true;
+      discoverPanel.classList.remove('is-collapsed');
+      discoverList.hidden = false;
+      discoverTitle.textContent = vt('Quét app trên VPS', 'Scan Apps on VPS');
       discoverList.innerHTML = `<div class="callout error">${escapeHTML(errMsg)}</div>`;
       return;
     }
     if (!discoveredApps.length) {
       discoverPanel.hidden = true;
+      if (discoverToggleBtn) discoverToggleBtn.hidden = true;
       discoverList.replaceChildren();
       return;
     }
     discoverPanel.hidden = false;
     importAllBtn.hidden = discoveredApps.length < 2;
-    discoverTitle.textContent = vt(`Phát hiện ${discoveredApps.length} app chạy bằng tay trên VPS`, `Detected ${discoveredApps.length} manually run app(s) on VPS`);
+    discoverTitle.textContent = vt(`Phát hiện ${discoveredApps.length} app trên VPS`, `Detected ${discoveredApps.length} app(s) on VPS`);
+    syncDiscoverCollapsed();
     discoverList.replaceChildren();
     const srcLabels = {pm2: 'PM2', docker: 'Docker', docker_compose: 'Compose', systemd: 'Systemd', process: 'Process', nginx: 'Nginx'};
-    for (const item of discoveredApps) {
+    const wrap = document.createElement('div');
+    wrap.className = 'table-wrap';
+    wrap.innerHTML = `<table><thead><tr><th>#</th><th>${vt('Ứng dụng', 'App')}</th><th>${vt('Thư mục', 'Directory')}</th><th>${vt('Cổng / Tên miền', 'Port / Domain')}</th><th>${vt('Trạng thái', 'Status')}</th><th></th></tr></thead><tbody></tbody></table>`;
+    const tbody = wrap.querySelector('tbody');
+    for (const [idx, item] of discoveredApps.entries()) {
       const badge = deployBadgeMeta(item.live?.state || 'unknown');
-      const row = document.createElement('article');
-      row.className = 'deploy-app-row deploy-discover-row';
-      row.innerHTML = `
-        <div class="deploy-app-main">
+      const tr = document.createElement('tr');
+      const netParts = [
+        item.runtime_mode !== 'none' ? `<code>:${escapeHTML(String(item.port || 3000))}</code>` : '',
+        item.nginx_domain ? `<span>${escapeHTML(item.nginx_domain)}</span>` : '',
+      ].filter(Boolean).join(' · ') || '—';
+      tr.innerHTML = `
+        <td class="row-number">${idx + 1}</td>
+        <td>
           <div class="deploy-app-title">
             <span class="site-tag" data-tone="info">${escapeHTML(srcLabels[item.discovery_source] || item.discovery_source || 'VPS')}</span>
             <strong>${escapeHTML(item.name)}</strong>
-            <span class="site-tag" data-tone="${badge.tone}">${escapeHTML(badge.label)}</span>
-          </div>
-          <div class="deploy-app-meta">
-            <span>📁 <code>${escapeHTML(item.target_dir)}</code></span>
-            ${item.runtime_mode !== 'none' ? `<span>🔌 :${escapeHTML(String(item.port || 3000))}</span>` : ''}
-            ${item.nginx_domain ? `<span>🌐 ${escapeHTML(item.nginx_domain)}</span>` : ''}
-            ${(item.git_url || item.git_branch) ? `<span>🔀 ${escapeHTML(item.git_branch || 'git')}${item.last_commit ? ' @ ' + escapeHTML(item.last_commit) : ''}</span>` : ''}
-            ${item.run_user ? `<span>👤 ${escapeHTML(item.run_user)}</span>` : ''}
           </div>
           ${item.live?.detail ? `<small class="deploy-detail-line">${escapeHTML(item.live.detail)}</small>` : ''}
-        </div>
-        <div class="deploy-app-actions">
-          <button type="button" class="button small" data-tone="create" data-op="import-one"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/></svg> ${vt('Nhận vào danh sách', 'Import')}</button>
-          <button type="button" class="button small" data-tone="configure" data-op="import-edit"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg> ${vt('Cấu hình & Nhận', 'Configure & Import')}</button>
-        </div>
+        </td>
+        <td><code>${escapeHTML(item.target_dir)}</code>${item.run_user ? `<small class="deploy-detail-line">${escapeHTML(item.run_user)}</small>` : ''}</td>
+        <td>${netParts}</td>
+        <td><span class="site-tag" data-tone="${badge.tone}">${escapeHTML(badge.label)}</span></td>
+        <td>
+          <div class="deploy-app-actions button-row">
+            <button type="button" class="button small" data-tone="create" data-op="import-one"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/></svg> ${vt('Nhận vào danh sách', 'Import')}</button>
+            <button type="button" class="button small" data-tone="configure" data-op="import-edit"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg> ${vt('Cấu hình & Nhận', 'Configure & Import')}</button>
+          </div>
+        </td>
       `;
-      row.querySelector('[data-op="import-one"]').onclick = async btnEv => {
+      tr.querySelector('[data-op="import-one"]').onclick = async btnEv => {
         const btn = btnEv.currentTarget;
         btn.disabled = true;
         try {
@@ -871,11 +1038,12 @@ async function deployPage(view, path, rev) {
           renderDiscovered(discoveredApps, err.message);
         }
       };
-      row.querySelector('[data-op="import-edit"]').onclick = () => {
+      tr.querySelector('[data-op="import-edit"]').onclick = () => {
         openDeployModal({...item, _isImport: true, managed_origin: 'discovered', deploy_now: false});
       };
-      discoverList.append(row);
+      tbody.append(tr);
     }
+    discoverList.append(wrap);
   }
 
   importAllBtn.onclick = async () => {
@@ -893,8 +1061,14 @@ async function deployPage(view, path, rev) {
     if (!silent) {
       discoverPanel.hidden = false;
       importAllBtn.hidden = true;
-      discoverTitle.textContent = vt('Đang quét ứng dụng chạy bằng tay trên VPS…', 'Scanning manually run apps on VPS…');
+      if (discoverToggleBtn) discoverToggleBtn.hidden = true;
+      discoverCollapsed = false;
+      localStorage.setItem(DISCOVER_COLLAPSED_KEY, 'false');
+      discoverPanel.classList.remove('is-collapsed');
+      discoverList.hidden = false;
+      discoverTitle.textContent = vt('Đang quét ứng dụng trên VPS…', 'Scanning apps on VPS…');
       discoverList.innerHTML = `<div class="loading"><span class="spinner"></span> ${escapeHTML(vt('Đang kiểm tra PM2, Docker, Systemd, Nginx và cổng đang mở…', 'Checking PM2, Docker, Systemd, Nginx and listening ports…'))}</div>`;
+      discoverPanel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
     }
     try {
       const res = await api(path + '/deploy/discover');
@@ -904,7 +1078,7 @@ async function deployPage(view, path, rev) {
       if (!found.length && !silent) {
         discoverPanel.hidden = false;
         importAllBtn.hidden = true;
-        discoverTitle.textContent = vt('Không phát hiện app chạy tay mới', 'No new manually run apps found');
+        discoverTitle.textContent = vt('Không phát hiện app mới', 'No new apps found');
         discoverList.innerHTML = `<p style="margin:0;color:var(--muted)">${escapeHTML(vt('Tất cả ứng dụng PM2, Docker, Systemd và tiến trình web đang chạy đã nằm trong danh sách hoặc chưa có app nào chạy ngoài danh sách.', 'All running PM2, Docker, Systemd and web processes are already tracked or none were found.'))}</p>`;
       } else {
         renderDiscovered(found);
@@ -1277,11 +1451,14 @@ async function deployPage(view, path, rev) {
           <label id="dp-dpull-wrap" hidden><input type="checkbox" name="docker_pull" ${initial.docker_pull ? 'checked' : ''}> ${vt('Pull image mới trước khi up (Compose)', 'Pull images before compose up')}</label>
         </div>
 
-        <details class="deploy-sub-details" ${hasCustomSys ? 'open' : ''}>
-          <summary>${vt('Tùy chọn hệ thống (Linux user, giữ lại file khi cập nhật)', 'System options (Linux user, preserved paths)')}</summary>
+        <details class="deploy-sub-details" ${hasCustomSys || initial.migrate_cmd || (initial.volumes && initial.volumes.length) ? 'open' : ''}>
+          <summary>${vt('Tùy chọn hệ thống (Linux user, Migration, Persistent Volumes / SQLite)', 'System options (Linux user, Migration, Persistent Volumes / SQLite)')}</summary>
           <div class="deploy-grid-2">
             <label class="field">${vt('Linux User chạy app (mặc định SSH user)', 'Linux run user (default SSH user)')}<input name="run_user" value="${escapeHTML(initial.run_user || '')}" placeholder="ubuntu / root"></label>
             <label class="field">${vt('Giữ lại đường dẫn khi cập nhật', 'Preserve paths on redeploy')}<input name="preserve_paths" value="${escapeHTML((initial.preserve_paths || ['.env']).join(', '))}" placeholder=".env, uploads, storage"></label>
+            <label class="field wide">${vt('Lệnh Migrate sau khi build (tùy chọn)', 'Migration command after build (optional)')}<input name="migrate_cmd" value="${escapeHTML(initial.migrate_cmd || '')}" placeholder="npx prisma migrate deploy / .venv/bin/alembic upgrade head"></label>
+            <label class="field wide">${vt('Đường dẫn Healthcheck HTTP (tùy chọn — kiểm tra sau khi start)', 'HTTP Healthcheck path (optional — verified after start)')}<input name="healthcheck_path" value="${escapeHTML(initial.healthcheck_path || '')}" placeholder="/health hoặc /api/health"></label>
+            <label class="field wide">${vt('Persistent Volumes (mỗi dòng 1 cặp host:container — dùng cho SQLite / uploads)', 'Persistent Volumes (one host:container per line — for SQLite / uploads)')}<textarea name="volumes" rows="2" spellcheck="false" placeholder="data:/app/data&#10;uploads:/app/uploads">${escapeHTML((initial.volumes || []).join('\n'))}</textarea></label>
           </div>
         </details>
       </section>
@@ -1291,6 +1468,28 @@ async function deployPage(view, path, rev) {
         <div class="deploy-grid-2">
           <label class="field">${vt('Tên miền Nginx (để trống nếu chưa gắn)', 'Nginx domain (optional)')}<input name="nginx_domain" value="${escapeHTML(initial.nginx_domain || '')}" placeholder="app.example.com"></label>
           <label class="field">${vt('Domain phụ (tùy chọn)', 'Additional domains (optional)')}<input name="nginx_names" value="${escapeHTML((initial.nginx_names || []).join(', '))}" placeholder="www.example.com"></label>
+          <div class="field wide" id="dp-linked-dbs-wrap">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <span>${vt('Liên kết Managed Database (tự điền DATABASE_URL / REDIS_URL vào .env)', 'Link Managed Databases (auto-inject DATABASE_URL / REDIS_URL into .env)')}</span>
+              <button type="button" class="button small" data-tone="create" id="dp-quick-db-btn">+ ${vt('Tạo nhanh DB', 'Quick Create DB')}</button>
+            </div>
+            <div id="dp-quick-db-box" hidden style="margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#f8fbf9">
+              <div class="deploy-grid-2">
+                <label class="field">${vt('Tên DB', 'DB label')}<input id="qdb-name" placeholder="app-db" value="app-db"></label>
+                <label class="field">Engine<select id="qdb-engine"><option value="postgres">PostgreSQL 16</option><option value="mysql">MySQL 8.4</option><option value="mariadb">MariaDB 11</option><option value="redis">Redis 7</option><option value="mongo">MongoDB 7</option></select></label>
+              </div>
+              <div class="actions" style="margin-top:8px">
+                <button type="button" class="button small" data-tone="create" id="qdb-create-go">${vt('Tạo & Liên kết', 'Create & Link')}</button>
+                <button type="button" class="button small" id="qdb-cancel">${vt('Hủy', 'Cancel')}</button>
+                <small id="qdb-status" style="color:var(--muted)"></small>
+              </div>
+            </div>
+            <div class="deploy-checks" id="dp-linked-dbs-list" style="margin-top:6px">
+              ${databases.length
+                ? databases.map(db => `<label><input type="checkbox" name="linked_db" value="${escapeHTML(db.id)}" ${(initial.linked_dbs || []).includes(db.id) ? 'checked' : ''}> <strong>${escapeHTML(db.name)}</strong> <small>(${escapeHTML(db.label)} · ${db.host_port})</small></label>`).join('')
+                : `<small style="color:var(--muted)">${escapeHTML(vt('Chưa có Managed Database trên VPS. Bấm “+ Tạo nhanh DB” ở trên để tạo ngay.', 'No Managed Databases yet. Click “+ Quick Create DB” above to create one.'))}</small>`}
+            </div>
+          </div>
           <label class="field wide">${vt('Biến môi trường .env (tùy chọn — lưu mã hóa, ghi quyền 0600)', 'Environment .env (optional — encrypted, saved 0600)')}
             <textarea name="env_content" rows="4" spellcheck="false" placeholder="PORT=3000&#10;DATABASE_URL=...">${escapeHTML(initial.env_content || '')}</textarea>
           </label>
@@ -1349,6 +1548,10 @@ async function deployPage(view, path, rev) {
         run_user: (form.get('run_user') || '').toString().trim(),
         env_content: (form.get('env_content') || '').toString(),
         preserve_paths: (form.get('preserve_paths') || '.env').toString().split(/[\s,]+/).filter(Boolean),
+        volumes: (form.get('volumes') || '').toString().split(/\r?\n/).map(x => x.trim()).filter(Boolean),
+        migrate_cmd: (form.get('migrate_cmd') || '').toString().trim(),
+        healthcheck_path: (form.get('healthcheck_path') || '').toString().trim(),
+        linked_dbs: [...formEl.querySelectorAll('input[name="linked_db"]:checked')].map(el => el.value),
         auto_install_tools: form.get('auto_install_tools') === 'on',
         nginx_domain: (form.get('nginx_domain') || '').toString().trim().toLowerCase(),
         nginx_names: (form.get('nginx_names') || '').toString().split(/[\s,]+/).filter(Boolean),
@@ -1369,6 +1572,45 @@ async function deployPage(view, path, rev) {
 
     const formEl = $('#popup');
     const els = formEl.elements;
+    const quickDbBtn = formEl.querySelector('#dp-quick-db-btn');
+    const quickDbBox = formEl.querySelector('#dp-quick-db-box');
+    const quickDbGo = formEl.querySelector('#qdb-create-go');
+    const quickDbCancel = formEl.querySelector('#qdb-cancel');
+    const quickDbStatus = formEl.querySelector('#qdb-status');
+    const linkedDbsList = formEl.querySelector('#dp-linked-dbs-list');
+    if (quickDbBtn && quickDbBox) {
+      quickDbBtn.onclick = () => {quickDbBox.hidden = !quickDbBox.hidden;};
+      quickDbCancel.onclick = () => {quickDbBox.hidden = true;};
+      quickDbGo.onclick = async () => {
+        const qName = formEl.querySelector('#qdb-name').value.trim() || 'app-db';
+        const qEngine = formEl.querySelector('#qdb-engine').value;
+        quickDbGo.disabled = true;
+        quickDbStatus.textContent = vt('Đang tạo container DB…', 'Creating DB container…');
+        try {
+          const jobRes = await api(path + '/databases', {name: qName, engine: qEngine});
+          if (jobRes?.id) {
+            for (let i = 0; i < 90; i++) {
+              const j = await api(`vps/jobs/${encodeURIComponent(jobRes.id)}`);
+              if (j.status === 'succeeded') break;
+              if (j.status === 'failed') throw new Error(j.error || 'Tạo DB thất bại');
+              await new Promise(r => setTimeout(r, 1000));
+            }
+          }
+          const latest = await api(path + '/databases');
+          const freshDbs = latest.databases || [];
+          const prevChecked = new Set([...formEl.querySelectorAll('input[name="linked_db"]:checked')].map(el => el.value));
+          const newest = freshDbs.find(d => d.name === qName && d.engine === qEngine) || freshDbs[freshDbs.length - 1];
+          if (newest) prevChecked.add(newest.id);
+          linkedDbsList.innerHTML = freshDbs.map(db => `<label><input type="checkbox" name="linked_db" value="${escapeHTML(db.id)}" ${prevChecked.has(db.id) ? 'checked' : ''}> <strong>${escapeHTML(db.name)}</strong> <small>(${escapeHTML(db.label)} · ${db.host_port})</small></label>`).join('');
+          quickDbBox.hidden = true;
+          quickDbStatus.textContent = '';
+        } catch (err) {
+          quickDbStatus.textContent = err.message;
+        } finally {
+          quickDbGo.disabled = false;
+        }
+      };
+    }
     const footerEl = formEl.querySelector('.modal-footer');
     const submitBtn = footerEl?.querySelector('[type=submit]');
 
@@ -1757,7 +1999,16 @@ async function deployPage(view, path, rev) {
       renderPortHint();
       const pill = $('#dp-preset-pill');
       const matchedLabel = DEPLOY_PRESETS[s.project_type]?.label[vpsEnglish ? 1 : 0];
-      if (pill && matchedLabel) pill.textContent = '✓ ' + vt('Nhận diện:', 'Detected:') + ' ' + matchedLabel;
+      if (pill && matchedLabel) {
+        const dbHint = s.detected_dbs?.length ? ` · DB: ${s.detected_dbs.join(', ')}` : '';
+        pill.textContent = '✓ ' + vt('Nhận diện:', 'Detected:') + ' ' + matchedLabel + dbHint;
+      }
+      if (s.suggested_migrate_cmd && els.migrate_cmd && !els.migrate_cmd.value.trim()) {
+        els.migrate_cmd.value = s.suggested_migrate_cmd;
+      }
+      if (s.suggested_volumes?.length && els.volumes && !els.volumes.value.trim()) {
+        els.volumes.value = s.suggested_volumes.join('\n');
+      }
       if (s.env_example_keys?.length && !els.env_content.value.trim()) {
         els.env_content.value = s.env_example_keys.map(k => `${k}=`).join('\n');
       }

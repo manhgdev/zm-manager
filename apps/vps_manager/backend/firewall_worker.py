@@ -285,13 +285,34 @@ def exists(rules, proto, lo, hi, source, action="allow"):
     return any(r["action"] == action and r["proto"] == proto and r["min"] == lo and r["max"] == hi and r["source"] == source for r in rules)
 
 
+def _install_ufw():
+    if shutil.which("ufw"):
+        return
+    emit("Đang cài đặt UFW...")
+    if shutil.which("apt-get"):
+        upd = run(["apt-get", "update", "-qq"], 120)
+        if upd.returncode:
+            raise ValueError("apt-get update · " + (upd.stderr or upd.stdout).strip()[:300])
+        inst = run(["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "ufw"], 180)
+    elif shutil.which("dnf"):
+        inst = run(["dnf", "install", "-y", "ufw"], 180)
+    elif shutil.which("yum"):
+        inst = run(["yum", "install", "-y", "ufw"], 180)
+    else:
+        raise ValueError("Không tìm thấy trình quản lý gói (apt-get/dnf/yum) để cài UFW.")
+    if inst.returncode or not shutil.which("ufw"):
+        raise ValueError("Cài UFW thất bại · " + (inst.stderr or inst.stdout).strip()[:300])
+
+
 def change(p):
+    op = p["op"]
+    if op == "install":
+        _install_ufw()
     state = ufw_rules()
     if not state["installed"] or not shutil.which("ufw"):
         raise ValueError("UFW chưa được cài trên VPS.")
     protected = ssh_ports(p.get("ssh_ports"))
-    op = p["op"]
-    if op == "enable":
+    if op in {"enable", "install"}:
         for port in protected:
             emit("UFW allow SSH " + str(port) + "/tcp")
             if not exists(state["rules"], "tcp", port, port, "any"):
@@ -353,7 +374,8 @@ def execute(action, p):
         }
     if action == "fw-status":
         state = ufw_rules() if shutil.which("ufw") else {"installed": False, "active": False, "rules": [], "error": ""}
-        return {"ufw": state, "listening": listening(), "ssh_ports": ssh_ports(p.get("ssh_ports")), "oracle": oracle()}
+        host_blocks = False if (state["installed"] and state["active"]) else _host_iptables_info()[0]
+        return {"ufw": state, "host_blocks": host_blocks, "listening": listening(), "ssh_ports": ssh_ports(p.get("ssh_ports")), "oracle": oracle()}
     if action == "fw-ufw":
         return change(p)
     if action == "fw-host":
