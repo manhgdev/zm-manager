@@ -89,6 +89,7 @@ const statusNames = {queued:uiText("Đang chờ"),running:uiText("Đang chạy")
 const jobBadge = j => badge(statusNames[j.status]||j.status, j.status==='succeeded'?'success':j.status==='failed'||j.status==='interrupted'?'error':'warn');
 let csrfToken='',currentAuth=null;
 async function api(path, options={}) {
+  if(demo&&path==='/releases')return {lts:{focal:'20.04',jammy:'22.04',noble:'24.04',resolute:'26.04'},supported:{'8.0':['focal','jammy','noble'],'7.0':['focal','jammy']}};
   const wsHeaders=window.zmWorkspaceHelper?window.zmWorkspaceHelper.headers():{};
   const response = await fetch('/api'+path,{...options,headers:{'X-MongoDB-Manager':'1','Content-Type':'application/json',...(csrfToken?{'X-CSRF-Token':csrfToken}:{}),...wsHeaders,...options.headers}});
   if(response.status===401&&path!=='/auth/login'){

@@ -43,19 +43,74 @@ else
         exit 1
     fi
 fi
-if [[ ! -x .venv/bin/python ]]; then
-    if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+run_privileged() {
+    if [[ "$(id -u)" -eq 0 ]]; then
+        "$@"
+    elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+        sudo "$@"
+    else
+        return 1
+    fi
+}
+
+ensure_system_python_venv() {
+    if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' >/dev/null 2>&1; then
+        echo 'Đang cài đặt Python 3 (3.10+)...'
+        if command -v apt-get >/dev/null 2>&1; then
+            run_privileged apt-get update -qq &&
+                run_privileged env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-venv python3-pip || true
+        elif command -v dnf >/dev/null 2>&1; then
+            run_privileged dnf install -y python3 python3-pip || true
+        elif command -v yum >/dev/null 2>&1; then
+            run_privileged yum install -y python3 python3-pip || true
+        fi
+    fi
+
+    if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' >/dev/null 2>&1; then
         echo 'Cần Python 3.10 trở lên để tạo môi trường MongoDB Manager.' >&2
         exit 1
     fi
-    python3 -m venv .venv || {
-        echo 'Trên Ubuntu, cài python3-venv trước khi chạy lại.' >&2
+
+    if ! python3 -c 'import venv, ensurepip' >/dev/null 2>&1; then
+        local py_ver
+        py_ver="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+        echo "Đang cài đặt gói venv/ensurepip cho Python ${py_ver}..."
+        if command -v apt-get >/dev/null 2>&1; then
+            run_privileged apt-get update -qq && (
+                run_privileged env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "python${py_ver}-venv" python3-venv python3-pip ||
+                    run_privileged env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3-venv python3-pip
+            ) || true
+        elif command -v dnf >/dev/null 2>&1; then
+            run_privileged dnf install -y python3 python3-pip || true
+        elif command -v yum >/dev/null 2>&1; then
+            run_privileged yum install -y python3 python3-pip || true
+        fi
+    fi
+
+    if ! python3 -c 'import venv, ensurepip' >/dev/null 2>&1; then
+        local py_ver
+        py_ver="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+        echo "Thiếu venv/ensurepip cho Python ${py_ver}. Trên Debian/Ubuntu hãy chạy: apt install -y python${py_ver}-venv" >&2
         exit 1
-    }
+    fi
+}
+
+if [[ -d .venv ]]; then
+    if [[ ! -x .venv/bin/python ]] ||
+        ! .venv/bin/python -c 'import sys; sys.exit(sys.version_info < (3, 10))' >/dev/null 2>&1 ||
+        { ! .venv/bin/python -m pip --version >/dev/null 2>&1 && ! .venv/bin/python -c 'import ensurepip' >/dev/null 2>&1; }; then
+        echo 'Phát hiện .venv chưa hoàn chỉnh hoặc không tương thích, đang tạo lại...'
+        rm -rf .venv
+    fi
 fi
-if ! .venv/bin/python -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
-    echo 'Python trong .venv cần phiên bản 3.10 trở lên. Hãy tạo lại môi trường Python.' >&2
-    exit 1
+
+if [[ ! -x .venv/bin/python ]]; then
+    ensure_system_python_venv
+    if ! python3 -m venv .venv; then
+        rm -rf .venv
+        echo 'Không thể tạo môi trường .venv.' >&2
+        exit 1
+    fi
 fi
 if ! .venv/bin/python - <<'PYTHON'
 from importlib.metadata import PackageNotFoundError, version

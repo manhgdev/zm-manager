@@ -69,6 +69,14 @@ window.addEventListener('storage',event=>{
 
 window.zmStorageModal=async function({csrfToken,openModal,closeModal,onSwitched,en=false}){
   const t=(vi,e)=>en?e:vi;
+  if(localStorage.getItem('mongo-manager-demo')==='true'){
+    openModal(
+      t('Lưu trữ dữ liệu (Xem thử)','App Data Storage (Preview)'),
+      `<div class="callout neutral">${t('Chế độ xem thử đang dùng dữ liệu SQLite mẫu và không lưu cấu hình lưu trữ thật.','Preview mode uses sample SQLite data and does not save real storage settings.')}</div>`,
+      async()=>{closeModal?.();}
+    );
+    return;
+  }
   const req=async(url,body)=>{
     const res=await fetch(url,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-MongoDB-Manager':'1','X-CSRF-Token':csrfToken||'',...(window.zmWorkspaceHelper?window.zmWorkspaceHelper.headers():{})},body:body?JSON.stringify(body):undefined});
     if(res.status===401){managerLogin();throw new Error('HTTP 401');}

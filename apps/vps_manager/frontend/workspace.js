@@ -66,6 +66,11 @@ function hostnameControls(view,path){
 }
 
 async function mongoUpgradeApi(path,data){
+  if(previewMode){
+    if(path==='releases')return {lts:{focal:'20.04',jammy:'22.04',noble:'24.04',resolute:'26.04'},supported:{'8.0':['focal','jammy','noble'],'7.0':['focal','jammy']}};
+    if(path.includes('/active-upgrade'))return null;
+    throw new Error(vt('Đang xem dữ liệu minh họa. Chuyển sang dữ liệu thật để thực hiện thao tác.','Preview mode uses sample data. Switch to live data to run this action.'));
+  }
   const wsHeaders=window.zmWorkspaceHelper?window.zmWorkspaceHelper.headers():{};
   const res=await fetch('/api/'+path,{method:data?'POST':'GET',headers:{'Content-Type':'application/json','X-MongoDB-Manager':'1','X-CSRF-Token':csrf,...wsHeaders},body:data?JSON.stringify(data):undefined});
   if(res.status===401){managerLogin();throw new Error('HTTP 401');}

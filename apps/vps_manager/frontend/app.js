@@ -28,7 +28,7 @@ async function api(path,data,method){
     if(path==='storage/config')return {mode:'sqlite',configured:true,mongo_uri:'',mongo_db:''};
     if(path==='manager-links')return {mongo:'/mongodb/',vps:'/vps/'};
     if(path.startsWith('auth/')||path.startsWith('integrations/'))return {};
-    if(path!=='vps/catalog'&&path.startsWith('vps/'))return previewVps(path,data,verb);
+    if(path.startsWith('vps/'))return previewVps(path,data,verb);
   }
   const base=path.split('?')[0],refresh=path.includes('refresh=true');
   const cacheable=verb==='GET'&&path.startsWith('vps/')&&!refresh&&!path.startsWith('vps/jobs/')&&!path.startsWith('vps/sftp/')&&!path.includes('/sftp/')&&!path.includes('/deploy/inspect')&&!path.includes('/deploy/discover')&&!path.endsWith('/metrics')&&path!=='vps/machines'&&path!=='vps/servers';

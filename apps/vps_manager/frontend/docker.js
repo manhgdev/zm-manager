@@ -187,6 +187,7 @@ async function renderPortableStack(body,path,rev,guideHtml=''){
     const btn=uploadForm.querySelector('button');
     btn.disabled=true;uploadMsg.textContent=vt('Đang tải lên…','Uploading…');
     try{
+      if(previewMode)throw new Error(vt('Đang xem dữ liệu minh họa. Chuyển sang dữ liệu thật để thực hiện thao tác.','Preview mode uses sample data. Switch to live data to run this action.'));
       const wsHeaders=window.zmWorkspaceHelper?window.zmWorkspaceHelper.headers():{};
       const CHUNK_BYTES=20*1024*1024;
       const uploadId=file.size>CHUNK_BYTES?(Date.now().toString(36)+Math.random().toString(36).slice(2,8)):'';

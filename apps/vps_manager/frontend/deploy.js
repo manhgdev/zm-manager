@@ -298,6 +298,9 @@ async function uploadDeployArchive(fileOrBlob, filename, onProgress) {
   const wsHeaders = window.zmWorkspaceHelper ? window.zmWorkspaceHelper.headers() : {};
   const CHUNK_BYTES = 20 * 1024 * 1024;
   const size = fileOrBlob.size || 0;
+  if (previewMode) {
+    throw new Error(vt('Đang xem dữ liệu minh họa. Chuyển sang dữ liệu thật để thực hiện thao tác.', 'Preview mode uses sample data. Switch to live data to run this action.'));
+  }
   const uploadId = size > CHUNK_BYTES ? (Date.now().toString(36) + Math.random().toString(36).slice(2, 8)) : '';
   let data = null;
   for (let offset = 0; offset < Math.max(size, 1); offset += CHUNK_BYTES) {

@@ -9,6 +9,7 @@ Tài liệu này ghi lại lịch sử các thay đổi, tính năng mới và b
 - **Ứng dụng Mobile (`mobile/ios/` & `mobile/android/`)**: Hỗ trợ danh sách hồ sơ máy chủ, khóa sinh trắc học (**Face ID / Mật mã** trên iOS, **Biometric** trên Android), tối ưu cache/pre-warm, xuất `.ipa` (iOS) và `.apk`/`.aab` (Android CH Play), đăng nhập Google OAuth qua `ASWebAuthenticationSession` (iOS) hoặc trình duyệt ngoài (Android) kèm deep link `zmmanager://auth-done` để tự động đóng trình duyệt và quay lại ứng dụng.
 - **Responsive Mobile & Tablet**: Thu gọn topbar 1 hàng (`48px`), ẩn tiêu đề lặp, tối ưu lưới thống kê/chẩn đoán (2–3 cột gọn), cho phép xuống dòng hoặc cuộn ngang mượt ở thanh công cụ **SSH Terminal** (kèm bàn phím phụ `#term-keybar` phong cách Termius), **SFTP**, **Software Center**, **Deploy & Web Apps**, và giữ nút hành động trong bảng (`td .actions`, `td .button-row`) trên 1 hàng ngang.
 - **Tối ưu hiệu năng & Bảo mật**: Cache tài nguyên tĩnh theo hash `?v=<hash>` (`no-cache` cho JS/CSS, `no-store` cho HTML), GZip, mã hóa Fernet cho `git_token`, `env_content`, `ssh_password`, `db://ssh-keys/<id>`, và cấu hình **Google OAuth 2.0 + Email (SMTP)** gộp chung tại tab **Google & Email** (`#integrations`).
+- **Chế độ Xem thử giao diện (Demo)**: Chặn và mô phỏng cục bộ các endpoint `/api/storage/config`, `/api/vps/catalog`, `/api/releases` và các thao tác nâng cấp Ubuntu / upload gói Deploy & Docker trong chế độ xem thử ở cả **MongoDB Manager** và **ZM VPS Manager**, loại bỏ hoàn toàn lỗi `HTTP 401` và lỗi đọc danh mục phát hành khi chưa đăng nhập.
 
 ## ZM VPS Manager
 
