@@ -317,7 +317,7 @@ function addVps(record=null){
     +select('mode',vt('Kiểu kết nối','Connection type'),[['ssh','ssh'],['local','local']],'ssh')
     +field('user','User SSH','root')+field('port','Port SSH',22,'number')
     +select('ssh_auth',vt('Xác thực SSH','SSH authentication'),[['password',vt('Mật khẩu SSH','SSH password')],['key','SSH key / Agent']],'password')
-    +'<label class="field">'+vt('Mật khẩu SSH','SSH password')+'<span class="input-eye-wrap"><input name="ssh_password" type="password" autocomplete="new-password"><button type="button" id="show-ssh-pw" class="input-eye" aria-label="'+vt('Hiện mật khẩu','Show password')+'"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>'
+    +'<label class="field">'+vt('Mật khẩu SSH','SSH password')+'<span class="input-eye-wrap"><input name="ssh_password" type="password" autocomplete="new-password"><button type="button" id="show-ssh-pw" class="input-eye" aria-label="'+vt('Hiện mật khẩu','Show password')+'" title="'+vt('Hiện mật khẩu','Show password')+'"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button></span>'+(record?.has_ssh_password?'<small>'+vt('Đã lưu mật khẩu. Để trống để giữ nguyên.','Saved password. Leave empty to keep it.')+'</small>':'')+'</label>'
     +field('identity',vt('SSH private key (tùy chọn)','SSH private key (optional)'),'','text',vt('Để trống để dùng SSH agent hoặc ~/.ssh/config.','Leave empty to use the SSH agent or ~/.ssh/config.'))
     +'<details class="field wide"><summary>'+vt('Địa chỉ SSH riêng','Separate SSH address')+'</summary>'+field('host',vt('Địa chỉ SSH (nếu khác)','SSH address (if different)'),'','text',vt('Để trống để dùng địa chỉ IP public ở trên.','Leave empty to use the public address above.'))+'</details></div>'
     +'<p><button type="button" class="button" id="test-connection">'+vt('Kiểm tra kết nối','Test connection')+'</button></p><output id="ssh-feedback"></output>',async form=>{
@@ -367,14 +367,18 @@ function addVps(record=null){
         finally{btn.disabled=false;}
       }
       inp.type='text';btn.setAttribute('aria-pressed','true');
-    }else{inp.type='password';btn.setAttribute('aria-pressed','false');}
+      const hideLabel=vt('Ẩn mật khẩu','Hide password');btn.setAttribute('aria-label',hideLabel);btn.title=hideLabel;
+    }else{
+      inp.type='password';btn.setAttribute('aria-pressed','false');
+      const showLabel=vt('Hiện mật khẩu','Show password');btn.setAttribute('aria-label',showLabel);btn.title=showLabel;
+    }
   };
   $('#fields').oninput=update;setupSshKeyDropzone(form);update();
   // Trust on first use, like the MongoDB Manager: the host key is stored on the first successful connection.
   async function connect(){
-    const data=payload(),id=generation;
-    let result=await api('vps/connection-test',{...data,expected});
-    if(result.fingerprint){expected=result.fingerprint;result=await api('vps/connection-test',{...data,expected});}
+    const data=payload(),id=generation,req=record?{...data,machine_id:record.id}:data;
+    let result=await api('vps/connection-test',{...req,expected});
+    if(result.fingerprint){expected=result.fingerprint;result=await api('vps/connection-test',{...req,expected});}
     if(id!==generation)return false;
     verified=true;detected=result.hostname||'';
     feedback.textContent=result.user+' · sudo -n '+(result.sudo?'✓':'—')+' · '+expected;

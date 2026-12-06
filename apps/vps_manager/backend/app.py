@@ -136,6 +136,7 @@ def worker(machine, action, params, emit):
 
 class ConnectionTest(Machine):
     expected: str = ""
+    machine_id: str = Field(default="", max_length=64)
 
 
 class HostnameChange(BaseModel):
@@ -257,7 +258,12 @@ def register(app):
 
     @app.post("/api/vps/connection-test")
     def test_connection(body: ConnectionTest):
-        machine = body.model_dump(exclude={"expected"})
+        machine = body.model_dump(exclude={"expected", "machine_id"})
+        if machine.get("mode") == "ssh" and machine.get("ssh_auth") == "password" and not machine.get("ssh_password"):
+            if body.machine_id:
+                machine["ssh_password"] = record("machines", body.machine_id).get("ssh_password") or ""
+            if not machine.get("ssh_password"):
+                raise HTTPException(422, "Thiếu mật khẩu SSH.")
         try:
             if not body.expected:
                 return {"fingerprint":fingerprint(probe_host_key(machine))}
