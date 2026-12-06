@@ -135,6 +135,48 @@ def test_server_list_edit_delete(tmp_path):
         assert client.get("/api/vps/servers").json() == []
 
 
+def test_connection_test_reuses_saved_ssh_password(tmp_path, monkeypatch):
+    from apps.vps_manager.backend import app as module
+
+    seen = []
+    monkeypatch.setattr(module, "probe_host_key", lambda machine: b"fake-key")
+    monkeypatch.setattr(module, "fingerprint", lambda key: "SHA256:fakefp")
+    monkeypatch.setattr(module, "enroll_host_key", lambda machine, expected: None)
+
+    def fake_account_info(machine):
+        seen.append(dict(machine))
+        return {"user": machine["user"], "hostname": "vps-new", "sudo": True}
+
+    monkeypatch.setattr(module, "account_info", fake_account_info)
+
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()
+        client.headers["X-CSRF-Token"] = auth["csrf"]
+        body = {"name": "a", "mode": "ssh", "host": "203.0.113.5", "port": 22, "user": "root", "ssh_auth": "password", "ssh_password": "secret-pw"}
+        ident = client.post("/api/vps/machines", json=body).json()["id"]
+
+        # 1. Editing IP without re-entering password reuses saved password via machine_id
+        payload = {"name": "a", "mode": "ssh", "host": "203.0.113.99", "port": 22, "user": "root", "ssh_auth": "password", "ssh_password": None, "machine_id": ident}
+        probe = client.post("/api/vps/connection-test", json={**payload, "expected": ""})
+        assert probe.status_code == 200 and probe.json()["fingerprint"] == "SHA256:fakefp"
+        res = client.post("/api/vps/connection-test", json={**payload, "expected": "SHA256:fakefp"})
+        assert res.status_code == 200 and res.json()["hostname"] == "vps-new"
+        assert seen[-1]["host"] == "203.0.113.99" and seen[-1]["ssh_password"] == "secret-pw"
+
+        # 2. Providing a new password uses the new password instead of the stored one
+        res_new = client.post("/api/vps/connection-test", json={**payload, "ssh_password": "new-pw", "expected": "SHA256:fakefp"})
+        assert res_new.status_code == 200
+        assert seen[-1]["ssh_password"] == "new-pw"
+
+        # 3. Missing password without machine_id returns 422
+        missing = client.post("/api/vps/connection-test", json={"name": "a", "mode": "ssh", "host": "203.0.113.99", "ssh_auth": "password", "ssh_password": None, "expected": ""})
+        assert missing.status_code == 422
+
+        # 4. Unknown machine_id with missing password returns 404
+        unknown = client.post("/api/vps/connection-test", json={**payload, "machine_id": "nonexistent", "expected": ""})
+        assert unknown.status_code == 404
+
+
 def test_cloudflare_token_saved_and_loaded_per_workspace(tmp_path):
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
         auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()

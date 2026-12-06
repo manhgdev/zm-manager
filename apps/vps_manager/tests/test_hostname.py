@@ -43,3 +43,12 @@ def test_hostname_api_requires_session_csrf_and_confirmation(tmp_path):
         client.headers["X-CSRF-Token"]=auth["csrf"]
         assert client.post(path,json={**body,"confirmed":False}).status_code==422
         assert client.post(path,json={**body,"hostname":";id"}).status_code==422
+
+
+def test_overview_hostname_controls_exclude_ip_and_clear_ui_cache():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    workspace_js = (root / "frontend" / "workspace.js").read_text(encoding="utf-8")
+    assert "view.querySelector('.vps-hostname')" in workspace_js
+    assert '<span class="vps-hostname">${escapeHTML(info.host)}</span>' in workspace_js
+    assert "vpsGetCache.clear();window.zmUiCache?.del('vps:');loadHosts($('#hosts').value);" in workspace_js
