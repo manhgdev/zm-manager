@@ -2879,6 +2879,11 @@ def deploy_discover(p: dict) -> dict:
     existing_apps = p.get("existing_apps") or []
     existing_names = {str(a.get("service_name") or "").strip() for a in existing_apps if a.get("service_name")}
     existing_dirs = {posixpath.normpath(str(a.get("target_dir") or "")) for a in existing_apps if a.get("target_dir")}
+    for a in existing_apps:
+        tdir_s = str(a.get("target_dir") or "").strip()
+        out_s = str(a.get("output_dir") or ".").strip() or "."
+        if tdir_s and out_s != ".":
+            existing_dirs.add(posixpath.normpath(posixpath.join(tdir_s, out_s)))
     existing_compose = {
         posixpath.normpath(str(Path(a.get("target_dir") or "/") / (a.get("compose_file") or "compose.yaml")))
         for a in existing_apps
