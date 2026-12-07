@@ -27,7 +27,7 @@ with sock:
             if vps.status != 200 or b"ZM VPS Manager" not in vps.read(16384):
                 print("Cổng 8765 đang chạy bản Manager cũ. Chờ tác vụ hoàn tất rồi khởi động lại service.", file=sys.stderr)
                 sys.exit(3)
-            print("Manager đang chạy: http://127.0.0.1:8765/ và http://127.0.0.1:8765/vps/")
+            print("Manager đang chạy: http://localhost:8765/ (hoặc http://127.0.0.1:8765/) và http://localhost:8765/vps/")
             sys.exit(0)
     except (OSError, ValueError, http.client.HTTPException):
         pass
@@ -135,6 +135,18 @@ then
 fi
 ZM_HOST="${ZM_HOST:-0.0.0.0}"
 ZM_PORT="${ZM_PORT:-8765}"
-echo "MongoDB Manager: http://${ZM_HOST}:${ZM_PORT}"
-echo 'Ctrl+C để dừng.'
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+    c_reset='\033[0m'
+    c_green='\033[1;32m'
+    c_cyan='\033[1;36m'
+    c_url='\033[4;36m'
+    c_url_local='\033[1;4;32m'
+    c_yellow='\033[1;33m'
+    c_dim='\033[2m'
+else
+    c_reset='' c_green='' c_cyan='' c_url='' c_url_local='' c_yellow='' c_dim=''
+fi
+printf '%b\n' "${c_green}MongoDB Manager:${c_reset} ${c_url}http://${ZM_HOST}:${ZM_PORT}${c_reset}"
+printf '%b\n' "${c_cyan}Localhost:${c_reset}       ${c_url_local}http://localhost:${ZM_PORT}${c_reset}"
+printf '%b\n' "${c_yellow}Ctrl+C${c_reset} ${c_dim}để dừng.${c_reset}"
 exec .venv/bin/python -m uvicorn gateway.app:app --host "$ZM_HOST" --port "$ZM_PORT" --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1,::1 --timeout-graceful-shutdown 5 --reload --reload-dir apps --reload-dir shared --reload-dir gateway --reload-include '*.py' --reload-include '*.html' --reload-include '*.js' --reload-include '*.css'
