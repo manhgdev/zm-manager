@@ -70,9 +70,9 @@ const memberTones = new Map([
 ]);
 const memberBadge = state => badge(state,memberTones.get(state)||'');
 const actionColors = {
-  'backup-preview':'info', 'member-edit':'info', 'machine-edit':'info', 'machine-hostname':'info', 'machine-cluster':'configure', preflight:'info',
+  'backup-preview':'info', 'member-edit':'info', 'machine-edit':'info', 'machine-hostname':'info', 'machine-inspect':'info', 'machine-cluster':'configure', preflight:'info',
   'prepared-node':'info', 'backup-repeat':'create', 'backup-new':'create', 'node-add':'create', 'machine-new':'create',
-  'join-fresh':'create', 'add-member':'create', 'add-arbiter':'configure', 'write-concern':'configure',
+  'join-fresh':'create', 'machine-join':'create', 'add-member':'create', 'add-arbiter':'configure', 'mongo-arbiter':'configure', 'ssh-arbiter':'configure', 'write-concern':'configure',
   'step-down':'warning', restore:'warning', 'backup-delete':'remove',
   'member-remove':'remove', 'machine-delete':'remove', 'user-drop':'remove', 'database-drop':'remove',
   'record-delete':'remove', 'profile-delete':'remove', 'cluster-ssh-remove':'remove',
@@ -355,11 +355,11 @@ function topology(s){
 function replicaMemberActions(member){
   const hostAttrs=`data-host="${esc(member.host)}"`;
   const election=member.votes!=null&&['PRIMARY','SECONDARY'].includes(member.state)
-    ?button(dataLabel('Votes / Ưu tiên','Votes / Priority'),'member-edit','','small',hostAttrs):'';
+    ?button(dataLabel('Votes / Ưu tiên','Votes / Priority'),'member-edit','settings','small',hostAttrs):'';
   const remove=member.state==='PRIMARY'?'':button(uiText('Gỡ'),'member-remove','trash','small danger',hostAttrs);
   const role=member.state==='ARBITER'?'SECONDARY':member.state==='SECONDARY'?'ARBITER':'';
   const roleTone=role==='SECONDARY'?'info':'configure';
-  const convert=role?button(dataLabel('Chuyển sang ','Convert to ')+role,'member-convert','','small',hostAttrs+` data-role="${role}" data-tone="${roleTone}"`):'';
+  const convert=role?button(dataLabel('Chuyển sang ','Convert to ')+role,'member-convert','refresh','small',hostAttrs+` data-role="${role}" data-tone="${roleTone}"`):'';
   return `<div class="actions">${election}${convert}${remove}</div>`;
 }
 function memberTable(s,full=false){
@@ -413,14 +413,16 @@ function machinePage(){
  const pageItems=filteredLinked.slice(start,start+mongoServerPageSize);
  const rows=pageItems.map((m,index)=>{
    const member=findMember(m);
-   return `<tr data-node="${esc(m.mongo_endpoint)}" tabindex="-1"><td class="row-number">${start+index+1}</td><td><div class="host-cell">${hostOsBadge(m)}<div><strong>${member?.id!=null?memberLabel(member,m.name):esc(m.name)}</strong>${m.mongo_endpoint?`<small class="mongo-address">${esc(m.mongo_endpoint)}</small>`:''}${member?.state?memberBadge(member.state):''}</div></div></td><td>${badge(m.mode==='ssh'?'SSH':'LOCAL','dark')} ${m.mode==='ssh'?`<span class="mono ssh-address">${esc(m.user)}@${esc(m.host.includes(':')?'['+m.host+']':m.host)}:${esc(m.port)}</span>`:''}</td><td class="mono">${esc(m.service)}<small>${esc(profiles().find(p=>p.id===m.profile_id)?.name||uiText("Chưa liên kết cụm"))}</small></td><td><div class="actions">${!member&&profile()&&currentStatus&&m.mode==='ssh'?button('Secondary','join-fresh','plus','small',`data-id="${esc(m.id)}" title="${esc(uiText("Thêm làm Secondary"))}"`):''}${button(uiText("Kiểm tra"),'preflight','pulse','small',`data-id="${esc(m.id)}"`)}${button(uiText("Dịch vụ"),'service','settings','small',`data-id="${esc(m.id)}"`)}${button(dataLabel('Nhật ký','Logs'),'logs','terminal','small',`data-id="${esc(m.id)}"`)}${button(uiText("Sửa"),'machine-edit','edit','small',`data-id="${esc(m.id)}"`)}${button(uiText("Xoá"),'machine-delete','trash','small danger',`data-id="${esc(m.id)}"`)}</div></td></tr>`;
+   const clusterName=profiles().find(p=>p.id===m.profile_id)?.name||'';
+   return `<tr data-node="${esc(m.mongo_endpoint)}" tabindex="-1"><td class="row-number">${start+index+1}</td><td><div class="host-cell">${hostOsBadge(m)}<div><strong>${member?.id!=null?memberLabel(member,m.name):esc(m.name)}</strong>${m.mongo_endpoint?`<small class="mongo-address">${esc(m.mongo_endpoint)}</small>`:''}${member?.state?memberBadge(member.state):''}</div></div></td><td>${badge(m.mode==='ssh'?'SSH':'LOCAL','dark')} ${m.mode==='ssh'?`<span class="mono ssh-address">${esc(m.user)}@${esc(m.host.includes(':')?'['+m.host+']':m.host)}:${esc(m.port)}</span>`:''}</td><td class="mono">${esc(m.service)}<div><button type="button" class="cluster-link-btn${m.profile_id?' linked':''}" data-act="machine-cluster-one" data-id="${esc(m.id)}" title="${esc(dataLabel('Bấm để gán hoặc bỏ gán cụm','Click to assign or unlink cluster'))}">${esc(clusterName||dataLabel('Chưa gán','Unlinked'))}</button></div></td><td><div class="actions">${!member&&profile()&&currentStatus&&m.mode==='ssh'?button(dataLabel('Thêm node','Add node'),'machine-join','plus','small',`data-id="${esc(m.id)}" title="${esc(dataLabel('Thêm máy chủ vào cụm (Secondary / Arbiter)','Add server to cluster (Secondary / Arbiter)'))}"`):''}${button(dataLabel('Kiểm tra','Inspect'),'machine-inspect','pulse','small',`data-id="${esc(m.id)}" title="${esc(dataLabel('Kiểm tra môi trường & xem nhật ký dịch vụ','Check environment & view service logs'))}"`)}${button(uiText("Dịch vụ"),'service','settings','small',`data-id="${esc(m.id)}"`)}${button(uiText("Sửa"),'machine-edit','edit','small',`data-id="${esc(m.id)}"`)}${button(uiText("Xoá"),'machine-delete','trash','small danger',`data-id="${esc(m.id)}"`)}</div></td></tr>`;
  });
  const discovered=[];
  const sortedMembers=[...members].sort((a,b)=>((a.state==='PRIMARY'?0:1)-(b.state==='PRIMARY'?0:1))||String(profile()?.member_hostnames?.[a.host]||a.host||'').localeCompare(String(profile()?.member_hostnames?.[b.host]||b.host||''),undefined,{numeric:true,sensitivity:'base'}));
  for(const member of sortedMembers){
    if(linked.some(m=>m.mongo_endpoint===member.host))continue;
    const label=member.id!=null?memberLabel(member,'Member '+member.id):esc(profile()?.member_hostnames?.[member.host]||member.host);
-   discovered.push(`<tr data-node="${esc(member.host)}" tabindex="-1"><td class="row-number">${discovered.length+1}</td><td><strong>${label}</strong><small class="mongo-address">${esc(member.host)}</small>${member.state?memberBadge(member.state):''}</td><td>${uiText("Chưa cấu hình SSH")}</td><td>—</td><td><div class="actions">${button(uiText("Cấu hình SSH"),'member-ssh','','small',`data-host="${esc(member.host)}"`)}</div></td></tr>`);
+   const removeBtn=member.state==='PRIMARY'?'':button(uiText("Gỡ"),'member-remove','trash','small danger',`data-host="${esc(member.host)}"`);
+   discovered.push(`<tr data-node="${esc(member.host)}" tabindex="-1"><td class="row-number">${discovered.length+1}</td><td><strong>${label}</strong><small class="mongo-address">${esc(member.host)}</small>${member.state?memberBadge(member.state):''}</td><td>${uiText("Chưa cấu hình SSH")}</td><td>—</td><td><div class="actions">${button(uiText("Cấu hình SSH"),'member-ssh','','small',`data-host="${esc(member.host)}"`)}${removeBtn}</div></td></tr>`);
  }
  const headers=[uiText("STT"),uiText("MÁY CHỦ"),uiText("KẾT NỐI"),'SERVICE',uiText("THAO TÁC")];
  const fetching=hostnameBatches.has(profile()?.id||'');
@@ -491,7 +493,7 @@ function clusterSSHData(){
 }
 
 function feature(title,desc,glyph,act,label){return `<article class="feature-card"><span class="quick-icon">${icon(glyph)}</span><h2>${title}</h2><p>${desc}</p>${button(label,act,'','')}</article>`;}
-function replicaPage(){return heading('Replica Set',uiText("Quản lý thành viên, vai trò và cấu hình bầu chọn."),button(uiText("Thêm Arbiter"),'add-arbiter','plus')+button(uiText("Node đã chuẩn bị"),'prepared-node','plus')+button(uiText("Thêm Secondary"),'node-add','plus','primary'))+(statusError?errorBox(statusError):'')+panel(uiText("Thành viên"),memberTable(currentStatus,true),'',currentStatus?.members.some(m=>m.state==='PRIMARY')?button(uiText("Đổi primary"),'step-down','','small change-primary'):'')+`<div class="cards">${feature('Step down Primary',uiText("Chuyển quyền primary qua cơ chế bầu chọn. Cần secondary sẵn sàng và đủ quorum."),'cluster','step-down',uiText("Xem trước"))}${feature('Write Concern',uiText("Xem và đặt mức xác nhận ghi cho replica set."),'shield','write-concern',uiText("Cấu hình"))}</div>`;}
+function replicaPage(){return heading('Replica Set',uiText("Quản lý thành viên, vai trò và cấu hình bầu chọn."),button(uiText("Node đã chuẩn bị"),'prepared-node','plus')+button(uiText("Thêm node"),'node-add','plus','primary'))+(statusError?errorBox(statusError):'')+panel(uiText("Thành viên"),memberTable(currentStatus,true),'',currentStatus?.members.some(m=>m.state==='PRIMARY')?button(uiText("Đổi primary"),'step-down','refresh','small change-primary'):'')+`<div class="cards">${feature('Step down Primary',uiText("Chuyển quyền primary qua cơ chế bầu chọn. Cần secondary sẵn sàng và đủ quorum."),'cluster','step-down',uiText("Xem trước"))}${feature('Write Concern',uiText("Xem và đặt mức xác nhận ghi cho replica set."),'shield','write-concern',uiText("Cấu hình"))}</div>`;}
 function archiveHosts(){return machines().filter(m=>m.profile_id===profile()?.id);}
 function archiveHostKey(){return 'mongo-backup-host:'+demo+':'+profile()?.id;}
 function selectedArchiveHost(){
@@ -572,7 +574,11 @@ function scheduleSummary(){
 function backupPage(){return heading('Backup & restore',dataLabel('Sao lưu theo database, đồng bộ dữ liệu mới hoặc khôi phục sang cụm khác.','Back up databases, sync current data or restore to another cluster.'),button(dataLabel('Đồng bộ ngay','Sync now'),'backup-sync','refresh')+button(uiText("Làm mới"),'refresh','refresh')+button(uiText("Tạo backup"),'backup-new','plus','primary'))+`<div class="callout">${uiText("Backup được lưu trên máy thực thi tại")} <code>/var/backups/mongodb-manager</code>${dataLabel('. Backup toàn replica set có oplog. Các database được chọn được sao lưu tuần tự.','. Full replica set backups include the oplog. Selected databases are backed up sequentially.')}</div>`+panel(uiText("Các bản backup"),(archiveHosts().length?`<label class="field panel-body">${dataLabel('Máy lưu backup','Archive host')}<select id="archive-host">${archiveHosts().map(m=>`<option value="${esc(m.id)}" ${m.id===selectedArchiveHost()?.id?'selected':''}>${esc(m.name)}</option>`).join('')}</select></label>`:'')+backupCatalog(),esc(scheduleSummary()),button(dataLabel('Lịch backup','Backup schedule'),'backup-schedule','clock'))+`<div class="cards compact-cards">${feature(uiText("Backup toàn cụm hoặc một phần"),dataLabel('Chọn một, nhiều database hoặc toàn cụm.','Select one or more databases or the entire cluster.'),'backup','backup-new',uiText("Tạo bản sao"))}${feature(uiText("Restore từ bản backup"),uiText("Chọn đúng máy chứa backup và cụm đích. Xem lại toàn bộ thông tin trước khi ghi dữ liệu."),'db','restore',uiText("Khôi phục dữ liệu"))}</div>`;}
 function sshSettingsPanel(){return panel(uiText(currentRoute==='clusters'?"SSH cho tất cả các cụm":"SSH cho cụm hiện tại"),'',uiText("Mỗi VPS giữ thông tin SSH riêng, có thể áp dụng chung cho các node được chọn."),button(uiText("Cấu hình SSH nhiều VPS"),'ssh-bulk','server','small','data-tone="configure"'));}
 let pendingJoin=false,pendingJoinOptions={};
-function showNodeAdd(arbiter=false){
+function showNodeAdd(arbiter=null){
+  if(arbiter===null){
+    modal(uiText("Thêm node"),`<div class="modal-body"><div class="cards compact-cards"><article class="feature-card"><span class="quick-icon">${icon('server')}</span><h2>Secondary</h2><p>${esc(dataLabel('Lưu bản sao dữ liệu, đồng bộ từ Primary và có thể bầu làm Primary.','Stores a data copy, syncs from Primary, and can be elected Primary.'))}</p><div class="actions" style="flex-direction:column;align-items:stretch;width:100%">${button(uiText("Thêm qua MongoDB"),'add-member','plus')}${button(uiText("Chuẩn bị qua SSH"),'join-fresh','server')}</div></article><article class="feature-card"><span class="quick-icon">${icon('cluster')}</span><h2>Arbiter</h2><p>${esc(dataLabel('Chỉ tham gia bỏ phiếu quorum, không lưu dữ liệu MongoDB.','Votes in elections for quorum only, without storing data.'))}</p><div class="actions" style="flex-direction:column;align-items:stretch;width:100%">${button(uiText("Thêm qua MongoDB"),'mongo-arbiter','plus')}${button(uiText("Chuẩn bị qua SSH"),'ssh-arbiter','server')}</div></article></div></div>`,button(uiText("Đóng"),'modal-close'));
+    return;
+  }
   const role=arbiter?'Arbiter':'Secondary';
   modal((uiText("Thêm")+" ")+role,`<div class="modal-body"><div class="cards compact-cards">${feature(uiText("Node đã chạy MongoDB"),uiText("Nhập endpoint của node đã cấu hình cùng replica set và keyfile. Dùng tài khoản MongoDB của cụm."),'cluster',arbiter?'mongo-arbiter':'add-member',uiText("Thêm qua MongoDB"))}${feature(uiText("VPS cần cài hoặc cấu hình"),uiText("Dùng SSH để kiểm tra phiên bản, cài MongoDB và chuẩn bị keyfile trước khi thêm node."),'server',arbiter?'ssh-arbiter':'join-fresh',uiText("Chuẩn bị qua SSH"))}</div></div>`,button(uiText("Đóng"),'modal-close'));
 }
@@ -719,6 +725,7 @@ function upgradePage(){return heading(uiText("Phiên bản & nâng cấp"),uiTex
 function jobsPage(){return heading(uiText("Lịch sử tác vụ"),uiText("Theo dõi tiến độ, kết quả và những thao tác cần kiểm tra."),button(uiText("Làm mới"),'refresh','refresh'))+panel(uiText("Tác vụ"),jobs().length?table([uiText("TÁC VỤ"),uiText("ĐÍCH"),uiText("THỜI GIAN"),uiText("TRẠNG THÁI"),''],jobs().map(j=>`<tr data-act="job-open" data-id="${esc(j.id)}" style="cursor:pointer"><td><strong>${esc(j.label)}</strong></td><td>${esc(j.target)}</td><td>${formatDate(j.created_at)}</td><td>${jobBadge(j)}</td><td>${button(uiText("Chi tiết"),'job-open','','small',`data-id="${esc(j.id)}"`)}</td></tr>`)):empty(uiText("Chưa có tác vụ"),uiText("Các thao tác thực hiện từ web sẽ xuất hiện tại đây."),'','','clock'));}
 async function render(){
   documentTailObserver?.disconnect();
+  const prevRoute=currentRoute,prevScroll=window.scrollY;
   const id=++renderId,hashBase=location.hash.slice(1).split('?')[0],savedTab=localStorage.getItem('mongo-active-tab');
   currentRoute=hashBase||savedTab||'overview';
   if(!hashBase&&currentRoute!=='overview')history.replaceState(null,'','#'+currentRoute);
@@ -757,7 +764,9 @@ async function render(){
       currentStatus=cached.data;statusError=cached.error||'';
       revalidateStatus=Date.now()-cached.ts>15000;
     }else{
-      $('#content').innerHTML=heading(nav.find(n=>n[0]===currentRoute)[1],uiText("Đang đọc dữ liệu từ MongoDB…"))+("<div class=\"loading\"><span class=\"spinner\"></span>"+uiText("Đang kết nối cụm")+"</div>");
+      if(prevRoute!==currentRoute||!$('#content').children.length){
+        $('#content').innerHTML=heading(nav.find(n=>n[0]===currentRoute)[1],uiText("Đang đọc dữ liệu từ MongoDB…"))+("<div class=\"loading\"><span class=\"spinner\"></span>"+uiText("Đang kết nối cụm")+"</div>");
+      }
       try{const data=await api(`/profiles/${pid}/status`);if(id!==renderId)return;currentStatus=data;statusError='';topologyChecked=Date.now();statusCache.set(pid,{data,error:'',ts:topologyChecked});window.zmUiCache?.set('mongo:status:'+pid,data);const saved=state.profiles.find(p=>p.id===pid);if(saved&&data.seeds)saved.seeds=data.seeds;}
       catch(e){if(id!==renderId)return;currentStatus=null;statusError=e.message;statusCache.set(pid,{data:null,error:e.message,ts:Date.now()});}
     }
@@ -785,6 +794,7 @@ async function render(){
       }
     }
     if(currentRoute==='upgrade')loadCompatibility();
+    let scrolledToRow=false;
     if(currentRoute==='machines'||currentRoute==='replica'){
       const endpoint=new URLSearchParams(location.hash.split('?')[1]).get('member');
       const row=Array.from(document.querySelectorAll('tr[data-node]')).find(r=>r.dataset.node===endpoint);
@@ -792,8 +802,10 @@ async function render(){
         row.classList.add('selected-node');
         row.focus({preventScroll:true});
         row.scrollIntoView({block:'center'});
+        scrolledToRow=true;
       }
     }
+    if(!scrolledToRow&&prevRoute===currentRoute&&prevScroll>0)window.scrollTo(0,prevScroll);
     if(revalidateStatus)refreshTopology(true);
   }
   else {
@@ -1146,10 +1158,30 @@ async function openAction(action,overrides={}){
     }
     fields+=field('destination_id',action==='restore'?dataLabel('Restore vào','Restore to'):dataLabel('Cụm đích','Destination cluster'),overrides.destination_id||(action==='restore'?'':targets[0].id),'select',action==='restore'?dataLabel('Chọn cụm để tự tìm primary, hoặc chọn máy để ghi trực tiếp vào MongoDB trên máy đó. Primary sẽ sao chép thay đổi sang các secondary.','Choose a cluster for primary discovery or a server for a direct write. A primary replicates changes to its secondaries.'):'',true,options);
   }
+  if(action==='add_member'){
+    const activeHosts=new Set((currentStatus?.members||[]).map(m=>m.host));
+    const savedNodes=machines().map(m=>{
+      const ep=m.mongo_endpoint||(m.host?(m.host.includes(':')?'['+m.host+']':m.host)+':27017':'');
+      return ep&&!activeHosts.has(ep)?{id:m.id,name:m.name,ep,same:m.profile_id===cluster?.id}:null;
+    }).filter(Boolean).sort((a,b)=>(b.same-a.same)||a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'}));
+    if(savedNodes.length){
+      const curHost=overrides.host||'';
+      const opts=`<option value="">${esc(dataLabel('-- Chọn máy chủ hoặc nhập địa chỉ bên dưới --','-- Select a saved server or enter address below --'))}</option>`+savedNodes.map(n=>`<option value="${esc(n.ep)}" ${n.ep===curHost?'selected':''}>${esc(n.name+' · '+n.ep)}</option>`).join('');
+      fields+=`<label class="field wide"><span>${esc(dataLabel('Chọn nhanh từ Máy chủ đã lưu','Quick-pick from saved servers'))}</span><select id="add-member-picker">${opts}</select></label>`;
+    }
+  }
   for(const entry of schema.fields){const f=[...entry];if(overrides[f[0]]!==undefined)f[2]=overrides[f[0]];fields+=field(...f);}
   const heading=overrides.combined?(action==='ubuntu_upgrade'?dataLabel('Nâng cả hai · 1/2 · Ubuntu','Upgrade both · 1/2 · Ubuntu'):dataLabel('Nâng cả hai · 2/2 · MongoDB','Upgrade both · 2/2 · MongoDB')):schema.title;
   modal(heading,`<form id="action-form" class="${upgrade?'upgrade-form':''}"><div class="modal-body">${schema.fields.some(f=>f[0]==='series')&&releaseOptions?.cached?`<div class="callout">${dataLabel('Đang dùng danh mục đã lưu do nguồn phát hành tạm thời không truy cập được.','Showing saved releases because the official feed is unavailable.')}</div>`:''}${schema.note&&!upgrade?`<div class="callout">${schema.note}</div>`:''}<div class="form-grid">${fields}</div><div id="form-error"></div></div><div class="modal-footer">${['add_member','join_fresh'].includes(action)?button(dataLabel('Cấu hình SSH cho VPS','Configure VPS SSH'),'node-ssh-new','server'):''}${action==='add_member'?button(dataLabel('Tự lấy keyfile từ Primary','Copy keyfile from Primary'),'node-auto-keyfile','key'):''}${action==='install'?button(dataLabel('Kiểm tra Ubuntu','Check Ubuntu'),'ubuntu-from-install'):''}${action==='backup_schedule'&&currentSchedule()?.enabled?button(dataLabel('Tạm dừng lịch','Pause schedule'),'schedule-pause'):''}${button(uiText("Hủy"),'modal-close')}<button class="button primary" type="submit">${upgrade?dataLabel('Xem kế hoạch nâng','Preview upgrade') : action==='backup_schedule'?dataLabel('Lưu và bật lịch','Save and enable'):uiText("Xem lại thao tác →")}</button></div></form>`);
   const form=$('#action-form');
+  const nodePicker=$('#add-member-picker',form);
+  if(nodePicker&&form.elements.host){
+    nodePicker.onchange=()=>{if(nodePicker.value)form.elements.host.value=nodePicker.value;};
+    form.elements.host.addEventListener('input',()=>{
+      const v=form.elements.host.value.trim();
+      nodePicker.value=Array.from(nodePicker.options).some(o=>o.value===v)?v:'';
+    });
+  }
   if(form.elements.frequency){
     const {frequency,cron}=form.elements;
     frequency.onchange=()=>{if(frequency.value==='custom')cron.focus();else cron.value=frequency.value;};
@@ -1334,7 +1366,11 @@ function showPreview(plan){
   const repairNotice=actionContext.action==='service'&&plan.params.operation==='repair_keyfile'
     ? '<div class="callout">'+esc(dataLabel('Manager sẽ đặt quyền keyfile thành 0400 rồi khởi động dịch vụ đang dừng.','Manager will set the keyfile mode to 0400 and start the stopped service.'))+'</div>'
     : '';
-  modal(uiText("Xác nhận thao tác"),`<div class="modal-body${electionPicker?' step-down-review':''}"><div class="review-params"><div class="review-row"><span>${uiText("Tác vụ")}</span><span>${esc(plan.label)}</span></div><div class="review-row"><span>${uiText("Máy / cụm đích")}</span><span>${esc(plan.target)}</span></div>${Object.entries(plan.params).map(([k,v])=>`<div class="review-row"><span>${esc(labels[k]||k)}</span><span>${esc(k==='operation'&&actionContext.action==='service'?(schema.fields[0][6].find(option=>option.value===v)?.label||v):k==='destination_id'?(profiles().find(p=>p.id===v)?.name||v):k==='databases'?(v.join(', ')||uiText('Tất cả')):typeof v==='boolean'?(v?uiText("Bật"):uiText("Tắt")):v||'—')}</span></div>`).join('')}</div>${actionContext.action==='mongo_upgrade'?field('backup_confirmed',dataLabel('Tôi đã có bản sao lưu có thể phục hồi','I have a recoverable backup'),false,'checkbox'):''}${electionPicker}${repairNotice}${plan.notices.map(n=>`<div class="callout">${esc(n)}</div>`).join('')}${demo?("<div class=\"callout neutral\">"+uiText("Đây là mô phỏng. Không có lệnh nào được gửi đến máy chủ.")+"</div>"):''}<div id="form-error"></div></div>`,(['remove_member','step_down','arbiter_upgrade'].includes(actionContext.action)?button(uiText("Hủy"),'modal-close'):button(uiText("Quay lại"),'action-back'))+button(demo?uiText("Chạy mô phỏng"):uiText("Thực hiện"),'action-apply','check','primary'));
+  const hasRemoveSsh=actionContext.action==='remove_member'&&machines().some(m=>m.profile_id===actionContext.profileId&&m.mongo_endpoint===plan.params.host&&m.mode==='ssh');
+  const removeStopOption=hasRemoveSsh
+    ? `<div style="margin:12px 0">${field('stop_service',dataLabel('Dừng mongod và tắt tự khởi động trên VPS trước khi gỡ','Stop mongod and disable autostart on VPS before removing'),plan.params.stop_service!==false,'checkbox',dataLabel('Bỏ chọn nếu muốn giữ dịch vụ mongod đang chạy để thêm lại nhanh sau đó.','Uncheck to keep mongod running for quick re-adding later.'),true)}</div>`
+    : '';
+  modal(uiText("Xác nhận thao tác"),`<div class="modal-body${electionPicker?' step-down-review':''}"><div class="review-params"><div class="review-row"><span>${uiText("Tác vụ")}</span><span>${esc(plan.label)}</span></div><div class="review-row"><span>${uiText("Máy / cụm đích")}</span><span>${esc(plan.target)}</span></div>${Object.entries(plan.params).filter(([k])=>k!=='stop_service').map(([k,v])=>`<div class="review-row"><span>${esc(labels[k]||k)}</span><span>${esc(k==='operation'&&actionContext.action==='service'?(schema.fields[0][6].find(option=>option.value===v)?.label||v):k==='destination_id'?(profiles().find(p=>p.id===v)?.name||v):k==='databases'?(v.join(', ')||uiText('Tất cả')):typeof v==='boolean'?(v?uiText("Bật"):uiText("Tắt")):v||'—')}</span></div>`).join('')}</div>${actionContext.action==='mongo_upgrade'?field('backup_confirmed',dataLabel('Tôi đã có bản sao lưu có thể phục hồi','I have a recoverable backup'),false,'checkbox'):''}${removeStopOption}${electionPicker}${repairNotice}${plan.notices.map(n=>`<div class="callout">${esc(n)}</div>`).join('')}${demo?("<div class=\"callout neutral\">"+uiText("Đây là mô phỏng. Không có lệnh nào được gửi đến máy chủ.")+"</div>"):''}<div id="form-error"></div></div>`,(['remove_member','step_down','arbiter_upgrade'].includes(actionContext.action)?button(uiText("Hủy"),'modal-close'):button(uiText("Quay lại"),'action-back'))+button(demo?uiText("Chạy mô phỏng"):uiText("Thực hiện"),'action-apply','check','primary'));
   followPackageActivity(plan);
 }
 function sshKeyButton(id){
@@ -1371,6 +1407,7 @@ function showJob(job){
   const revision=JSON.stringify([job.id,job.status,job.events.length,job.events.at(-1),job.upgrade_progress,['install','ubuntu_upgrade','mongo_upgrade','arbiter_upgrade'].includes(job.action)&&job.status==='running'?Math.floor(Date.now()/10000):0]);
   if(sameJob&&terminal.dataset.revision===revision)return;
   jobId=job.id;
+  if(!demo){sessionStorage.setItem('mongo-open-job',job.id);sessionStorage.removeItem('mongo-dismissed-job');}
   if(job.status==='succeeded'&&job.action==='backup'&&job.result?.archives&&job.profile_id===profile()?.id){
     const archive=job.result;
     backupItems=[archive,...backupItems.filter(b=>b.id!==archive.id&&b.machine_id===archive.machine_id)].sort((a,b)=>b.time.localeCompare(a.time));
@@ -1695,15 +1732,13 @@ document.addEventListener('click',async event=>{
     if(act==='profile-edit'){const p=profiles().find(p=>p.id===target.dataset.id)||profile();if(p)showRecord('profiles',p);return;}
     if(act==='member-ssh'){
       const endpoint=target.dataset.host;
-      const host=endpoint.slice(0,endpoint.lastIndexOf(':')).replace(/^\[|\]$/g,'');
       const name=target.closest('tr').querySelector('strong').textContent;
-      showRecord('machines');
+      showRecord('machines',null,{mongo_endpoint:endpoint,ssh_auth:'password'});
       const fields=$('#record-form').elements;
-      fields.name.dataset.fallback=name;
-      if(!/^mongo-\d+$/.test(name))fields.name.value=name;
-      fields.host.value=host;
-      fields.mongo_endpoint.value=endpoint;
-      fields.ssh_auth.value='password';
+      if(fields.name){
+        fields.name.dataset.fallback=name;
+        if(!/^mongo-\d+$/.test(name))fields.name.value=name;
+      }
       syncSSHFields();
       return;
     }
@@ -1741,6 +1776,47 @@ document.addEventListener('click',async event=>{
     }
     if(act==='mongo-srv-prev'){if(mongoServerPage>1){mongoServerPage--;render();}return;}
     if(act==='mongo-srv-next'){mongoServerPage++;render();return;}
+    if(act==='machine-inspect'){
+      const m=machines().find(x=>x.id===target.dataset.id);
+      if(!m)return;
+      modal(dataLabel('Kiểm tra & Nhật ký · ','Inspect & Logs · ')+m.name,`<div class="modal-body"><div class="cards compact-cards"><article class="feature-card"><span class="quick-icon">${icon('pulse')}</span><h2>${esc(uiText("Kiểm tra môi trường"))}</h2><p>${esc(dataLabel('Kiểm tra SSH, phiên bản Ubuntu, công cụ MongoDB và trạng thái cổng trên VPS.','Check SSH, Ubuntu version, MongoDB tools and port status on this VPS.'))}</p><div class="actions" style="flex-direction:column;align-items:stretch;width:100%">${button(uiText("Kiểm tra"),'preflight','pulse','',`data-id="${esc(m.id)}"`)}</div></article><article class="feature-card"><span class="quick-icon">${icon('terminal')}</span><h2>${esc(uiText("Xem nhật ký dịch vụ"))}</h2><p>${esc(uiText("Đọc 100 dòng journal gần nhất của service đã cấu hình."))}</p><div class="actions" style="flex-direction:column;align-items:stretch;width:100%">${button(dataLabel('Mở nhật ký','Open logs'),'logs','terminal','',`data-id="${esc(m.id)}"`)}</div></article></div></div>`,button(uiText("Đóng"),'modal-close'));
+      return;
+    }
+    if(act==='machine-join'){
+      const m=machines().find(x=>x.id===target.dataset.id);
+      if(!m)return;
+      const ep=m.mongo_endpoint||(m.host?(m.host.includes(':')?'['+m.host+']':m.host)+':27017':'');
+      const secDirect=ep?button(dataLabel('Thêm trực tiếp','Add directly'),'add-member','plus','',`data-host="${esc(ep)}"`):'';
+      const arbDirect=ep?button(dataLabel('Thêm trực tiếp','Add directly'),'mongo-arbiter','plus','',`data-host="${esc(ep)}"`):'';
+      modal(dataLabel('Thêm vào cụm · ','Add to cluster · ')+m.name,`<div class="modal-body"><div class="cards compact-cards"><article class="feature-card"><span class="quick-icon">${icon('server')}</span><h2>Secondary</h2><p>${esc(dataLabel('Lưu bản sao dữ liệu, đồng bộ từ Primary và có thể bầu làm Primary.','Stores a data copy, syncs from Primary, and can be elected Primary.'))}</p><div class="actions" style="flex-direction:column;align-items:stretch;width:100%">${secDirect}${button(dataLabel('Cài / chuẩn bị qua SSH','Prepare via SSH'),'join-fresh','server','',`data-id="${esc(m.id)}"`)}</div></article><article class="feature-card"><span class="quick-icon">${icon('cluster')}</span><h2>Arbiter</h2><p>${esc(dataLabel('Chỉ tham gia bỏ phiếu quorum, không lưu dữ liệu MongoDB.','Votes in elections for quorum only, without storing data.'))}</p><div class="actions" style="flex-direction:column;align-items:stretch;width:100%">${arbDirect}${button(dataLabel('Cài / chuẩn bị qua SSH','Prepare via SSH'),'ssh-arbiter','server','',`data-id="${esc(m.id)}"`)}</div></article></div></div>`,button(uiText("Đóng"),'modal-close'));
+      return;
+    }
+    if(act==='machine-cluster-one'){
+      if(demo){toast(uiText("Hồ sơ xem thử không được lưu. Chuyển sang dữ liệu thật để kết nối."));return;}
+      const m=machines().find(x=>x.id===target.dataset.id);
+      if(!m)return;
+      const opts=`<option value="" ${!m.profile_id?'selected':''}>${esc(dataLabel('Chưa liên kết cụm (độc lập)','Unlinked (standalone)'))}</option>`+profiles().map(p=>`<option value="${esc(p.id)}" ${p.id===m.profile_id?'selected':''}>${esc(p.name)}</option>`).join('');
+      const unlinkBtn=m.profile_id?`<button type="button" class="button danger" id="co-unlink">${icon('trash')}${esc(dataLabel('Bỏ gán cụm','Unlink cluster'))}</button>`:'';
+      modal(dataLabel('Gán / bỏ gán cụm','Assign / unlink cluster'),`<form id="cluster-one-form"><div class="modal-body"><p style="margin:0 0 12px"><strong>${esc(m.name)}</strong>${m.mongo_endpoint||m.host?` <span class="mono" style="color:var(--muted)">(${esc(m.mongo_endpoint||m.host)})</span>`:''}</p><label class="field wide"><span>${esc(dataLabel('Cụm MongoDB','MongoDB cluster'))}</span><select name="profile_id">${opts}</select></label><div id="form-error"></div></div><div class="modal-footer">${unlinkBtn}${button(uiText("Hủy"),'modal-close')}<button class="button primary" type="submit">${icon('check')}${esc(dataLabel('Lưu','Save'))}</button></div></form>`);
+      const saveCluster=async(pid,btn)=>{
+        if(btn)btn.disabled=true;
+        try{
+          await api('/machines/'+encodeURIComponent(m.id)+'/cluster',{method:'PATCH',body:JSON.stringify({profile_id:pid||''})});
+          $('#modal').close();
+          const chosen=profiles().find(p=>p.id===pid)?.name;
+          toast(chosen?(dataLabel('Đã gán vào cụm ','Assigned to cluster ')+chosen):dataLabel('Đã bỏ gán cụm.','Cluster unlinked.'));
+          await refreshState();await render();
+        }catch(err){$('#form-error').textContent=err.message;if(btn)btn.disabled=false;}
+      };
+      if($('#co-unlink'))$('#co-unlink').onclick=e=>saveCluster('',e.currentTarget);
+      $('#cluster-one-form').onsubmit=e=>{
+        e.preventDefault();
+        const pid=e.target.elements.profile_id.value||'';
+        if(pid===(m.profile_id||'')){$('#modal').close();return;}
+        saveCluster(pid,e.submitter);
+      };
+      return;
+    }
     if(act==='machine-cluster'){
       if(demo){toast(uiText("Hồ sơ xem thử không được lưu. Chuyển sang dữ liệu thật để kết nối."));return;}
       const all=machines();
@@ -1840,13 +1916,22 @@ document.addEventListener('click',async event=>{
     }
     if(act==='job-open'){await openJob(target.dataset.id);return;}
     if(act==='job-copy'){
-      const job=jobs().find(j=>j.id===target.dataset.id);
       const pres=[...$('#modal .modal-body').querySelectorAll('pre')];
-      const raw=job?.result?.log||(job?.result?(typeof job.result==='string'?job.result:JSON.stringify(job.result,null,2)):pres.map(p=>p.textContent).join('\n\n'));
+      const raw=pres.map(p=>p.textContent.trim()).filter(Boolean).join('\n\n');
       if(raw){
-        await navigator.clipboard?.writeText(raw);
+        let ok=false;
+        try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(raw);ok=true;}}catch{}
+        if(!ok){
+          const ta=document.createElement('textarea');
+          ta.value=raw;ta.setAttribute('readonly','');
+          ta.style.cssText='position:fixed;left:-9999px;top:0;opacity:0';
+          const host=$('#modal')?.open?$('#modal'):document.body;
+          host.appendChild(ta);ta.focus();ta.select();ta.setSelectionRange(0,raw.length);
+          try{ok=document.execCommand('copy');}catch{}
+          ta.remove();
+        }
         const prev=target.innerHTML;
-        target.textContent='✓ '+dataLabel('Đã sao chép','Copied');
+        target.textContent=ok?('✓ '+dataLabel('Đã sao chép','Copied')):dataLabel('Không sao chép được','Copy failed');
         setTimeout(()=>{if(target.isConnected)target.innerHTML=prev;},2000);
       }
       return;
@@ -1876,6 +1961,11 @@ document.addEventListener('click',async event=>{
       if(actionContext.action==='step_down'&&host){
         const params={host};
         plan=demo?{...plan,params}:await api('/plans',{method:'POST',body:JSON.stringify({action:'step_down',profile_id:actionContext.profileId,params})});
+      }
+      const stopBox=$('#modal [name="stop_service"]');
+      if(actionContext.action==='remove_member'&&stopBox&&!stopBox.checked){
+        const params={...actionContext.overrides,stop_service:false};
+        plan=demo?{...plan,params}:await api('/plans',{method:'POST',body:JSON.stringify({action:'remove_member',profile_id:actionContext.profileId,params})});
       }
       await runPlan(actionContext.action,plan,plan.confirmation);return;
     }
@@ -1953,7 +2043,7 @@ document.addEventListener('change',e=>{
 $('#profile-select').addEventListener('change',async event=>{if(mongoNavStack.length<=1)_mongoResetNavStack=true;backupItems=[];backupListedHost=null;jobId=null;pendingJoin=false;pendingJoinOptions={};selected=event.target.value;if(currentRoute==='upgrade')history.replaceState(null,'','#upgrade');if(!demo)localStorage.setItem('mongo-manager-profile',selected);currentStatus=null;statusError='';await render();});
 $('#navigation').addEventListener('click',e=>{const a=e.target.closest('a');if(a)resetMongoTopNavClick(a.getAttribute('href'));});
 $('#sidebar .brand')?.addEventListener('click',()=>resetMongoTopNavClick('#overview'));
-$('#modal').addEventListener('close',()=>{if(!$('#modal').open)$('#modal-content').replaceChildren();jobId=null;if(currentRoute==='backup')$('#content').innerHTML=backupPage();});
+$('#modal').addEventListener('close',()=>{if(!$('#modal').open)$('#modal-content').replaceChildren();if(jobId)sessionStorage.setItem('mongo-dismissed-job',jobId);sessionStorage.removeItem('mongo-open-job');jobId=null;if(currentRoute==='backup')$('#content').innerHTML=backupPage();});
 window.addEventListener('hashchange',()=>{if(!document.body.classList.contains('auth-pending'))render();});
 document.addEventListener('click',e=>{if(document.body.classList.contains('nav-open')&&!e.target.closest('#sidebar,.sidebar-toggle')){document.body.classList.remove('nav-open');syncSidebarToggle();}});
 let pollBusy=false, scheduleChecked=0;
@@ -2021,12 +2111,20 @@ async function enterWorkspace(auth){
     wsBtn.onclick=()=>window.zmWorkspaceHelper.setTarget('');
     topActions.prepend(wsBtn);
   }
+  const restoreOpenJob=()=>{
+    if(demo||$('#modal').open)return;
+    const saved=sessionStorage.getItem('mongo-open-job');
+    if(saved){openJob(saved).catch(()=>sessionStorage.removeItem('mongo-open-job'));return;}
+    const dismissed=sessionStorage.getItem('mongo-dismissed-job');
+    const active=jobs().find(j=>['queued','running'].includes(j.status)&&j.id!==dismissed);
+    if(active)openJob(active.id).catch(()=>{});
+  };
   const cachedState=!demo?window.zmUiCache?.get('mongo:state'):null;
   if(cachedState){
-    state=cachedState;updateChrome();render();
-    refreshState().then(()=>render()).catch(()=>{});
+    state=cachedState;updateChrome();render();restoreOpenJob();
+    refreshState().then(()=>{render();restoreOpenJob();}).catch(()=>{});
   }else{
-    await refreshState();await render();
+    await refreshState();await render();restoreOpenJob();
   }
   warmMongoDataTab();
   clearInterval(pollTimer);pollTimer=setInterval(poll,2500);
