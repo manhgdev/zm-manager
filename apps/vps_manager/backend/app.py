@@ -891,8 +891,8 @@ def register(app):
         migrate_cmd: str = Field(default="", max_length=1000)
         linked_dbs: list[str] = Field(default_factory=list, max_length=10)
         healthcheck_path: str = Field(default="", max_length=256)
-        port: int = Field(default=3000, ge=1, le=65535)
-        container_port: int = Field(default=3000, ge=1, le=65535)
+        port: int = Field(default=3000, ge=0, le=65535)
+        container_port: int = Field(default=3000, ge=0, le=65535)
         public_port: bool = False
         run_user: str = Field(default="", max_length=64)
         env_content: str | None = Field(default=None, max_length=65536, repr=False)
@@ -1151,7 +1151,17 @@ def register(app):
                 if live.get("listening_port") and updated.get("port") != live["listening_port"]:
                     updated["port"] = int(live["listening_port"])
                     changed = True
-                if not updated.get("nginx_domain") and live.get("nginx_domain"):
+                elif live.get("no_port") and updated.get("port"):
+                    updated["port"] = 0
+                    changed = True
+                if live.get("nginx_domain_sync"):
+                    new_dom = live.get("nginx_domain") or ""
+                    new_names = live.get("nginx_names") or []
+                    if updated.get("nginx_domain") != new_dom or (updated.get("nginx_names") or []) != new_names:
+                        updated["nginx_domain"] = new_dom
+                        updated["nginx_names"] = new_names
+                        changed = True
+                elif not updated.get("nginx_domain") and live.get("nginx_domain"):
                     updated["nginx_domain"] = live["nginx_domain"]
                     updated["nginx_names"] = live.get("nginx_names") or []
                     changed = True

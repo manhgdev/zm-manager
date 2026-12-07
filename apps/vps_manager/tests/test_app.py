@@ -543,3 +543,260 @@ def test_start_runtime_pm2_reloads_in_place_when_existing(monkeypatch, tmp_path)
     )
     assert res_wrap.get("reloaded") is True
     assert cmds[-1] == "pm2 reload my-web --update-env && pm2 save"
+
+
+def test_deploy_status_clears_stale_domain_from_sibling_port(monkeypatch, tmp_path):
+    from apps.vps_manager.backend import deploy_worker
+
+    proj_dir = tmp_path / "api_express"
+    proj_dir.mkdir()
+    norm_dir = str(proj_dir)
+
+    monkeypatch.setattr(deploy_worker, "_scan_nginx_vhosts", lambda: ({4003: ["api.zm.io.vn"]}, []))
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_listening_pids",
+        lambda: [
+            {"pid": 1001, "port": 4003, "process": "bun"},
+            {"pid": 1002, "port": 3000, "process": "bun"},
+            {"pid": 1003, "port": 5000, "process": "bun"},
+        ],
+    )
+    monkeypatch.setattr(deploy_worker.os, "readlink", lambda path: norm_dir if path.startswith("/proc/") else "")
+    monkeypatch.setattr(deploy_worker, "_is_port_listening", lambda port: port in {3000, 4003, 5000})
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_pm2_all",
+        lambda users: {
+            "4003": {"name": "4003", "user": "root", "exec_path": f"{norm_dir}/index.js", "cwd": norm_dir, "status": "online", "pid": 1001, "pm_port": 4003, "restarts": 0},
+            "3000-cron": {"name": "3000-cron", "user": "root", "exec_path": f"{norm_dir}/cron.js", "cwd": norm_dir, "status": "online", "pid": 1002, "pm_port": 3000, "restarts": 0},
+            "5000-tunnel": {"name": "5000-tunnel", "user": "root", "exec_path": f"{norm_dir}/tunnel.js", "cwd": norm_dir, "status": "online", "pid": 1003, "pm_port": 5000, "restarts": 0},
+        },
+    )
+
+    res = deploy_worker.deploy_status({
+        "apps": [
+            {
+                "id": "1",
+                "name": "3000-cron",
+                "service_name": "3000-cron",
+                "runtime_mode": "pm2",
+                "target_dir": norm_dir,
+                "managed_origin": "discovered",
+                "port": 3000,
+                "nginx_domain": "api.zm.io.vn",
+            },
+            {
+                "id": "2",
+                "name": "4003",
+                "service_name": "4003",
+                "runtime_mode": "pm2",
+                "target_dir": norm_dir,
+                "managed_origin": "discovered",
+                "port": 4003,
+                "nginx_domain": "api.zm.io.vn",
+            },
+            {
+                "id": "3",
+                "name": "5000-tunnel",
+                "service_name": "5000-tunnel",
+                "runtime_mode": "pm2",
+                "target_dir": norm_dir,
+                "managed_origin": "discovered",
+                "port": 5000,
+                "nginx_domain": "tunnel.example.com",
+            },
+        ]
+    })
+
+    st_cron = res["statuses"]["1"]
+    assert st_cron["listening_port"] == 3000
+    assert st_cron["nginx_domain"] == ""
+    assert st_cron["nginx_domain_sync"] is True
+
+    st_api = res["statuses"]["2"]
+    assert st_api["listening_port"] == 4003
+    assert st_api["nginx_domain"] == "api.zm.io.vn"
+    assert st_api["nginx_domain_sync"] is False
+
+    st_tunnel = res["statuses"]["3"]
+    assert st_tunnel["nginx_domain_sync"] is False
+
+
+def test_deploy_status_does_not_fallback_to_stale_saved_port_for_domain(monkeypatch, tmp_path):
+    from apps.vps_manager.backend import deploy_worker
+
+    proj_dir = tmp_path / "api_express"
+    proj_dir.mkdir()
+    norm_dir = str(proj_dir)
+
+    monkeypatch.setattr(deploy_worker, "_scan_nginx_vhosts", lambda: ({4003: ["api.zm.io.vn"]}, []))
+    monkeypatch.setattr(deploy_worker, "_scan_listening_pids", lambda: [{"pid": 1002, "port": 3000, "process": "bun"}])
+    monkeypatch.setattr(deploy_worker, "_is_port_listening", lambda port: port in {3000, 4003})
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_pm2_all",
+        lambda users: {
+            "3000-cron": {"name": "3000-cron", "user": "root", "exec_path": f"{norm_dir}/cron.js", "cwd": norm_dir, "status": "online", "pid": 1002, "pm_port": 3000, "restarts": 0},
+        },
+    )
+
+    res = deploy_worker.deploy_status({
+        "apps": [
+            {
+                "id": "1",
+                "name": "3000-cron",
+                "service_name": "3000-cron",
+                "runtime_mode": "pm2",
+                "target_dir": norm_dir,
+                "managed_origin": "discovered",
+                "port": 4003,
+                "nginx_domain": "",
+            },
+        ]
+    })
+
+    st = res["statuses"]["1"]
+    assert st["listening_port"] == 3000
+    assert st["nginx_domain"] == ""
+
+
+def test_inspect_path_does_not_borrow_sibling_pm2_domain(monkeypatch, tmp_path):
+    from apps.vps_manager.backend import deploy_worker
+
+    proj_dir = tmp_path / "api_express"
+    proj_dir.mkdir()
+    (proj_dir / ".env").write_text("PORT=4003\n", encoding="utf-8")
+    norm_dir = str(proj_dir)
+
+    monkeypatch.setattr(deploy_worker, "probe_tools", lambda user: {})
+    monkeypatch.setattr(deploy_worker, "probe_used_ports", lambda: [3000, 4003])
+    monkeypatch.setattr(deploy_worker, "_scan_nginx_vhosts", lambda: ({4003: ["api.zm.io.vn"]}, []))
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_listening_pids",
+        lambda: [
+            {"pid": 1001, "port": 4003, "process": "bun"},
+            {"pid": 1002, "port": 3000, "process": "bun"},
+        ],
+    )
+    monkeypatch.setattr(deploy_worker.os, "readlink", lambda path: norm_dir if path.startswith("/proc/") else "")
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_pm2_all",
+        lambda users: {
+            "4003": {"name": "4003", "user": "root", "exec_path": f"{norm_dir}/index.js", "cwd": norm_dir, "status": "online", "pid": 1001, "pm_port": 4003, "restarts": 0},
+            "3000-cron": {"name": "3000-cron", "user": "root", "exec_path": f"{norm_dir}/cron.js", "cwd": norm_dir, "status": "online", "pid": 1002, "pm_port": 3000, "restarts": 0},
+        },
+    )
+
+    info_cron = deploy_worker.inspect_path({"target_dir": norm_dir, "run_user": "root", "service_name": "3000-cron", "port": 0})
+    assert info_cron.get("detected_port") == 3000
+    assert info_cron["nginx_domain"] == ""
+
+    info_api = deploy_worker.inspect_path({"target_dir": norm_dir, "run_user": "root", "service_name": "4003", "port": 0})
+    assert info_api.get("detected_port") == 4003
+    assert info_api["nginx_domain"] == "api.zm.io.vn"
+
+
+def test_deploy_discover_pm2_without_real_port_does_not_attach_default_domain(monkeypatch, tmp_path):
+    from apps.vps_manager.backend import deploy_worker
+
+    proj_dir = tmp_path / "api_express"
+    proj_dir.mkdir()
+    norm_dir = str(proj_dir)
+
+    monkeypatch.setattr(deploy_worker, "_scan_nginx_vhosts", lambda: ({3000: ["web.example.com"]}, []))
+    monkeypatch.setattr(deploy_worker, "_scan_listening_pids", lambda: [])
+    monkeypatch.setattr(deploy_worker, "_scan_compose_projects", lambda: {})
+    monkeypatch.setattr(deploy_worker, "_scan_docker_standalone_containers", lambda: [])
+    monkeypatch.setattr(deploy_worker, "_scan_custom_systemd_units", lambda *a, **k: ([], set()))
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_pm2_all",
+        lambda users: {
+            "3000-cron": {"name": "3000-cron", "user": "root", "cwd": norm_dir, "status": "online", "pid": 222, "restarts": 0},
+        },
+    )
+
+    res = deploy_worker.deploy_discover({"login_user": "root", "existing_apps": []})
+    items = {d["service_name"]: d for d in res["discovered"]}
+    assert "3000-cron" in items
+    assert items["3000-cron"]["port"] == 0
+    assert items["3000-cron"]["nginx_domain"] == ""
+
+
+def test_deploy_status_pm2_worker_without_port_does_not_claim_other_pm2_port(monkeypatch, tmp_path):
+    from apps.vps_manager.backend import deploy_service, deploy_worker
+
+    cron_dir = tmp_path / "api_express"
+    cron_dir.mkdir()
+    mod_dir = tmp_path / "pm2-logrotate"
+    mod_dir.mkdir()
+
+    monkeypatch.setattr(deploy_worker, "_scan_nginx_vhosts", lambda: ({}, []))
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_listening_pids",
+        lambda: [{"pid": 1002, "port": 3000, "process": "bun"}],
+    )
+    monkeypatch.setattr(deploy_worker, "_is_port_listening", lambda port: port == 3000)
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_pm2_all",
+        lambda users: {
+            "3000-cron": {"name": "3000-cron", "user": "root", "exec_path": str(cron_dir / "cron.js"), "cwd": str(cron_dir), "status": "online", "pid": 1002, "pm_port": 3000, "restarts": 0},
+            "pm2-logrotate": {"name": "pm2-logrotate", "user": "root", "exec_path": str(mod_dir / "app.js"), "cwd": str(mod_dir), "status": "online", "pid": 2005, "pm_port": None, "restarts": 0},
+        },
+    )
+
+    res = deploy_worker.deploy_status({
+        "apps": [
+            {
+                "id": "1",
+                "name": "3000-cron",
+                "service_name": "3000-cron",
+                "runtime_mode": "pm2",
+                "target_dir": str(cron_dir),
+                "managed_origin": "discovered",
+                "port": 3000,
+                "nginx_domain": "",
+            },
+            {
+                "id": "6",
+                "name": "pm2-logrotate",
+                "service_name": "pm2-logrotate",
+                "runtime_mode": "pm2",
+                "target_dir": str(mod_dir),
+                "managed_origin": "discovered",
+                "port": 3000,
+                "nginx_domain": "",
+            },
+        ]
+    })
+
+    st_cron = res["statuses"]["1"]
+    assert st_cron["listening_port"] == 3000
+    assert st_cron["port_listening"] is True
+    assert st_cron["no_port"] is False
+
+    st_rot = res["statuses"]["6"]
+    assert st_rot["listening_port"] is None
+    assert st_rot["port_listening"] is False
+    assert st_rot["no_port"] is True
+
+    norm = deploy_service.normalize_app_fields(
+        {
+            "name": "pm2-logrotate",
+            "service_name": "pm2-logrotate",
+            "source_type": "existing",
+            "target_dir": str(mod_dir),
+            "runtime_mode": "pm2",
+            "port": 0,
+            "container_port": 0,
+        },
+        None,
+        "app-rot",
+        {"id": "m1"},
+    )
+    assert norm["port"] == 0

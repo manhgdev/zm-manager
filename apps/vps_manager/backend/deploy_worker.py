@@ -963,49 +963,62 @@ def inspect_path(p: dict) -> dict:
                 pid_to_port = {int(lr["pid"]): int(lr["port"]) for lr in listen_rows if lr.get("pid")}
                 listening_set = {int(lr["port"]) for lr in listen_rows}
                 pm2_entries = list(_scan_pm2_all([run_user, "root"]).values())
+                matched_service = False
+                matched_service_port: int | None = None
+                other_pm2_ports: set[int] = set()
                 for pm_entry in pm2_entries:
+                    pm_found_port = _find_descendant_port(int(pm_entry["pid"]) if pm_entry.get("pid") else None, pid_to_port) or pm_entry.get("pm_port")
                     if sname_hint and pm_entry.get("name") == sname_hint:
-                        pm_found_port = _find_descendant_port(int(pm_entry["pid"]) if pm_entry.get("pid") else None, pid_to_port) or pm_entry.get("pm_port")
+                        matched_service = True
                         if pm_found_port:
-                            cand_ports.append(int(pm_found_port))
-                if sname_hint.isdigit() and 1024 <= int(sname_hint) <= 65535 and int(sname_hint) in listening_set:
-                    cand_ports.append(int(sname_hint))
-                env_file = target_dir / ".env"
-                if env_file.is_file():
-                    try:
-                        env_port = _extract_port_from_text(env_file.read_text(errors="replace"))
-                        if env_port:
-                            cand_ports.append(env_port)
-                    except OSError:
-                        pass
-                for cfg_name in ("ecosystem.config.js", "ecosystem.config.cjs", "ecosystem.config.json", "compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"):
-                    cfg_f = target_dir / cfg_name
-                    if cfg_f.is_file():
+                            matched_service_port = int(pm_found_port)
+                    elif sname_hint and pm_found_port:
+                        other_pm2_ports.add(int(pm_found_port))
+                if matched_service_port is None and sname_hint.isdigit() and 1024 <= int(sname_hint) <= 65535 and int(sname_hint) in listening_set:
+                    matched_service = True
+                    matched_service_port = int(sname_hint)
+
+                if matched_service_port is not None:
+                    info["detected_port"] = matched_service_port
+                    cand_ports.append(matched_service_port)
+                else:
+                    env_file = target_dir / ".env"
+                    if env_file.is_file():
                         try:
-                            cfg_port = _extract_port_from_text(cfg_f.read_text(errors="replace")[:32768])
-                            if cfg_port:
-                                cand_ports.append(cfg_port)
+                            env_port = _extract_port_from_text(env_file.read_text(errors="replace"))
+                            if env_port and env_port not in other_pm2_ports:
+                                cand_ports.append(env_port)
                         except OSError:
                             pass
-                for pm_entry in pm2_entries:
-                    if pm_entry.get("cwd") == norm_dir:
-                        pm_found_port = _find_descendant_port(int(pm_entry["pid"]) if pm_entry.get("pid") else None, pid_to_port) or pm_entry.get("pm_port")
-                        if pm_found_port:
-                            cand_ports.append(int(pm_found_port))
-                for lr in listen_rows:
-                    pid = lr.get("pid")
-                    if pid:
-                        try:
-                            cwd_s = posixpath.normpath(os.readlink(f"/proc/{pid}/cwd"))
-                            if cwd_s == norm_dir or cwd_s.startswith(norm_dir + "/"):
-                                cand_ports.append(int(lr["port"]))
-                        except OSError:
-                            pass
-                raw_port = p.get("port")
-                if str(raw_port or "").isdigit() and int(raw_port) > 0:
-                    cand_ports.append(int(raw_port))
-                if sug and sug.get("port"):
-                    cand_ports.append(int(sug["port"]))
+                    for cfg_name in ("ecosystem.config.js", "ecosystem.config.cjs", "ecosystem.config.json", "compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"):
+                        cfg_f = target_dir / cfg_name
+                        if cfg_f.is_file():
+                            try:
+                                cfg_port = _extract_port_from_text(cfg_f.read_text(errors="replace")[:32768])
+                                if cfg_port and cfg_port not in other_pm2_ports:
+                                    cand_ports.append(cfg_port)
+                            except OSError:
+                                pass
+                    if not matched_service:
+                        for pm_entry in pm2_entries:
+                            if pm_entry.get("cwd") == norm_dir:
+                                pm_found_port = _find_descendant_port(int(pm_entry["pid"]) if pm_entry.get("pid") else None, pid_to_port) or pm_entry.get("pm_port")
+                                if pm_found_port:
+                                    cand_ports.append(int(pm_found_port))
+                    for lr in listen_rows:
+                        pid = lr.get("pid")
+                        if pid:
+                            try:
+                                cwd_s = posixpath.normpath(os.readlink(f"/proc/{pid}/cwd"))
+                                if (cwd_s == norm_dir or cwd_s.startswith(norm_dir + "/")) and int(lr["port"]) not in other_pm2_ports:
+                                    cand_ports.append(int(lr["port"]))
+                            except OSError:
+                                pass
+                    raw_port = p.get("port")
+                    if str(raw_port or "").isdigit() and int(raw_port) > 0:
+                        cand_ports.append(int(raw_port))
+                    if sug and sug.get("port") and int(sug["port"]) not in other_pm2_ports:
+                        cand_ports.append(int(sug["port"]))
                 for cp in dict.fromkeys(cand_ports):
                     if cp in port_domains:
                         doms = port_domains[cp]
@@ -2013,7 +2026,18 @@ def deploy_status(p: dict) -> dict:
                     cwd_to_port[cwd_str] = int(lr["port"])
             except OSError:
                 pass
-    port_domains, static_sites = _scan_nginx_vhosts() if any(not a.get("nginx_domain") for a in apps) else ({}, [])
+    need_nginx_scan = any(not a.get("nginx_domain") or a.get("managed_origin") == "discovered" for a in apps)
+    port_domains, static_sites = _scan_nginx_vhosts() if need_nginx_scan else ({}, [])
+    domain_to_ports: dict[str, set[int]] = {}
+    for pnum, doms in port_domains.items():
+        for d in doms:
+            domain_to_ports.setdefault(d, set()).add(int(pnum))
+    static_domain_set: set[str] = set()
+    for site in static_sites:
+        if site.get("domain"):
+            static_domain_set.add(str(site["domain"]).strip().lower())
+        for n in site.get("names") or []:
+            static_domain_set.add(str(n).strip().lower())
     statuses = {}
 
     for app in apps:
@@ -2099,6 +2123,7 @@ def deploy_status(p: dict) -> dict:
         live_port: int | None = None
         live_port_verified = False
         pm_matched: dict | None = None
+        other_pm2_ports: set[int] = set()
         if rt == "pm2":
             pm_matched = _match_pm2_entry(pm2_map, sname, app.get("start_cmd") or "", tdir)
             if pm_matched:
@@ -2108,45 +2133,59 @@ def deploy_status(p: dict) -> dict:
                     live_port_verified = True
                 elif pm_matched.get("pm_port"):
                     live_port = pm_matched["pm_port"]
-        if live_port is None and sname.isdigit() and 1024 <= int(sname) <= 65535 and _is_port_listening(int(sname)):
-            live_port = int(sname)
-            live_port_verified = True
-        if live_port is None and port_up and port:
-            live_port = port
-            live_port_verified = True
-        other_pm2_ports: set[int] = set()
-        if rt == "pm2" and pm2_map:
-            for other_pm in pm2_map.values():
-                if pm_matched and other_pm.get("name") == pm_matched.get("name"):
-                    continue
-                op = _find_descendant_port(int(other_pm["pid"]) if other_pm.get("pid") else None, pid_to_port) or other_pm.get("pm_port")
-                if op:
-                    other_pm2_ports.add(int(op))
-        if live_port is None and dir_exists and (tdir / ".env").is_file():
-            try:
-                env_port = _extract_port_from_text((tdir / ".env").read_text(errors="replace"))
-                if env_port and env_port not in other_pm2_ports:
-                    live_port = env_port
-            except OSError:
-                pass
-        if live_port is None and dir_exists:
-            norm_tdir = posixpath.normpath(str(tdir))
-            cand_cwd_port = cwd_to_port.get(norm_tdir)
-            if cand_cwd_port is None:
-                for cwd_k, cwd_p in cwd_to_port.items():
-                    if cwd_k.startswith(norm_tdir + "/"):
-                        cand_cwd_port = cwd_p
-                        break
-            if cand_cwd_port and cand_cwd_port not in other_pm2_ports:
-                live_port = cand_cwd_port
+            if pm2_map:
+                for other_pm in pm2_map.values():
+                    if pm_matched and other_pm.get("name") == pm_matched.get("name"):
+                        continue
+                    op = _find_descendant_port(int(other_pm["pid"]) if other_pm.get("pid") else None, pid_to_port) or other_pm.get("pm_port")
+                    if op:
+                        other_pm2_ports.add(int(op))
+        pm2_online_no_port = bool(
+            rt == "pm2"
+            and pm_matched
+            and pm_matched.get("status") == "online"
+            and live_port is None
+            and bool(pid_to_port)
+        )
+        if not pm2_online_no_port:
+            if live_port is None and sname.isdigit() and 1024 <= int(sname) <= 65535 and _is_port_listening(int(sname)):
+                live_port = int(sname)
                 live_port_verified = True
-        if live_port is not None:
+            if live_port is None and port_up and port and port not in other_pm2_ports:
+                live_port = port
+                live_port_verified = True
+            if live_port is None and dir_exists and (tdir / ".env").is_file():
+                try:
+                    env_port = _extract_port_from_text((tdir / ".env").read_text(errors="replace"))
+                    if env_port and env_port not in other_pm2_ports:
+                        live_port = env_port
+                except OSError:
+                    pass
+            if live_port is None and dir_exists:
+                norm_tdir = posixpath.normpath(str(tdir))
+                cand_cwd_port = cwd_to_port.get(norm_tdir)
+                if cand_cwd_port is None:
+                    for cwd_k, cwd_p in cwd_to_port.items():
+                        if cwd_k.startswith(norm_tdir + "/"):
+                            cand_cwd_port = cwd_p
+                            break
+                if cand_cwd_port and cand_cwd_port not in other_pm2_ports:
+                    live_port = cand_cwd_port
+                    live_port_verified = True
+        if pm2_online_no_port:
+            port_up = False
+        elif live_port is not None:
             port_up = True if live_port_verified else _is_port_listening(int(live_port))
+        elif port in other_pm2_ports or not port:
+            port_up = False
 
         detected_domain = ""
         detected_names: list[str] = []
-        if not app.get("nginx_domain"):
-            if rt == "none" and dir_exists:
+        nginx_domain_sync = False
+        saved_domain = (app.get("nginx_domain") or "").strip().lower()
+        effective_port = None if pm2_online_no_port else (live_port if live_port is not None else (port or None))
+        if rt == "none" and dir_exists:
+            if not saved_domain:
                 norm_tdir = posixpath.normpath(str(tdir))
                 for site in static_sites:
                     sroot = posixpath.normpath(site.get("root") or "")
@@ -2154,12 +2193,21 @@ def deploy_status(p: dict) -> dict:
                         detected_domain = site["domain"]
                         detected_names = site.get("names") or []
                         break
-            else:
-                for p_cand in dict.fromkeys(x for x in (live_port, port) if x):
-                    if p_cand in port_domains:
-                        detected_domain = port_domains[p_cand][0]
-                        detected_names = port_domains[p_cand][1:]
-                        break
+        elif rt != "none":
+            if effective_port and effective_port in port_domains:
+                detected_domain = port_domains[effective_port][0]
+                detected_names = port_domains[effective_port][1:]
+            if saved_domain and app.get("managed_origin") == "discovered":
+                saved_ports = domain_to_ports.get(saved_domain, set())
+                saved_valid = bool(effective_port and effective_port in saved_ports)
+                if not saved_valid and (saved_ports or saved_domain in static_domain_set):
+                    nginx_domain_sync = True
+                elif saved_valid:
+                    detected_domain = saved_domain
+                    detected_names = [d for d in port_domains.get(effective_port, []) if d != saved_domain]
+            elif saved_domain:
+                detected_domain = ""
+                detected_names = []
 
         inferred_start_cmd = ""
         if rt == "pm2" and not (app.get("start_cmd") or "").strip() and dir_exists:
@@ -2171,8 +2219,10 @@ def deploy_status(p: dict) -> dict:
             "dir_exists": dir_exists,
             "port_listening": port_up,
             "listening_port": live_port,
+            "no_port": pm2_online_no_port,
             "nginx_domain": detected_domain,
             "nginx_names": detected_names,
+            "nginx_domain_sync": nginx_domain_sync,
             "git_commit": git_commit,
             "git_url": git_remote,
             "git_branch": git_branch,
@@ -2406,13 +2456,13 @@ _DISCOVER_SKIP_PROCS = {
 def _pm2_users_to_scan(login_user: str, existing_apps: list[dict]) -> list[str]:
     users = [login_user, "root", *[a.get("run_user") or "" for a in existing_apps]]
     home_root = Path("/home")
-    if home_root.is_dir():
-        try:
+    try:
+        if home_root.is_dir():
             for entry in home_root.iterdir():
                 if entry.is_dir() and USERNAME_RE.fullmatch(entry.name) and (entry / ".pm2").is_dir():
                     users.append(entry.name)
-        except OSError:
-            pass
+    except OSError:
+        pass
     return list(dict.fromkeys(u for u in users if u))
 
 
@@ -2815,7 +2865,7 @@ def deploy_discover(p: dict) -> dict:
         desc_port = _find_descendant_port(int(pid) if pid else None, pid_port_map) or pm.get("pm_port")
         if desc_port and norm_cwd and (norm_cwd, int(desc_port)) in existing_dir_ports:
             continue
-        port = desc_port or sug.get("port") or 3000
+        port = desc_port or (0 if pm.get("status") == "online" else (sug.get("port") or 0))
         if desc_port:
             claimed_ports.add(int(desc_port))
         if target_dir != "/opt":
@@ -2845,7 +2895,8 @@ def deploy_discover(p: dict) -> dict:
                 "port_listening": bool(pid and pid in pid_port_map),
             },
         }
-        attach_domain(item)
+        if desc_port:
+            attach_domain(item)
         discovered.append(item)
 
     # 2. Docker Compose projects
@@ -2895,7 +2946,8 @@ def deploy_discover(p: dict) -> dict:
                 "port_listening": bool(cports),
             },
         }
-        attach_domain(item)
+        if cports:
+            attach_domain(item)
         discovered.append(item)
 
     # 3. Standalone Docker containers
@@ -2930,7 +2982,8 @@ def deploy_discover(p: dict) -> dict:
                 "port_listening": bool(dc.get("port")),
             },
         }
-        attach_domain(item)
+        if dc.get("port"):
+            attach_domain(item)
         discovered.append(item)
 
     # 4. Custom Systemd services

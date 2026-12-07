@@ -867,6 +867,7 @@ async function deployPage(view, path, rev) {
       const row = document.createElement('article');
       row.className = 'deploy-app-row';
       const hasRuntime = app.runtime_mode !== 'none';
+      const displayPort = Number(live.listening_port || (live.no_port ? 0 : app.port) || 0);
       const isUp = live.state === 'running';
       const domainHtml = app.nginx_domain
         ? `<a class="deploy-domain-link" href="http://${escapeHTML(app.nginx_domain)}" target="_blank" rel="noopener noreferrer">${escapeHTML(app.nginx_domain)} ↗</a>`
@@ -885,7 +886,11 @@ async function deployPage(view, path, rev) {
           </div>
           <div class="deploy-app-meta">
             <span>📁 <code>${escapeHTML(app.target_dir)}</code></span>
-            ${hasRuntime ? `<span>🔌 :${escapeHTML(String(live.listening_port || app.port))}${live.port_listening ? ' · ' + vt('Đang lắng nghe', 'Listening') : ''}</span>` : `<span>📂 ${escapeHTML(app.output_dir || '.')}</span>`}
+            ${hasRuntime
+              ? (displayPort > 0
+                  ? `<span>🔌 :${escapeHTML(String(displayPort))}${live.port_listening ? ' · ' + vt('Đang lắng nghe', 'Listening') : ''}</span>`
+                  : `<span>⚙️ ${vt('Chạy nền · Không mở port', 'Worker · No port')}</span>`)
+              : `<span>📂 ${escapeHTML(app.output_dir || '.')}</span>`}
             <span>🌐 ${domainHtml}</span>
             ${(app.git_url || live.git_commit) ? `<span>🔀 ${escapeHTML(app.git_branch || 'git')}${live.git_commit || app.last_commit ? ' @ ' + escapeHTML(live.git_commit || app.last_commit) : ''}</span>` : ''}
             ${app.env_count ? `<span>🔐 ${app.env_count} .env</span>` : ''}
@@ -1006,7 +1011,7 @@ async function deployPage(view, path, rev) {
       const badge = deployBadgeMeta(item.live?.state || 'unknown');
       const tr = document.createElement('tr');
       const netParts = [
-        item.runtime_mode !== 'none' ? `<code>:${escapeHTML(String(item.port || 3000))}</code>` : '',
+        item.runtime_mode !== 'none' ? (Number(item.port) > 0 ? `<code>:${escapeHTML(String(item.port))}</code>` : `<span>${vt('Không mở port', 'No port')}</span>`) : '',
         item.nginx_domain ? `<span>${escapeHTML(item.nginx_domain)}</span>` : '',
       ].filter(Boolean).join(' · ') || '—';
       tr.innerHTML = `
