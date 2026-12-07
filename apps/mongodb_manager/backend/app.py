@@ -794,19 +794,49 @@ def create_app(data_dir=None):
         if body.action == "join_fresh":
             notices.append("Đọc keyfile từ primary " + source_machine["name"] + ", cài/cấu hình node mới rồi thêm vào cụm. Không khởi tạo replica set riêng. Chọn Votes và Ưu tiên khi thêm secondary.")
         if body.action == "add_member":
-            notices.append("Node phải được cấu hình cùng replSetName/keyfile và truy cập được từ các member. Kiểm tra Votes và Ưu tiên đã chọn.")
+            candidates = [m for m in store.all("machines") if m.get("mode") == "ssh" and m.get("mongo_endpoint") == params["host"]
+                          and (m.get("profile_id") == profile["id"] or not m.get("profile_id"))]
+            if len(candidates) == 1:
+                machine = candidates[0]
+            elif len(candidates) > 1:
+                same = [m for m in candidates if m.get("profile_id") == profile["id"]]
+                if len(same) == 1:
+                    machine = same[0]
+            if machine:
+                try:
+                    with client(profile) as db:
+                        hello = db.admin.command("hello")
+                    primary = hello.get("me") if hello.get("isWritablePrimary") else None
+                    if primary and hello.get("setName") == profile["replica_set"]:
+                        sources = [m for m in store.all("machines") if m.get("profile_id") == profile["id"]
+                                   and m.get("mongo_endpoint") == primary and m.get("mode") == "ssh"]
+                        if len(sources) == 1 and sources[0]["id"] != machine["id"]:
+                            source_machine = sources[0]
+                            params["source_endpoint"] = primary
+                except Exception:
+                    pass
+            notices.append("Node phải được cấu hình cùng replSetName/keyfile và truy cập được từ các member. Nếu dịch vụ MongoDB đang dừng hoặc chưa cài và VPS có hồ sơ SSH, Manager sẽ tự khởi động hoặc cài/cấu hình qua SSH trước khi thêm.")
         if body.action in {"remove_member", "convert_role"}:
             candidates = [m for m in store.all("machines") if m.get("profile_id") == profile["id"]
                           and m.get("mongo_endpoint") == params["host"]]
-            if len(candidates) != 1:
-                raise ValueError("Cần lưu đúng một hồ sơ SSH cho node trước khi gỡ.")
-            machine = candidates[0]
             if body.action == "convert_role":
+                if len(candidates) != 1:
+                    raise ValueError("Cần lưu đúng một hồ sơ SSH cho node trước khi đổi vai trò.")
+                machine = candidates[0]
                 if machine["mode"] != "ssh":
                     raise ValueError("Đổi vai trò cần hồ sơ SSH của VPS.")
                 notices.append("Dừng dịch vụ trên VPS đã chọn, lưu thư mục dữ liệu cũ cạnh thư mục mới và thêm lại trên cùng cổng. Secondary cần đồng bộ dữ liệu từ đầu.")
             else:
-                notices.append("Manager kiểm tra quorum, dừng mongod và tắt tự khởi động trước khi gỡ node. Hồ sơ SSH và dữ liệu được giữ để có thể thêm lại VPS.")
+                if len(candidates) > 1:
+                    raise ValueError("Có nhiều hơn một hồ sơ SSH trùng endpoint này. Kiểm tra lại danh sách Máy chủ trước khi gỡ.")
+                machine = candidates[0] if candidates else None
+                if machine:
+                    if params.get("stop_service", True):
+                        notices.append("Manager kiểm tra quorum, dừng mongod và tắt tự khởi động trước khi gỡ node. Hồ sơ SSH và dữ liệu được giữ để có thể thêm lại VPS.")
+                    else:
+                        notices.append("Manager sẽ chỉ gỡ node khỏi cấu hình replica set trên Primary và giữ nguyên dịch vụ mongod đang chạy trên VPS.")
+                else:
+                    notices.append("Node chưa có hồ sơ SSH: Manager sẽ kiểm tra quorum và gỡ trực tiếp khỏi cấu hình replica set (không dừng dịch vụ trên VPS cũ).")
         if body.action in {"remove_member", "member_options", "step_down"}:
             notices.append("Kiểm tra lại quorum và cấu hình ngay trước khi thực hiện; không force reconfig.")
         if body.action == "step_down":
@@ -866,6 +896,21 @@ def create_app(data_dir=None):
             params = dict(plan["params"])
             if plan.get("source_machine"):
                 params["_source_machine"] = plan["source_machine"]
+            if job["action"] in {"join_fresh", "add_member"}:
+                def _open_mongo_port(target_machine, port, log_emit):
+                    if not target_machine or target_machine.get("mode") != "ssh":
+                        return
+                    try:
+                        from apps.vps_manager.backend import firewall_service
+                        from shared.manager_core.transport import run_worker as _run_fw_worker
+                        fw_worker = Path(__file__).resolve().parents[2] / "vps_manager" / "backend" / "firewall_worker.py"
+                        def fw_call(act, fw_params):
+                            return _run_fw_worker(target_machine, fw_worker, {"action": act, "params": fw_params}, True, log_emit)
+                        log_emit(f"Tự kiểm tra & mở port {port}/tcp cho MongoDB trên Firewall (UFW/iptables & Oracle Cloud)…")
+                        firewall_service.auto_open_ports(target_machine, store, target_machine["id"], [str(port)], fw_call, log_emit)
+                    except Exception as exc:
+                        log_emit(f"Bỏ qua tự mở port {port}/tcp: {exc}")
+                params["_open_port"] = _open_mongo_port
             profile = plan["profile"]
             if job["action"] == "sync_backup":
                 params["_destination"] = plan["destination"]
@@ -878,7 +923,7 @@ def create_app(data_dir=None):
                     return
             else:
                 if job["action"] in {"remove_member", "convert_role"}:
-                    if store.get("machines", plan["machine"]["id"]) != plan["machine"]:
+                    if plan.get("machine") and store.get("machines", plan["machine"]["id"]) != plan["machine"]:
                         raise ValueError("Hồ sơ VPS đã đổi. Mở lại thao tác trước khi dừng mongod.")
                     if any(p["id"] != profile["id"] and params["host"] in p["seeds"] for p in store.all("profiles")):
                         raise ValueError("Endpoint vẫn được một hồ sơ MongoDB khác sử dụng.")
@@ -915,7 +960,7 @@ def create_app(data_dir=None):
                 store.save("machines", machine, machine["id"])
                 emit("Đã lưu hồ sơ cụm. Xác minh kết nối từ máy quản trị…")
                 result["status"] = snapshot(profile)
-            if job["action"] == "join_fresh":
+            if job["action"] in {"join_fresh", "add_member"} and plan.get("machine") and result.get("service"):
                 machine = plan["machine"]
                 machine.update(service=result["service"], profile_id=result["profile_id"], mongo_endpoint=result["mongo_endpoint"])
                 store.save("machines", machine, machine["id"])
@@ -931,10 +976,13 @@ def create_app(data_dir=None):
                     store.update_fields("profiles", profile["id"],
                                         {"member_hostnames": {k: v for k, v in names.items() if k != host}},
                                         expected={"member_hostnames": names})
-                machine = plan["machine"]
-                store.update_fields(SCHEDULES, profile["id"], {"enabled": False, "next_run": None},
-                                    expected={"machine_id": machine["id"]})
-                emit("Đã gỡ thành viên. Hồ sơ VPS vẫn ở trong danh sách Máy chủ.")
+                machine = plan.get("machine")
+                if machine:
+                    store.update_fields(SCHEDULES, profile["id"], {"enabled": False, "next_run": None},
+                                        expected={"machine_id": machine["id"]})
+                    emit("Đã gỡ thành viên. Hồ sơ VPS vẫn ở trong danh sách Máy chủ.")
+                else:
+                    emit("Đã gỡ thành viên khỏi cấu hình replica set.")
             def scrub(value):
                 if isinstance(value, dict):
                     return {k: scrub(v) for k, v in value.items()}

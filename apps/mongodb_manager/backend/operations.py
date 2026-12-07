@@ -304,7 +304,7 @@ def validate_params(action, params, machine=None):
     allowed = {
         "preflight": [], "logs": [], "backups": [], "upgrade_check": [], "step_down": ["host"],
         "install": ["series"], "setup": ["instance", "port", "replica_set", "advertise", "bind_ip", "username", "password"],
-        "service": ["operation"], "add_member": ["host", "arbiter", "votes", "priority"], "remove_member": ["host"],
+        "service": ["operation"], "add_member": ["host", "arbiter", "votes", "priority"], "remove_member": ["host", "stop_service"],
         "member_options": ["host", "priority", "votes", "hidden"], "create_user": ["username", "password", "database", "role"],
         "password": ["username", "password", "database"], "drop_user": ["username", "database"],
         "write_concern": ["w"], "backup": ["database", "databases", "collection", "collections", "application_only"], "restore": ["backup_id", "drop", "destination_id", "destination_machine_id"], "drop_database": ["database"]}
@@ -343,6 +343,8 @@ def validate_params(action, params, machine=None):
             raise ValueError("Thiếu thông tin: " + key)
     if action in {"sync_backup", "restore"} and "drop" in p and type(p["drop"]) is not bool:
         raise ValueError("Giá trị drop không hợp lệ.")
+    if action == "remove_member" and "stop_service" in p and type(p["stop_service"]) is not bool:
+        raise ValueError("Giá trị stop_service không hợp lệ.")
     if action == "sync_backup" and not p.get("destination_id"):
         raise ValueError("Chọn cụm đích.")
     if "application_only" in p:
@@ -365,7 +367,7 @@ def validate_params(action, params, machine=None):
     for key, value in p.items():
         if key in {"databases", "collections", "application_only"}:
             continue
-        if key not in {"port", "priority", "votes", "arbiter", "hidden", "drop"} and not isinstance(value, str):
+        if key not in {"port", "priority", "votes", "arbiter", "hidden", "drop", "stop_service"} and not isinstance(value, str):
             raise ValueError("Kiểu dữ liệu không hợp lệ: " + key)
         if isinstance(value, str) and (len(value) > 1000 or "\x00" in value):
             raise ValueError("Giá trị quá dài hoặc chứa ký tự không hợp lệ.")
@@ -714,6 +716,8 @@ def execute(action, p, profile, machine, emit):
             emit('Đã đối chiếu keyfile nguồn/đích. Giữ nguyên cấu hình và dữ liệu node đã chuẩn bị.')
         else:
             prepared = host_run(machine, "prepare_member", params, emit)
+        if callable(p.get("_open_port")):
+            p["_open_port"](machine, p["port"], emit)
         emit("Service node đích: " + prepared["service"] + ". Kiểm tra endpoint từ máy quản trị…")
         for attempt in range(30):
             try:
@@ -889,11 +893,62 @@ def execute(action, p, profile, machine, emit):
             # A fresh member has not replicated users yet. hello is intentionally
             # unauthenticated here; the reconfiguration itself uses cluster credentials.
             emit('Kiểm tra node đã chuẩn bị tại ' + p['host'] + '…')
+            hello = None
             try:
                 with client(dict(profile, username="", password=""), direct=p["host"]) as node:
                     hello = node.admin.command("hello")
             except PyMongoError:
-                raise ValueError('Không kết nối được endpoint node đích ' + p['host'] + '. Nếu VPS chưa cài/cấu hình MongoDB, dùng Thêm node → Cài và cấu hình qua SSH. Nếu đã chuẩn bị, kiểm tra service, bind address và firewall port MongoDB.') from None
+                if machine and machine.get("mode") == "ssh":
+                    service = machine.get("service") or "mongod"
+                    port = int(p["host"].rsplit(":", 1)[1]) if ":" in p["host"] else 27017
+                    emit(f'Không kết nối được {p["host"]}; đang tự khởi động {service} qua SSH…')
+                    started_ok = False
+                    try:
+                        host_run(machine, "service", {"service": service, "operation": "start", "mongo_port": port}, emit)
+                        started_ok = True
+                    except Exception as exc:
+                        emit(f'Khởi động {service} chưa thành công ({exc}).')
+                        if service.startswith("mongod-manager-"):
+                            try:
+                                emit(f'Đang thử sửa quyền keyfile cho {service}…')
+                                host_run(machine, "service", {"service": service, "operation": "repair_keyfile", "mongo_port": port}, emit)
+                                started_ok = True
+                            except Exception as repair_exc:
+                                emit(f'Sửa keyfile không khả dụng ({repair_exc}).')
+                    if started_ok:
+                        try:
+                            host_run(machine, "service", {"service": service, "operation": "enable", "mongo_port": port}, emit)
+                        except Exception:
+                            pass
+                        if callable(p.get("_open_port")):
+                            p["_open_port"](machine, port, emit)
+                        for _ in range(5):
+                            time.sleep(2)
+                            try:
+                                with client(dict(profile, username="", password=""), direct=p["host"]) as node:
+                                    hello = node.admin.command("hello")
+                                    break
+                            except PyMongoError:
+                                pass
+                    if hello is None and p.get("_source_machine") and p.get("source_endpoint"):
+                        emit('Dịch vụ sẵn có chưa chạy/chưa cài đặt; tự động chuyển sang cài đặt và cấu hình VPS qua SSH (đồng bộ keyfile từ Primary)…')
+                        arbiter = bool(p.get("arbiter", False))
+                        join_params = {
+                            "instance": "arbiter" if arbiter else "secondary",
+                            "port": port,
+                            "advertise": p["host"],
+                            "bind_ip": "0.0.0.0",
+                            "mode": "prepare",
+                            "arbiter": arbiter,
+                            "votes": p.get("votes", 1),
+                            "priority": p.get("priority", 0 if arbiter else p.get("votes", 1)),
+                            "source_endpoint": p["source_endpoint"],
+                            "_source_machine": p["_source_machine"],
+                            "_open_port": p.get("_open_port"),
+                        }
+                        return execute("join_fresh", join_params, profile, machine, emit)
+                if hello is None:
+                    raise ValueError('Không kết nối được endpoint node đích ' + p['host'] + '. Nếu VPS chưa cài/cấu hình MongoDB, dùng Thêm node → Cài và cấu hình qua SSH. Nếu đã chuẩn bị, kiểm tra service, bind address và firewall port MongoDB.') from None
             if (hello.get('setName') and hello['setName'] != cfg['_id']) or (not hello.get('setName') and not hello.get('isreplicaset')):
                 raise ValueError('Node đích chưa cấu hình đúng replica set ' + cfg['_id'] + '. Dùng luồng cài/cấu hình VPS qua SSH; không thêm trực tiếp instance standalone hoặc cụm khác.')
             source_version = db.admin.command('buildInfo')['version']
@@ -929,6 +984,9 @@ def execute(action, p, profile, machine, emit):
             raise ValueError("Cấu hình cụm đã thay đổi. Mở lại thao tác.")
         elif not member:
             if action == "remove_member":
+                if machine is None or not p.get("stop_service", True):
+                    emit("Endpoint đã rời cấu hình replica set.")
+                    return {"config": serial(cfg), "service_cleanup": {"skipped": True, "reason": "user_kept_running" if machine is not None else "no_ssh_profile"}}
                 emit("Endpoint đã rời cấu hình. Tiếp tục xác minh tài nguyên trên VPS.")
                 return {"config": serial(cfg), "service_cleanup": stop_member_service(profile, machine, p["host"], False)}
             raise ValueError("Node không có trong replica set.")
@@ -937,9 +995,25 @@ def execute(action, p, profile, machine, emit):
                 raise ValueError("Step down primary trước khi gỡ node.")
             remaining = {i: state for i, state in states.items() if i != member["_id"]}
             check_quorum(cfg, remaining)
-            emit("Đủ quorum khi dừng node. Đang dừng mongod và tắt tự khởi động…")
-            cleanup = stop_member_service(profile, machine, p["host"], True, p["_storage_pid"]) if "_storage_pid" in p else stop_member_service(profile, machine, p["host"], True)
-            emit("Đã xác minh dịch vụ dừng. Đang gỡ node khỏi cấu hình cụm…")
+            member_healthy = states.get(member["_id"], {}).get("health") == 1
+            if not p.get("stop_service", True):
+                emit("Đủ quorum. Giữ nguyên dịch vụ mongod theo lựa chọn của bạn; gỡ trực tiếp node khỏi cấu hình cụm trên Primary…")
+                cleanup = {"skipped": True, "reason": "user_kept_running"}
+            elif machine is None:
+                emit("Đủ quorum. Node chưa có hồ sơ SSH; bỏ qua bước dừng mongod và gỡ trực tiếp khỏi cấu hình cụm trên Primary…")
+                cleanup = {"skipped": True, "reason": "no_ssh_profile"}
+            elif not member_healthy:
+                emit("Đủ quorum. Node không phản hồi (not reachable/healthy); thử dừng mongod qua SSH nếu truy cập được…")
+                try:
+                    cleanup = stop_member_service(profile, machine, p["host"], True, p["_storage_pid"]) if "_storage_pid" in p else stop_member_service(profile, machine, p["host"], True)
+                    emit("Đã xác minh dịch vụ dừng. Đang gỡ node khỏi cấu hình cụm trên Primary…")
+                except Exception as exc:
+                    emit(f"Không thể SSH vào node đã mất kết nối ({exc}). Bỏ qua dừng dịch vụ và gỡ trực tiếp trên Primary…")
+                    cleanup = {"skipped": True, "reason": "unreachable", "error": str(exc)}
+            else:
+                emit("Đủ quorum khi dừng node. Đang dừng mongod và tắt tự khởi động…")
+                cleanup = stop_member_service(profile, machine, p["host"], True, p["_storage_pid"]) if "_storage_pid" in p else stop_member_service(profile, machine, p["host"], True)
+                emit("Đã xác minh dịch vụ dừng. Đang gỡ node khỏi cấu hình cụm trên Primary…")
             cfg["members"].remove(member)
             check_quorum(cfg, states)
         elif action == "member_options":

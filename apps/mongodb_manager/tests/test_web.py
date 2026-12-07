@@ -679,6 +679,43 @@ def test_remove_member_retires_node_and_preserves_machine_profile(api):
     assert saved["mongo_endpoint"] == host
 
 
+def test_remove_member_without_ssh_profile_succeeds(api):
+    p = profile(api)
+    host = "103.149.252.6:27017"
+    api.app.state.store.update_fields("profiles", p["id"], {
+        "seeds": [*p["seeds"], host], "member_hostnames": {host: "mongo-01"},
+    })
+    plan_res = api.post("/api/plans", json={
+        "action": "remove_member", "profile_id": p["id"], "params": {"host": host},
+    })
+    assert plan_res.status_code == 200, plan_res.text
+    plan = plan_res.json()
+    with patch("apps.mongodb_manager.backend.app.execute", return_value={"seeds": p["seeds"], "service_cleanup": {"skipped": True}}) as execute:
+        task = api.post("/api/jobs", json={"plan_id": plan["id"], "confirmation": plan["confirmation"]}).json()
+        job = wait_job(api, task["id"])
+    assert job["status"] == "succeeded", job
+    execute.assert_called_once()
+    assert execute.call_args.args[3] is None
+    assert api.app.state.store.get("profiles", p["id"])["seeds"] == p["seeds"]
+    assert api.app.state.store.get("profiles", p["id"])["member_hostnames"] == {}
+
+
+def test_member_ssh_uses_draft_and_discovered_has_remove_button():
+    from pathlib import Path
+    app_js = (Path(__file__).resolve().parents[1] / "frontend" / "app.js").read_text(encoding="utf-8")
+    assert "showRecord('machines',null,{mongo_endpoint:endpoint,ssh_auth:'password'})" in app_js
+    assert "fields.mongo_endpoint.value=" not in app_js
+    assert "button(uiText(\"Gỡ\"),'member-remove','trash','small danger'" in app_js
+    assert 'data-act="machine-cluster-one"' in app_js
+    assert "if(act==='machine-cluster-one')" in app_js
+    assert "'machine-join'" in app_js
+    assert "if(act==='machine-join')" in app_js
+    assert "'mongo-arbiter','plus',''" in app_js
+    assert 'id="add-member-picker"' in app_js
+    assert "sessionStorage.setItem('mongo-open-job',job.id)" in app_js
+    assert "restoreOpenJob()" in app_js
+
+
 @pytest.mark.parametrize("address", ["10.0.0.221", "192.168.0.5", "100.64.0.1", "127.0.0.1", "[fd00::1]"])
 def test_vps_rejects_nonpublic_endpoint(api, address):
     machine = {"name": "VPS", "host": "8.8.4.10", "mongo_endpoint": address + ":27017"}
@@ -717,6 +754,187 @@ def test_remove_member_stops_service_before_reconfig(monkeypatch):
     result = operations.execute("remove_member", {"host": hosts[1]}, {"replica_set": "rs0"}, {}, lambda _: None)
     assert called == ["stop", "reconfig"]
     assert result["service_cleanup"]["state"] == "inactive"
+
+
+def test_remove_dead_member_skips_unreachable_ssh_and_reconfigs_primary(monkeypatch):
+    from unittest.mock import MagicMock
+    from apps.mongodb_manager.backend import operations
+
+    hosts = ["primary:27017", "dead-secondary:27017", "arbiter:27017"]
+    config = {"_id": "rs0", "version": 1, "members": [
+        {"_id": i, "host": host} for i, host in enumerate(hosts)
+    ]}
+    states = {
+        0: {"health": 1, "state": 1},
+        1: {"health": 0, "state": 8},
+        2: {"health": 1, "state": 7},
+    }
+    client = MagicMock()
+    admin = client.return_value.__enter__.return_value.admin
+    called = []
+
+    def command(value):
+        if isinstance(value, dict) and "replSetReconfig" in value:
+            called.append("reconfig")
+        if value == "replSetGetConfig":
+            return {"config": config}
+
+    def failing_stop(*args):
+        called.append("stop_attempt")
+        raise RuntimeError("SSH connection timed out")
+
+    admin.command.side_effect = command
+    monkeypatch.setattr(operations, "client", client)
+    monkeypatch.setattr(operations, "healthy_config", lambda db: (config, states))
+    monkeypatch.setattr(operations, "stop_member_service", failing_stop)
+    result = operations.execute("remove_member", {"host": hosts[1]}, {"replica_set": "rs0"}, {"id": "m1"}, lambda _: None)
+    assert called == ["stop_attempt", "reconfig"]
+    assert result["service_cleanup"]["skipped"] is True
+    assert result["service_cleanup"]["reason"] == "unreachable"
+
+
+def test_add_member_autostarts_stopped_service_via_ssh(monkeypatch):
+    from unittest.mock import MagicMock
+    from pymongo.errors import AutoReconnect
+    from apps.mongodb_manager.backend import operations
+
+    hosts = ["primary:27017", "secondary:27017"]
+    new_host = "160.30.45.210:27017"
+    config = {"_id": "rs0", "version": 1, "members": [
+        {"_id": i, "host": host} for i, host in enumerate(hosts)
+    ]}
+    states = {0: {"health": 1, "state": 1}, 1: {"health": 1, "state": 2}}
+    started = []
+    hello_attempts = {"n": 0}
+
+    def fake_client(prof, direct=None):
+        cm = MagicMock()
+        admin = cm.__enter__.return_value.admin
+        if direct == new_host:
+            def node_cmd(cmd):
+                if cmd == "hello":
+                    hello_attempts["n"] += 1
+                    if hello_attempts["n"] == 1:
+                        raise AutoReconnect("connection refused")
+                    return {"isreplicaset": True, "maxWireVersion": 25}
+                if cmd == "buildInfo":
+                    return {"version": "8.0.4"}
+            admin.command.side_effect = node_cmd
+        else:
+            def primary_cmd(cmd):
+                if cmd == "buildInfo":
+                    return {"version": "8.0.4"}
+                if cmd == "getDefaultRWConcern":
+                    return {"defaultWriteConcern": {"w": "majority"}}
+                if isinstance(cmd, dict) and "replSetReconfig" in cmd:
+                    config["members"] = cmd["replSetReconfig"]["members"]
+                    return {"ok": 1}
+                if cmd == "replSetGetConfig":
+                    return {"config": config}
+                if cmd == "replSetGetStatus":
+                    return {"members": [{"name": new_host, "state": 7, "health": 1}]}
+            admin.command.side_effect = primary_cmd
+        return cm
+
+    def fake_host_run(machine, action, params, emit):
+        started.append((action, params["operation"], params["service"]))
+        return {"ok": True}
+
+    monkeypatch.setattr(operations, "client", fake_client)
+    monkeypatch.setattr(operations, "healthy_config", lambda db: (config, states))
+    monkeypatch.setattr(operations, "host_run", fake_host_run)
+    monkeypatch.setattr(operations.time, "sleep", lambda _: None)
+    machine = {"id": "m1", "mode": "ssh", "service": "mongod", "mongo_endpoint": new_host}
+    opened_ports = []
+    result = operations.execute("add_member", {
+        "host": new_host, "arbiter": True, "votes": 1, "priority": 0,
+        "_open_port": lambda m, port, emit: opened_ports.append((m["id"], port)),
+    }, {"replica_set": "rs0"}, machine, lambda _: None)
+    assert started == [("service", "start", "mongod"), ("service", "enable", "mongod")]
+    assert opened_ports == [("m1", 27017)]
+    assert result["ready"] is True
+    assert result["host"] == new_host
+
+
+def test_add_member_falls_back_to_join_fresh_when_start_fails(monkeypatch):
+    from unittest.mock import MagicMock
+    from pymongo.errors import AutoReconnect
+    from apps.mongodb_manager.backend import operations
+
+    hosts = ["primary:27017", "secondary:27017"]
+    new_host = "168.107.76.111:27017"
+    config = {"_id": "rs0", "version": 1, "members": [
+        {"_id": i, "host": host} for i, host in enumerate(hosts)
+    ]}
+    states = {0: {"health": 1, "state": 1}, 1: {"health": 1, "state": 2}}
+    orig_execute = operations.execute
+    delegated = []
+
+    def fake_client(prof, direct=None):
+        cm = MagicMock()
+        admin = cm.__enter__.return_value.admin
+        if direct == new_host:
+            admin.command.side_effect = AutoReconnect("connection refused")
+        return cm
+
+    def failing_host_run(machine, action, params, emit):
+        raise RuntimeError("systemctl thất bại (exit 1).")
+
+    def spy_execute(action, p, profile, machine, emit):
+        if action == "join_fresh":
+            delegated.append(p)
+            return {"service": "mongod-manager-arbiter", "profile_id": "p1", "mongo_endpoint": new_host, "seeds": [*hosts, new_host]}
+        return orig_execute(action, p, profile, machine, emit)
+
+    monkeypatch.setattr(operations, "client", fake_client)
+    monkeypatch.setattr(operations, "healthy_config", lambda db: (config, states))
+    monkeypatch.setattr(operations, "host_run", failing_host_run)
+    monkeypatch.setattr(operations, "execute", spy_execute)
+    machine = {"id": "m2", "mode": "ssh", "service": "mongod", "mongo_endpoint": new_host}
+    source = {"id": "m1", "mode": "ssh", "service": "mongod", "mongo_endpoint": hosts[0]}
+    result = orig_execute("add_member", {
+        "host": new_host, "arbiter": True, "votes": 1, "priority": 0,
+        "source_endpoint": hosts[0], "_source_machine": source,
+    }, {"replica_set": "rs0"}, machine, lambda _: None)
+    assert len(delegated) == 1
+    assert delegated[0]["advertise"] == new_host
+    assert delegated[0]["arbiter"] is True
+    assert delegated[0]["mode"] == "prepare"
+    assert result["service"] == "mongod-manager-arbiter"
+
+
+def test_remove_member_respects_stop_service_false(monkeypatch):
+    from unittest.mock import MagicMock
+    from apps.mongodb_manager.backend import operations
+
+    hosts = ["primary:27017", "secondary:27017", "arbiter:27017"]
+    config = {"_id": "rs0", "version": 1, "members": [
+        {"_id": i, "host": host} for i, host in enumerate(hosts)
+    ]}
+    states = {i: {"health": 1, "state": state} for i, state in enumerate((1, 2, 7))}
+    client = MagicMock()
+    admin = client.return_value.__enter__.return_value.admin
+    called = []
+
+    def command(value):
+        if isinstance(value, dict) and "replSetReconfig" in value:
+            called.append("reconfig")
+        if value == "replSetGetConfig":
+            return {"config": config}
+
+    def stop(*args):
+        called.append("stop")
+        return {"state": "inactive"}
+
+    admin.command.side_effect = command
+    monkeypatch.setattr(operations, "client", client)
+    monkeypatch.setattr(operations, "healthy_config", lambda db: (config, states))
+    monkeypatch.setattr(operations, "stop_member_service", stop)
+    result = operations.execute("remove_member", {"host": hosts[1], "stop_service": False}, {"replica_set": "rs0"}, {"id": "m1"}, lambda _: None)
+    assert called == ["reconfig"]
+    assert result["service_cleanup"]["skipped"] is True
+    assert result["service_cleanup"]["reason"] == "user_kept_running"
+    assert validate_params("remove_member", {"host": "160.30.45.210:27017", "stop_service": False})["stop_service"] is False
 
 
 def test_delete_stopped_service_disables_autostart(monkeypatch):
