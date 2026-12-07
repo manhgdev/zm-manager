@@ -800,3 +800,99 @@ def test_deploy_status_pm2_worker_without_port_does_not_claim_other_pm2_port(mon
         {"id": "m1"},
     )
     assert norm["port"] == 0
+
+
+def test_spa_dist_resolves_parent_project_and_git_repo(monkeypatch, tmp_path):
+    import subprocess
+    from apps.vps_manager.backend import deploy_worker
+
+    mono_root = tmp_path / "vue"
+    mono_root.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=mono_root, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=mono_root, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=mono_root, check=True, capture_output=True)
+    subprocess.run(["git", "remote", "add", "origin", "git@github.com:manhgdev/temp_mail.git"], cwd=mono_root, check=True, capture_output=True)
+
+    admin_proj = mono_root / "vue_backend_api"
+    (admin_proj / "dist").mkdir(parents=True)
+    (admin_proj / "package.json").write_text('{"name":"vue-admin","scripts":{"build":"vite build"}}', encoding="utf-8")
+
+    web_proj = mono_root / "vue_web_api"
+    (web_proj / "dist").mkdir(parents=True)
+    (web_proj / "package.json").write_text('{"name":"vue-web","scripts":{"build":"vite build"}}', encoding="utf-8")
+
+    subprocess.run(["git", "add", "."], cwd=mono_root, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=mono_root, check=True, capture_output=True)
+
+    # 1. deploy_status upgrades legacy discovered SPA records pointing at .../dist and detects Git from parent/monorepo
+    monkeypatch.setattr(deploy_worker, "_scan_nginx_vhosts", lambda: ({}, []))
+    monkeypatch.setattr(deploy_worker, "_scan_listening_pids", lambda: [])
+    st_res = deploy_worker.deploy_status({
+        "apps": [
+            {
+                "id": "8",
+                "name": "vue_backend_api (zivofly.com/admin/)",
+                "service_name": "",
+                "runtime_mode": "none",
+                "target_dir": str(admin_proj / "dist"),
+                "output_dir": ".",
+                "managed_origin": "discovered",
+                "port": 80,
+                "nginx_domain": "zivofly.com",
+                "git_url": "",
+            },
+            {
+                "id": "9",
+                "name": "vue_web_api",
+                "service_name": "",
+                "runtime_mode": "none",
+                "target_dir": str(web_proj / "dist"),
+                "output_dir": ".",
+                "managed_origin": "discovered",
+                "port": 80,
+                "nginx_domain": "zivofly.com",
+                "git_url": "",
+            },
+        ]
+    })
+
+    st8 = st_res["statuses"]["8"]
+    assert st8["resolved_target_dir"] == str(admin_proj)
+    assert st8["resolved_output_dir"] == "dist"
+    assert st8["git_url"] == "git@github.com:manhgdev/temp_mail.git"
+    assert st8["git_branch"] == "main"
+    assert st8["git_commit"]
+    assert st8["build_cmd"]
+
+    st9 = st_res["statuses"]["9"]
+    assert st9["resolved_target_dir"] == str(web_proj)
+    assert st9["resolved_output_dir"] == "dist"
+    assert st9["git_url"] == "git@github.com:manhgdev/temp_mail.git"
+    assert st9["git_branch"] == "main"
+
+    # 2. deploy_discover also discovers parent project dir + output_dir="dist" + git_url
+    monkeypatch.setattr(
+        deploy_worker,
+        "_scan_nginx_vhosts",
+        lambda: (
+            {},
+            [
+                {"domain": "zivofly.com", "names": [], "root": str(admin_proj / "dist"), "location": "/admin/", "project_type": "spa"},
+                {"domain": "zivofly.com", "names": [], "root": str(web_proj / "dist"), "location": "/", "project_type": "spa"},
+            ],
+        ),
+    )
+    monkeypatch.setattr(deploy_worker, "_scan_pm2_all", lambda users: {})
+    monkeypatch.setattr(deploy_worker, "_scan_compose_projects", lambda: {})
+    monkeypatch.setattr(deploy_worker, "_scan_docker_standalone_containers", lambda: [])
+    monkeypatch.setattr(deploy_worker, "_scan_custom_systemd_units", lambda *a, **k: ([], set()))
+
+    disc = deploy_worker.deploy_discover({"login_user": "root", "existing_apps": []})
+    by_dir = {d["target_dir"]: d for d in disc["discovered"]}
+    assert str(admin_proj) in by_dir
+    assert by_dir[str(admin_proj)]["output_dir"] == "dist"
+    assert by_dir[str(admin_proj)]["git_url"] == "git@github.com:manhgdev/temp_mail.git"
+    assert by_dir[str(admin_proj)]["git_branch"] == "main"
+    assert str(web_proj) in by_dir
+    assert by_dir[str(web_proj)]["output_dir"] == "dist"
+    assert by_dir[str(web_proj)]["git_url"] == "git@github.com:manhgdev/temp_mail.git"

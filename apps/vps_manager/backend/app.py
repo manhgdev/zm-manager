@@ -1165,6 +1165,17 @@ def register(app):
                     updated["nginx_domain"] = live["nginx_domain"]
                     updated["nginx_names"] = live.get("nginx_names") or []
                     changed = True
+                if live.get("resolved_target_dir") and updated.get("target_dir") != live["resolved_target_dir"]:
+                    updated["target_dir"] = live["resolved_target_dir"]
+                    if live.get("resolved_output_dir"):
+                        updated["output_dir"] = live["resolved_output_dir"]
+                    if updated.get("package_manager") in ("", "none") and live.get("package_manager"):
+                        updated["package_manager"] = live["package_manager"]
+                    if not updated.get("install_cmd") and live.get("install_cmd"):
+                        updated["install_cmd"] = live["install_cmd"]
+                    if not updated.get("build_cmd") and live.get("build_cmd"):
+                        updated["build_cmd"] = live["build_cmd"]
+                    changed = True
                 if not updated.get("git_url") and live.get("git_url"):
                     updated["git_url"] = live["git_url"]
                     if not updated.get("git_branch") and live.get("git_branch"):

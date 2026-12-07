@@ -847,6 +847,46 @@ def probe_used_ports() -> list[dict]:
     return [{"port": k, "process": v} for k, v in sorted(ports.items())]
 
 
+_BUILD_OUT_LEAVES = {"dist", "build", "out", "public"}
+_PROJECT_ROOT_MARKERS = (
+    ".git",
+    "package.json",
+    "composer.json",
+    "vite.config.js",
+    "vite.config.ts",
+    "vite.config.mjs",
+    "vue.config.js",
+    "nuxt.config.ts",
+    "nuxt.config.js",
+    "next.config.js",
+    "next.config.mjs",
+    "angular.json",
+)
+
+
+def _resolve_static_project_root(norm_root: str) -> tuple[str, str]:
+    """If an Nginx static/SPA root points to <project>/dist|build|out|public, return (<project>, <leaf>)."""
+    clean = posixpath.normpath(norm_root)
+    leaf = posixpath.basename(clean)
+    if leaf not in _BUILD_OUT_LEAVES:
+        return clean, "."
+    parent = posixpath.dirname(clean)
+    if (
+        not parent
+        or parent == clean
+        or parent in PROTECTED_EXACT
+        or any(parent.startswith(px) for px in PROTECTED_PREFIXES)
+    ):
+        return clean, "."
+    parent_path = Path(parent)
+    try:
+        if parent_path.is_dir() and any((parent_path / marker).exists() for marker in _PROJECT_ROOT_MARKERS):
+            return parent, leaf
+    except OSError:
+        pass
+    return clean, "."
+
+
 def _probe_git_dir(target_dir: Path, run_user: str = "root") -> dict:
     """Return git remote, branch, and short commit for a directory (including monorepo subdirs & any owner)."""
     if not target_dir.is_dir():
@@ -1189,21 +1229,34 @@ def sync_source(p: dict, target_dir: Path, run_user: str, secrets: list[str]) ->
                     chown_recursive(Path(ask_tmp), run_user)
                     extra_env["GIT_ASKPASS"] = str(ask_script)
 
-                if (target_dir / ".git").is_dir():
+                git_root: Path | None = None
+                if (target_dir / ".git").exists():
+                    git_root = target_dir
+                elif target_dir.is_dir() and shutil.which("git"):
+                    top = subprocess.run(
+                        ["git", "-c", "safe.directory=*", "-C", str(target_dir), "rev-parse", "--show-toplevel"],
+                        capture_output=True, text=True, errors="replace", timeout=10,
+                    )
+                    if top.returncode == 0 and (top.stdout or "").strip():
+                        cand_root = Path(top.stdout.strip())
+                        if cand_root.is_dir() and (cand_root / ".git").exists() and str(cand_root) not in PROTECTED_EXACT:
+                            git_root = cand_root
+
+                if git_root is not None:
                     emit(f"Cập nhật mã nguồn từ Git ({branch or 'mặc định'})…")
-                    _chown_deploy_target(target_dir, run_user, [target_dir / ".git"])
-                    user_env_cmd(run_user, f"git remote set-url origin -- {shlex.quote(git_url)}", cwd=target_dir, extra_env=extra_env, secrets=secrets)
+                    _chown_deploy_target(git_root, run_user, [git_root / ".git"])
+                    user_env_cmd(run_user, f"git remote set-url origin -- {shlex.quote(git_url)}", cwd=git_root, extra_env=extra_env, secrets=secrets)
                     fetch_args = ["git", "fetch", "--prune"] + (["--depth", "1"] if shallow else []) + ["origin"]
                     if branch:
                         fetch_args.append(branch)
-                    user_env_cmd(run_user, shlex.join(fetch_args), cwd=target_dir, timeout=900, stream=True, extra_env=extra_env, secrets=secrets)
+                    user_env_cmd(run_user, shlex.join(fetch_args), cwd=git_root, timeout=900, stream=True, extra_env=extra_env, secrets=secrets)
                     if branch:
                         q_br = shlex.quote(branch)
                         if clean_git:
                             user_env_cmd(
                                 run_user,
                                 f"git checkout -B {q_br} FETCH_HEAD && git reset --hard FETCH_HEAD",
-                                cwd=target_dir,
+                                cwd=git_root,
                                 extra_env=extra_env,
                                 secrets=secrets,
                             )
@@ -1211,12 +1264,12 @@ def sync_source(p: dict, target_dir: Path, run_user: str, secrets: list[str]) ->
                             user_env_cmd(
                                 run_user,
                                 f"(git checkout {q_br} 2>/dev/null || git checkout -B {q_br} FETCH_HEAD) && git merge --ff-only FETCH_HEAD",
-                                cwd=target_dir,
+                                cwd=git_root,
                                 extra_env=extra_env,
                                 secrets=secrets,
                             )
                     else:
-                        user_env_cmd(run_user, "git pull --ff-only", cwd=target_dir, extra_env=extra_env, secrets=secrets)
+                        user_env_cmd(run_user, "git pull --ff-only", cwd=git_root, extra_env=extra_env, secrets=secrets)
                 else:
                     if target_dir.exists() and target_dir.is_dir():
                         non_preserved = [e for e in target_dir.iterdir() if e.name not in set(preserve_paths)]
@@ -2106,17 +2159,34 @@ def deploy_status(p: dict) -> dict:
                 state = "stopped"
                 detail = "Compose · chưa chạy"
 
+        resolved_target_dir = ""
+        resolved_output_dir = ""
+        inferred_pkg_mgr = ""
+        inferred_install_cmd = ""
+        inferred_build_cmd = ""
+        effective_tdir = tdir
+        if rt == "none" and app.get("managed_origin") == "discovered" and (app.get("output_dir") or ".").strip() in {"", "."}:
+            rdir, rout = _resolve_static_project_root(posixpath.normpath(str(tdir)))
+            if rdir != posixpath.normpath(str(tdir)):
+                resolved_target_dir = rdir
+                resolved_output_dir = rout
+                effective_tdir = Path(rdir)
+                sug = _safe_detect_dir(rdir) or {}
+                inferred_pkg_mgr = sug.get("package_manager") or ""
+                inferred_install_cmd = sug.get("install_cmd") or ""
+                inferred_build_cmd = sug.get("build_cmd") or ""
+
         git_commit = ""
         git_remote = ""
         git_branch = ""
-        if dir_exists and (tdir / ".git").exists():
+        if effective_tdir.is_dir():
             if not app.get("git_url"):
-                gmeta = _probe_git_dir(tdir, app.get("run_user") or login_user)
+                gmeta = _probe_git_dir(effective_tdir, app.get("run_user") or login_user)
                 git_remote = gmeta.get("git_remote") or ""
                 git_branch = gmeta.get("git_branch") or ""
                 git_commit = gmeta.get("git_commit") or ""
             else:
-                gc = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(tdir), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
+                gc = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(effective_tdir), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
                 if gc.returncode == 0:
                     git_commit = gc.stdout.strip()
 
@@ -2227,6 +2297,11 @@ def deploy_status(p: dict) -> dict:
             "git_url": git_remote,
             "git_branch": git_branch,
             "start_cmd": inferred_start_cmd,
+            "resolved_target_dir": resolved_target_dir,
+            "resolved_output_dir": resolved_output_dir,
+            "package_manager": inferred_pkg_mgr,
+            "install_cmd": inferred_install_cmd,
+            "build_cmd": inferred_build_cmd,
         }
     return {"statuses": statuses, "used_ports": used_ports}
 
@@ -3091,10 +3166,15 @@ def deploy_discover(p: dict) -> dict:
             continue
         if norm_root in PROTECTED_EXACT or any(norm_root.startswith(px) for px in PROTECTED_PREFIXES):
             continue
+        proj_dir, out_dir = _resolve_static_project_root(norm_root)
+        if proj_dir in claimed_dirs:
+            continue
         claimed_dirs.add(norm_root)
+        claimed_dirs.add(proj_dir)
+        sug = _safe_detect_dir(proj_dir) or {} if proj_dir != norm_root else {}
         loc = (site.get("location") or "/").strip()
         base_leaf = posixpath.basename(norm_root)
-        proj_label = posixpath.basename(posixpath.dirname(norm_root)) if base_leaf in {"dist", "build", "public", "out"} else base_leaf
+        proj_label = posixpath.basename(posixpath.dirname(norm_root)) if base_leaf in _BUILD_OUT_LEAVES else base_leaf
         proj_label = proj_label or site["domain"]
         app_title = f"{proj_label} ({loc})" if loc and loc != "/" else proj_label
         discovered.append({
@@ -3102,15 +3182,15 @@ def deploy_discover(p: dict) -> dict:
             "discovery_source": "nginx",
             "name": app_title[:80],
             "service_name": "",
-            "target_dir": norm_root,
+            "target_dir": proj_dir,
             "source_type": "existing",
             "project_type": site["project_type"],
-            "package_manager": "composer" if site["project_type"] == "php" else "none",
+            "package_manager": sug.get("package_manager") or ("composer" if site["project_type"] == "php" else "none"),
             "runtime_mode": "none",
-            "install_cmd": "",
-            "build_cmd": "",
+            "install_cmd": sug.get("install_cmd") or "",
+            "build_cmd": sug.get("build_cmd") or "",
             "start_cmd": "",
-            "output_dir": ".",
+            "output_dir": out_dir,
             "port": 80,
             "run_user": login_user,
             "nginx_domain": site["domain"],
@@ -3129,7 +3209,7 @@ def deploy_discover(p: dict) -> dict:
                 tdir_path = validate_target_dir(tdir_str)
             except ValueError:
                 continue
-            if tdir_path.is_dir() and (tdir_path / ".git").exists():
+            if tdir_path.is_dir():
                 git_meta = _probe_git_dir(tdir_path, item.get("run_user") or login_user)
                 if git_meta.get("git_remote"):
                     item["git_url"] = git_meta["git_remote"]
