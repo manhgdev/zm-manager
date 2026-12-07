@@ -3,6 +3,7 @@ import hashlib
 import time
 import json
 import os
+import posixpath
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -1064,6 +1065,14 @@ def register(app):
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None
 
+    def _static_out_key(rec: dict) -> str:
+        tdir = (rec.get("target_dir") or "").strip()
+        if not tdir:
+            return ""
+        out_dir = (rec.get("output_dir") or ".").strip() or "."
+        norm_t = posixpath.normpath(tdir)
+        return norm_t if out_dir == "." else posixpath.normpath(posixpath.join(norm_t, out_dir))
+
     @app.get("/api/vps/machines/{ident}/deploy/discover")
     def deploy_discover_apps(ident: str):
         machine = record("machines", ident)
@@ -1072,6 +1081,7 @@ def register(app):
                 "id": a.get("id", ""),
                 "service_name": a.get("service_name", ""),
                 "target_dir": a.get("target_dir", ""),
+                "output_dir": a.get("output_dir", "."),
                 "compose_file": a.get("compose_file", "compose.yaml"),
                 "runtime_mode": a.get("runtime_mode", "none"),
                 "run_user": a.get("run_user", ""),
@@ -1090,6 +1100,9 @@ def register(app):
     @app.post("/api/vps/machines/{ident}/apps/import")
     def deploy_import_apps(ident: str, body: DeployImportBody):
         machine = record("machines", ident)
+        existing_on_host = [a for a in app.state.store.all("vps-apps") if a.get("machine_id") == ident]
+        seen_static_keys = {_static_out_key(a) for a in existing_on_host if a.get("runtime_mode") == "none" and _static_out_key(a)}
+        seen_service_keys = {(a.get("runtime_mode", ""), a.get("service_name", "")) for a in existing_on_host if a.get("runtime_mode") != "none" and a.get("service_name")}
         imported = []
         for item in body.apps:
             body_dict = item.model_dump()
@@ -1101,6 +1114,17 @@ def register(app):
                 app_cfg = deploy_service.normalize_app_fields(body_dict, None, app_id, machine)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from None
+            if app_cfg.get("runtime_mode") == "none":
+                skey = _static_out_key(app_cfg)
+                if skey and skey in seen_static_keys:
+                    continue
+                if skey:
+                    seen_static_keys.add(skey)
+            elif app_cfg.get("service_name"):
+                svckey = (app_cfg.get("runtime_mode", ""), app_cfg.get("service_name", ""))
+                if svckey in seen_service_keys:
+                    continue
+                seen_service_keys.add(svckey)
             app_cfg["last_status"] = "imported"
             saved = app.state.store.save("vps-apps", app_cfg, app_id)
             imported.append(deploy_service.public_app_record(saved))
@@ -1143,6 +1167,7 @@ def register(app):
         except (OSError, ValueError, RuntimeError) as exc:
             status_error = str(exc)
         items = []
+        seen_discovered_static: set[str] = set()
         for rec in apps:
             live = statuses.get(rec["id"]) or {"state": "unknown", "detail": status_error or "Chưa kiểm tra"}
             if rec.get("managed_origin") == "discovered":
@@ -1190,6 +1215,13 @@ def register(app):
                     if proj and proj != updated["name"]:
                         updated["name"] = proj[:80]
                         changed = True
+                if updated.get("runtime_mode") == "none":
+                    skey = _static_out_key(updated)
+                    if skey and skey in seen_discovered_static:
+                        app.state.store.delete("vps-apps", rec["id"])
+                        continue
+                    if skey:
+                        seen_discovered_static.add(skey)
                 if changed:
                     rec = app.state.store.save("vps-apps", updated, rec["id"])
             pub = deploy_service.public_app_record(rec)

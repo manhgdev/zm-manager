@@ -896,3 +896,85 @@ def test_spa_dist_resolves_parent_project_and_git_repo(monkeypatch, tmp_path):
     assert str(web_proj) in by_dir
     assert by_dir[str(web_proj)]["output_dir"] == "dist"
     assert by_dir[str(web_proj)]["git_url"] == "git@github.com:manhgdev/temp_mail.git"
+
+
+def test_discovered_spa_deduplicates_on_import_and_list(tmp_path, monkeypatch):
+    from apps.vps_manager.backend import app as module
+
+    monkeypatch.setattr(
+        module,
+        "worker",
+        lambda machine, action, params, emit: {
+            "statuses": {
+                a["id"]: {
+                    "state": "ready",
+                    "detail": "/home/vue/vue_backend_api/dist",
+                    "resolved_target_dir": "/home/vue/vue_backend_api" if a["target_dir"].endswith("/dist") else "",
+                    "resolved_output_dir": "dist" if a["target_dir"].endswith("/dist") else "",
+                }
+                for a in (params.get("apps") or [])
+            },
+            "used_ports": [],
+        },
+    )
+
+    app_inst = create_app(tmp_path)
+    with TestClient(app_inst, base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        auth = client.post("/api/auth/setup", json={"username": "admin", "password": "fixture-pass"}).json()
+        client.headers["X-CSRF-Token"] = auth["csrf"]
+        mid = client.post("/api/vps/machines", json={"mode": "local", "name": "Local"}).json()["id"]
+
+        # 1. Import deduplicates identical static output paths (parent+dist vs .../dist+.)
+        imp = client.post(
+            f"/api/vps/machines/{mid}/apps/import",
+            json={
+                "apps": [
+                    {
+                        "name": "vue_backend_api (/admin/)",
+                        "target_dir": "/home/vue/vue_backend_api",
+                        "output_dir": "dist",
+                        "source_type": "existing",
+                        "project_type": "spa",
+                        "runtime_mode": "none",
+                        "port": 80,
+                        "nginx_domain": "zivofly.com",
+                    },
+                    {
+                        "name": "vue_backend_api (zivofly.com/admin/)",
+                        "target_dir": "/home/vue/vue_backend_api/dist",
+                        "output_dir": ".",
+                        "source_type": "existing",
+                        "project_type": "spa",
+                        "runtime_mode": "none",
+                        "port": 80,
+                        "nginx_domain": "zivofly.com",
+                    },
+                ]
+            },
+        )
+        assert imp.status_code == 200
+        assert imp.json()["count"] == 1
+
+        # 2. Legacy duplicate already stored in DB gets auto-cleaned on GET /apps
+        app_inst.state.store.save(
+            "vps-apps",
+            {
+                "id": "legacy-dup",
+                "machine_id": mid,
+                "name": "vue_backend_api (zivofly.com/admin/)",
+                "service_name": "",
+                "target_dir": "/home/vue/vue_backend_api/dist",
+                "output_dir": ".",
+                "source_type": "existing",
+                "project_type": "spa",
+                "runtime_mode": "none",
+                "port": 80,
+                "nginx_domain": "zivofly.com",
+                "managed_origin": "discovered",
+            },
+            "legacy-dup",
+        )
+        listed = client.get(f"/api/vps/machines/{mid}/apps")
+        assert listed.status_code == 200
+        assert len(listed.json()["apps"]) == 1
+        assert len([a for a in app_inst.state.store.all("vps-apps") if a.get("machine_id") == mid]) == 1
