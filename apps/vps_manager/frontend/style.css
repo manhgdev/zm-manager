@@ -311,11 +311,17 @@ td .site-warning{display:block;margin-top:4px}
 .input-eye-wrap{position:relative;display:flex;align-items:center;width:100%}.input-eye-wrap input{padding-right:38px;width:100%}.input-eye{position:absolute;right:8px;background:none;border:0;padding:4px;color:var(--muted);cursor:pointer;display:grid;place-items:center}.input-eye[aria-pressed=true]{color:var(--green)}
 
 #vps-toast-stack{position:fixed;top:82px;right:22px;z-index:200;display:grid;gap:8px;justify-items:end;max-width:min(420px,calc(100vw - 32px));pointer-events:none}
-.fw-job-banner{pointer-events:auto;max-width:100%;box-shadow:0 8px 28px rgba(24,49,36,.14);display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;padding:10px 14px;border-radius:10px;border:1px solid #e6d5b2;background:#fff8eb;color:#7a591c;font-size:13px;line-height:1.45}
+.fw-job-banner{position:relative;overflow:hidden;pointer-events:auto;max-width:100%;box-shadow:0 8px 28px rgba(24,49,36,.14);display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;padding:10px 14px;border-radius:10px;border:1px solid #e6d5b2;background:#fff8eb;color:#7a591c;font-size:13px;line-height:1.45}
 .fw-job-banner[data-state=error]{background:#fff3f1;border-color:#f1d6d0;color:#a45d50}
 .fw-job-banner[data-state=ok]{background:#eaf5ec;border-color:#b7dec0;color:#23613c}
 .fw-job-banner .banner-close{background:none;border:0;color:inherit;font-size:16px;line-height:1;cursor:pointer;padding:2px 4px;opacity:.7}
 .fw-job-banner .banner-close:hover{opacity:1}
+.fw-job-banner .job-banner-bar{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(122,89,28,.14)}
+.fw-job-banner .job-banner-bar i{display:block;height:100%;background:var(--green,#1f7a4c);transition:width .35s ease}
+.job-progress{margin:0 0 10px;display:grid;gap:6px}
+.job-progress-head{display:flex;justify-content:space-between;font-size:12.5px;font-weight:600;color:var(--muted,#52655a)}
+.job-progress-bar{height:7px;border-radius:999px;background:rgba(24,49,36,.1);overflow:hidden}
+.job-progress-bar i{display:block;height:100%;border-radius:999px;background:var(--green,#1f7a4c);transition:width .35s ease}
 
 #website-body > button{margin-bottom:10px}
 
