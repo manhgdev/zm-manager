@@ -357,10 +357,21 @@ function openJobDetail(job){
   const logs=(job.events||[]).map(e=>e.message).filter(Boolean).join('\n')||'…';
   const errHtml=job.error?'<div class="callout error" style="margin-top:10px">'+escapeHTML(job.error)+'</div>':'';
   const resHtml=job.result?'<pre style="margin-top:10px;max-height:220px;overflow:auto">'+escapeHTML(JSON.stringify(job.result,null,2))+'</pre>':'';
+  if(job.id&&(job.status==='running'||job.status==='queued')){
+    try{sessionStorage.setItem('vps-open-job-modal',job.id);}catch{}
+  }
+  const prog=typeof computeJobProgress==='function'?computeJobProgress(job):null;
+  const progHtml='<div id="live-job-progress" class="job-progress" data-job-progress="'+escapeHTML(job.id)+'"'+(prog?'':' hidden')+'>'+(prog&&typeof renderJobProgressHtml==='function'?renderJobProgressHtml(prog):'')+'</div>';
   modal(escapeHTML(job.label||'Tác vụ')+' · '+(labels[job.status]||job.status),
     '<p><strong>'+escapeHTML(job.target||'')+'</strong> · '+escapeHTML(fmtDate(job.created_at))+'</p>'
+    +progHtml
     +'<pre id="live-job-log" data-job-modal="'+escapeHTML(job.id)+'" style="max-height:280px;overflow:auto">'+escapeHTML(logs)+'</pre>'+errHtml+resHtml,
     async()=>{});
+  const dlg=$('dialog');
+  if(dlg&&job.id){
+    const onClose=()=>{try{if(sessionStorage.getItem('vps-open-job-modal')===job.id)sessionStorage.removeItem('vps-open-job-modal');}catch{}};
+    dlg.addEventListener('close',onClose,{once:true});
+  }
 }
 function jobsPage(view,jobs,id){
   const labels={queued:vt('Đang chờ','Queued'),running:vt('Đang chạy','Running'),succeeded:vt('Hoàn tất','Completed'),failed:vt('Có lỗi','Failed'),interrupted:vt('Gián đoạn','Interrupted')};

@@ -17,7 +17,7 @@ A unified, self-hosted web control plane combining **MongoDB Manager** (`http://
 - **Nginx & Auto-SSL**: Multi-domain routing, live config diff & rollback, **Certbot HTTP-01 / Cloudflare DNS-01** issuance, batch renewal, and randomized auto-renew timers.
 - **Multi-VPS SSH Terminal & Dual-Pane SFTP**: Browser-based `xterm.js` + WebSocket PTY with drag-and-drop split panes and **Broadcast** typing, paired with a Termius-style dual-pane SFTP client for direct VPS-to-VPS transfers, `chmod`, and inline file editing.
 - **Dual-Layer Firewall**: Unified port management across **Ubuntu UFW / `iptables` / `firewalld`** and **Oracle Cloud (OCI)** Security Lists / NSGs via the `oci` Python SDK.
-- **Software Center**: Curated 10-kit installer, systemd service manager, OS package browser (dpkg/RPM), and multi-host batch execution.
+- **Software Center**: Curated 10-kit installer (with automatic unreachable-proxy bypass and resilient APT retry/timeout flags), systemd service manager, OS package browser (dpkg/RPM), multi-host batch execution, and reload-persistent live job banners/log modals with percentage progress bar and dynamic ETA.
 
 ### MongoDB Manager
 - **Replica Set Provisioning & Control**: Bootstrap new clusters from bare Ubuntu VPSs or attach existing ones; add Secondaries/Arbiters, step down Primaries, tune Votes/Priority/Hidden, and configure Write Concern.

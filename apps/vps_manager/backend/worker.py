@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -132,13 +133,55 @@ def _match_renewal_name(certificate, renewal_dir, renewal_map):
     return None
 
 
+_PROXY_ENV_KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+_PROXY_HEALTH_CACHE = {}
+_PROXY_NOTIFIED = set()
+
+
+def _proxy_is_reachable(raw_url):
+    url = (raw_url or "").strip()
+    if not url:
+        return True
+    if url in _PROXY_HEALTH_CACHE:
+        return _PROXY_HEALTH_CACHE[url]
+    parsed = urllib.parse.urlparse(url if "://" in url else f"http://{url}")
+    host = parsed.hostname
+    if not host:
+        _PROXY_HEALTH_CACHE[url] = True
+        return True
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        with socket.create_connection((host, port), timeout=1.0):
+            _PROXY_HEALTH_CACHE[url] = True
+    except OSError:
+        _PROXY_HEALTH_CACHE[url] = False
+    return _PROXY_HEALTH_CACHE[url]
+
+
+def _clean_proxy_env(base_env=None, notify=False):
+    env = dict(os.environ if base_env is None else base_env)
+    stripped = []
+    for key in _PROXY_ENV_KEYS:
+        val = env.get(key)
+        if val and not _proxy_is_reachable(val):
+            env.pop(key, None)
+            stripped.append((key, val))
+    if notify:
+        for _, val in stripped:
+            if val not in _PROXY_NOTIFIED:
+                _PROXY_NOTIFIED.add(val)
+                event("Bỏ qua proxy không phản hồi · " + val)
+    return env, [k for k, _ in stripped]
+
+
 def command(args, check=True, timeout=60):
+    clean_env, _ = _clean_proxy_env(notify=True)
     proc = subprocess.run(
         args,
         capture_output=True,
         text=True,
         timeout=timeout,
-        env={**os.environ, "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive"},
+        env={**clean_env, "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive"},
     )
     if check and proc.returncode:
         if args[:2] == ["nginx","-t"] or args[0]=="unshare":
@@ -1149,14 +1192,16 @@ def recipe_process(script, as_user, user, timeout, errexit=True):
     import pwd
     flags = "-ec" if errexit else "-c"
     extra_path = "/usr/local/sbin:/usr/local/bin:/snap/bin"
-    args = ["env", f"PATH={extra_path}:" + os.environ.get("PATH", ""), "bash", flags, script]
+    clean_env, stripped_proxies = _clean_proxy_env(notify=True)
+    unset_args = [arg for key in stripped_proxies for arg in ("-u", key)]
+    args = ["env", *unset_args, f"PATH={extra_path}:" + clean_env.get("PATH", ""), "bash", flags, script]
     if as_user:
         account = pwd.getpwnam(user)
         prefix = f'export NVM_DIR="$HOME/.nvm"; if [ -s "$NVM_DIR/nvm.sh" ]; then . "$NVM_DIR/nvm.sh"; fi; export PATH="$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.deno/bin:$HOME/.dotnet:$HOME/.local/bin:{extra_path}:$PATH"; '
-        args = ["env", "HOME=" + account.pw_dir, "USER=" + user, "LOGNAME=" + user, "bash", flags, prefix + script]
+        args = ["env", *unset_args, "HOME=" + account.pw_dir, "USER=" + user, "LOGNAME=" + user, "bash", flags, prefix + script]
         if os.geteuid()!=account.pw_uid:
             args=["runuser","-u",user,"--",*args]
-    return subprocess.run(args,text=True,capture_output=True,timeout=timeout)
+    return subprocess.run(args,text=True,capture_output=True,timeout=timeout,env=clean_env)
 
 
 def setup_units(item,user):
@@ -1208,12 +1253,14 @@ def install_catalog(requested, entries, apt, dnf, user):
     for item in requested:
         add(item)
     refreshed=False
-    for item in ordered:
+    total=len(ordered)
+    event(f"Kế hoạch cài · {total} gói")
+    for idx,item in enumerate(ordered,1):
         entry=entries[item]
         if package_version(entry,apt,user):
-            event("Đã có · "+item)
+            event(f"Đã có · {item} ({idx}/{total})")
             continue
-        event("Đang cài · "+item)
+        event(f"Đang cài · {item} ({idx}/{total})")
         if "install" in entry:
             setup_units(item,user)
             result=recipe_process(entry["install"],entry.get("user"),user,1200)
@@ -1225,8 +1272,9 @@ def install_catalog(requested, entries, apt, dnf, user):
             if not choices:
                 raise ValueError(f"{item} chưa có ánh xạ cho DNF.")
             if apt:
+                apt_net=["-o","Acquire::Retries=3","-o","Acquire::http::Timeout=30","-o","Acquire::https::Timeout=30"]
                 if not refreshed:
-                    command([apt,"-o","APT::Update::Error-Mode=any","update"],timeout=600)
+                    command([apt,*apt_net,"-o","APT::Update::Error-Mode=any","update"],timeout=600)
                     refreshed=True
                 name=next((name for name in choices if re.search(r"Candidate:\s+(?!\(none\))\S+",command(["apt-cache","policy",name],False))),None)
                 if not name:
@@ -1244,7 +1292,7 @@ def install_catalog(requested, entries, apt, dnf, user):
                     if removed and all(pkg in {"iptables-persistent","netfilter-persistent"} for pkg in removed):
                         event("Thay thế gói xung đột firewall · "+", ".join(removed))
                         guard=[]
-                command([apt,"-o","DPkg::Lock::Timeout=120",*guard,"install","-y",name],timeout=1200)
+                command([apt,*apt_net,"-o","DPkg::Lock::Timeout=120",*guard,"install","-y",name],timeout=1800)
             else:
                 name=choices[0]
                 if len(choices)>1:
@@ -1255,7 +1303,7 @@ def install_catalog(requested, entries, apt, dnf, user):
                 command([dnf,"install","-y",name],timeout=1200)
         if not package_version(entry,apt,user):
             raise ValueError("Chưa xác minh được sau khi cài · "+item)
-        event("Hoàn tất · "+item)
+        event(f"Hoàn tất · {item} ({idx}/{total})")
     return {"packages":requested}
 
 
@@ -1305,12 +1353,14 @@ def uninstall_catalog(requested,entries,apt,dnf,user):
             raise ValueError(f"Không cho phép gỡ gói hệ thống quan trọng: {item}")
         if item not in entries:
             raise ValueError("Gói không có trong danh mục: "+item)
-    for item in requested:
+    total=len(requested)
+    event(f"Kế hoạch gỡ · {total} gói")
+    for idx,item in enumerate(requested,1):
         entry=entries[item]
         if not package_version(entry,apt,user):
-            event("Chưa cài · "+item)
+            event(f"Chưa cài · {item} ({idx}/{total})")
             continue
-        event("Đang gỡ · "+item)
+        event(f"Đang gỡ · {item} ({idx}/{total})")
         if item in UNINSTALL_RECIPES:
             script,as_user=UNINSTALL_RECIPES[item]
             result=recipe_process(script,as_user,user,600)
@@ -1331,7 +1381,7 @@ def uninstall_catalog(requested,entries,apt,dnf,user):
                     removed=True
             if not removed:
                 raise ValueError(f"Không tìm thấy gói hệ thống để gỡ: {item}")
-        event("Đã gỡ · "+item)
+        event(f"Đã gỡ · {item} ({idx}/{total})")
     return {"packages":requested}
 
 

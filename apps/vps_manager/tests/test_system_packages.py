@@ -71,3 +71,69 @@ def test_service_control_blocks_protected_and_invalid(monkeypatch):
     res = worker.service_control("redis-server.service", "disable")
     assert res == {"unit": "redis-server.service", "operation": "disable"}
     assert calls == [["systemctl", "disable", "--now", "redis-server.service"]]
+
+
+def test_clean_proxy_env_strips_unreachable_proxy_and_keeps_reachable(monkeypatch):
+    worker._PROXY_HEALTH_CACHE.clear()
+    worker._PROXY_NOTIFIED.clear()
+    events = []
+    monkeypatch.setattr(worker, "event", events.append)
+
+    class _DummySock:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_connect(addr, timeout=1.0):
+        if addr == ("127.0.0.1", 18080):
+            raise OSError("Connection refused")
+        return _DummySock()
+
+    monkeypatch.setattr(worker.socket, "create_connection", fake_connect)
+    env, stripped = worker._clean_proxy_env(
+        {
+            "HTTP_PROXY": "http://127.0.0.1:18080",
+            "HTTPS_PROXY": "http://127.0.0.1:18080",
+            "ALL_PROXY": "http://127.0.0.1:8888",
+            "PATH": "/usr/bin",
+        },
+        notify=True,
+    )
+    assert "HTTP_PROXY" not in env and "HTTPS_PROXY" not in env
+    assert env["ALL_PROXY"] == "http://127.0.0.1:8888"
+    assert set(stripped) == {"HTTP_PROXY", "HTTPS_PROXY"}
+    assert events == ["Bỏ qua proxy không phản hồi · http://127.0.0.1:18080"]
+
+
+def test_install_catalog_passes_apt_retry_and_timeout_flags(monkeypatch):
+    calls = []
+    installed = {"done": False}
+
+    def fake_version(entry, apt, user):
+        return "1.0" if installed["done"] else ""
+
+    def fake_command(args, check=True, timeout=60):
+        calls.append((args, timeout))
+        if args[0] == "apt-cache":
+            return "  Candidate: 7:8.0.1-3"
+        if "install" in args:
+            installed["done"] = True
+        return ""
+
+    events = []
+    monkeypatch.setattr(worker, "package_version", fake_version)
+    monkeypatch.setattr(worker, "command", fake_command)
+    monkeypatch.setattr(worker, "event", events.append)
+
+    entries = {"ffmpeg": {"apt": ["ffmpeg"]}}
+    res = worker.install_catalog(["ffmpeg"], entries, "/usr/bin/apt-get", None, "root")
+    assert res == {"packages": ["ffmpeg"]}
+    assert events == [
+        "Kế hoạch cài · 1 gói",
+        "Đang cài · ffmpeg (1/1)",
+        "Hoàn tất · ffmpeg (1/1)",
+    ]
+    install_call, install_timeout = calls[-1]
+    assert "Acquire::Retries=3" in install_call
+    assert "Acquire::http::Timeout=30" in install_call
+    assert "Acquire::https::Timeout=30" in install_call
+    assert install_timeout == 1800

@@ -128,39 +128,125 @@ function certificateWarning(days){
   return label+' ('+days+(vpsEnglish?' days':' ngày')+')';
 }
 const endpoint=()=> 'vps/machines/'+encodeURIComponent($('#hosts').value);
+function _loadActiveJobs(){
+  try{const raw=JSON.parse(sessionStorage.getItem('vps-active-jobs')||'[]');return Array.isArray(raw)?raw:[];}catch{return [];}
+}
+function _rememberActiveJob(jobId,prefix=''){
+  if(!jobId)return;
+  const list=_loadActiveJobs().filter(x=>x&&x.id&&x.id!==jobId);
+  list.push({id:jobId,prefix:prefix||''});
+  try{sessionStorage.setItem('vps-active-jobs',JSON.stringify(list.slice(-12)));}catch{}
+}
+function _forgetActiveJob(jobId){
+  if(!jobId)return;
+  const list=_loadActiveJobs().filter(x=>x&&x.id&&x.id!==jobId);
+  try{
+    if(list.length)sessionStorage.setItem('vps-active-jobs',JSON.stringify(list));
+    else sessionStorage.removeItem('vps-active-jobs');
+    if(sessionStorage.getItem('vps-open-job-modal')===jobId)sessionStorage.removeItem('vps-open-job-modal');
+  }catch{}
+}
+function formatJobEta(seconds){
+  const s=Math.max(0,Math.round(seconds));
+  if(s<60)return s+'s';
+  const m=Math.floor(s/60),rem=s%60;
+  if(m<60)return vpsEnglish?(rem?`${m}m ${rem}s`:`${m}m`):(rem?`${m}p ${rem}s`:`${m}p`);
+  const h=Math.floor(m/60),rm=m%60;
+  return vpsEnglish?`${h}h ${rm}m`:`${h}g ${rm}p`;
+}
+function computeJobProgress(job){
+  const events=Array.isArray(job?.events)?job.events:[];
+  let total=0,done=0,actualDone=0,activeStartMs=NaN,totalActiveSec=0;
+  for(const ev of events){
+    const msg=String(ev?.message||'');
+    const ts=ev?.time?Date.parse(ev.time):NaN;
+    const plan=msg.match(/^Kế hoạch (?:cài|gỡ)\s*·\s*(\d+)\s*gói/);
+    if(plan){total=Math.max(total,Number(plan[1])||0);continue;}
+    const frac=msg.match(/\((\d+)\/(\d+)\)\s*$/);
+    if(frac)total=Math.max(total,Number(frac[2])||0);
+    if(msg.startsWith('Đang cài · ')||msg.startsWith('Đang gỡ · ')){
+      if(Number.isFinite(ts))activeStartMs=ts;
+    }else if(msg.startsWith('Hoàn tất · ')||msg.startsWith('Đã gỡ · ')){
+      done++;actualDone++;
+      if(Number.isFinite(ts)&&Number.isFinite(activeStartMs)&&ts>=activeStartMs){
+        totalActiveSec+=(ts-activeStartMs)/1000;
+      }
+      activeStartMs=NaN;
+    }else if(msg.startsWith('Đã có · ')||msg.startsWith('Chưa cài · ')){
+      done++;
+      activeStartMs=NaN;
+    }
+  }
+  if(!total)return null;
+  done=Math.min(done,total);
+  const isDone=job.status==='succeeded';
+  const pct=isDone?100:Math.min(99,Math.max(done?Math.round((done/total)*100):1,0));
+  const remaining=Math.max(0,total-done);
+  let etaSec=0,estimated=false;
+  if(!isDone&&remaining>0){
+    const currentElapsed=Number.isFinite(activeStartMs)?Math.max(0,(Date.now()-activeStartMs)/1000):0;
+    if(actualDone>0&&totalActiveSec>0){
+      const avg=Math.max(3,Math.min(180,totalActiveSec/actualDone));
+      etaSec=Math.max(5,Math.round(remaining*avg-Math.min(currentElapsed,avg*0.85)));
+    }else{
+      estimated=true;
+      etaSec=Math.max(5,Math.round(remaining*20-Math.min(currentElapsed,15)));
+    }
+  }
+  const etaText=isDone?vt('Hoàn tất','Done'):(etaSec>0?(vpsEnglish?`~${formatJobEta(etaSec)} left`:`còn ~${formatJobEta(etaSec)}`):'');
+  return {done,total,pct,etaSec,etaText,estimated};
+}
+function renderJobProgressHtml(prog){
+  if(!prog)return '';
+  const meta=`${prog.pct}% · ${prog.done}/${prog.total} ${vt('gói','packages')}`+(prog.etaText?` · ${prog.etaText}`:'');
+  return '<div class="job-progress-head"><span>'+escapeHTML(meta)+'</span></div><div class="job-progress-bar"><i style="width:'+prog.pct+'%"></i></div>';
+}
 async function trackJobBanner(jobId,{prefix='',onDone}={}){
   if(!jobId)return;
   const stack=vpsToastStack();
   if(stack.querySelector('.fw-job-banner[data-job="'+CSS.escape(jobId)+'"]'))return;
+  _rememberActiveJob(jobId,prefix);
   const banner=document.createElement('div');banner.className='fw-job-banner';banner.dataset.job=jobId;
   banner.style.cursor='pointer';banner.title=vt('Bấm để xem chi tiết tác vụ','Click to view job details');
-  banner.innerHTML='<span class="spinner"></span><span></span><button type="button" class="banner-close" aria-label="Đóng">×</button>';
+  banner.innerHTML='<span class="spinner"></span><span></span><button type="button" class="banner-close" aria-label="Đóng">×</button><div class="job-banner-bar" hidden><i></i></div>';
   let latestJob=null;
-  banner.querySelector('.banner-close').onclick=e=>{e.stopPropagation();banner.remove();};
+  banner.querySelector('.banner-close').onclick=e=>{e.stopPropagation();_forgetActiveJob(jobId);banner.remove();};
   banner.onclick=async e=>{
     if(e.target.closest('.banner-close'))return;
     const j=latestJob||await api('vps/jobs/'+encodeURIComponent(jobId)).catch(()=>null);
     if(j&&typeof openJobDetail==='function')openJobDetail(j);
   };
   stack.append(banner);
-  const spin=banner.querySelector('.spinner'),msg=banner.querySelector('span:not(.spinner)');
+  const spin=banner.querySelector('.spinner'),msg=banner.querySelector('span:not(.spinner)'),bar=banner.querySelector('.job-banner-bar'),barFill=bar?.firstElementChild;
   if(spin)spin.hidden=false;
   banner.dataset.state='running';
   msg.textContent=prefix+vt('Đang thực hiện…','Running…');
-  for(let i=0;i<600;i++){
+  for(let i=0;i<7200;i++){
+    if(!banner.isConnected)return;
     const j=await api('vps/jobs/'+encodeURIComponent(jobId)).catch(()=>null);
     if(j){
       latestJob=j;
+      const prog=computeJobProgress(j);
       const liveLog=$('#live-job-log[data-job-modal="'+CSS.escape(jobId)+'"]');
       if(liveLog&&$('dialog')?.open){
         liveLog.textContent=(j.events||[]).map(e=>e.message).filter(Boolean).join('\n')||'…';
         liveLog.scrollTop=liveLog.scrollHeight;
+        const liveProg=$('#live-job-progress[data-job-progress="'+CSS.escape(jobId)+'"]');
+        if(liveProg&&prog){liveProg.hidden=false;liveProg.innerHTML=renderJobProgressHtml(prog);}
       }
       const last=j.events?.at(-1)?.message;
       const started=j.created_at?Date.parse(j.created_at):NaN;
       const elapsed=Number.isFinite(started)?Math.max(1,Math.round((Date.now()-started)/1000)):(i+1);
-      msg.textContent=prefix+(last||vt('Đang thực hiện…','Running…'))+' ('+elapsed+'s)';
+      if(prog){
+        if(bar&&barFill){bar.hidden=false;barFill.style.width=prog.pct+'%';}
+        const pctTag=`${prog.pct}% (${prog.done}/${prog.total})`;
+        const etaPart=prog.etaText?` · ${prog.etaText}`:` (${elapsed}s)`;
+        msg.textContent=prefix+pctTag+' · '+(last||vt('Đang thực hiện…','Running…'))+etaPart;
+      }else{
+        msg.textContent=prefix+(last||vt('Đang thực hiện…','Running…'))+' ('+elapsed+'s)';
+      }
       if(j.status==='succeeded'){
+        _forgetActiveJob(jobId);
         banner.dataset.state='ok';if(spin)spin.hidden=true;
         msg.textContent='✓ '+prefix+(j.label||vt('Hoàn tất','Done'));
         if(j.result&&j.result.manager_restart){
@@ -181,6 +267,7 @@ async function trackJobBanner(jobId,{prefix='',onDone}={}){
         return;
       }
       if(j.status==='failed'||j.status==='interrupted'){
+        _forgetActiveJob(jobId);
         banner.remove();
         const logs=(j.events||[]).map(e=>e.message).filter(Boolean).slice(-8).join('\n');
         modal('✗ '+prefix+(j.label||vt('Thất bại','Failed')),'<div class="callout error" style="white-space:pre-wrap">'+escapeHTML(j.error||vt('Thao tác bị gián đoạn hoặc thất bại.','Action interrupted or failed.'))+'</div>'+(logs?'<details><summary>'+vt('Nhật ký gần nhất','Recent logs')+'</summary><pre>'+escapeHTML(logs)+'</pre></details>':''),async()=>{});
@@ -195,6 +282,11 @@ async function resumeActiveJobs(){
   const hostId=$('#hosts')?.value;
   const seen=new Set();
   const candidates=[];
+  const rememberedIds=new Set();
+  const savedModalJob=sessionStorage.getItem('vps-open-job-modal')||'';
+  for(const row of _loadActiveJobs()){
+    if(row&&row.id&&!seen.has(row.id)){seen.add(row.id);rememberedIds.add(row.id);candidates.push({id:row.id,prefix:row.prefix||''});}
+  }
   if(hostId){
     const list=await api('vps/machines/'+encodeURIComponent(hostId)+'/jobs').catch(()=>[]);
     for(const j of list){if((j.status==='running'||j.status==='queued')&&!seen.has(j.id)){seen.add(j.id);candidates.push({id:j.id,prefix:j.target?j.target+' · ':''});}}
@@ -203,9 +295,18 @@ async function resumeActiveJobs(){
     const batch=JSON.parse(sessionStorage.getItem('vps-batch')||'[]');
     for(const row of batch){if(row.job&&!seen.has(row.job)){seen.add(row.job);candidates.push({id:row.job,prefix:row.name?row.name+' · ':''});}}
   }catch{}
+  const sel=sessionStorage.getItem('vps-selected-job')||'';
+  if(sel&&!seen.has(sel)){seen.add(sel);candidates.push({id:sel,prefix:''});}
   for(const item of candidates){
     const j=await api('vps/jobs/'+encodeURIComponent(item.id)).catch(()=>null);
-    if(j&&(j.status==='running'||j.status==='queued'))trackJobBanner(item.id,{prefix:item.prefix});
+    if(!j){if(rememberedIds.has(item.id))_forgetActiveJob(item.id);continue;}
+    const prefix=item.prefix||(j.target?j.target+' · ':'');
+    if(j.status==='running'||j.status==='queued'){
+      trackJobBanner(item.id,{prefix});
+      if(savedModalJob&&savedModalJob===item.id&&!$('dialog')?.open&&typeof openJobDetail==='function')openJobDetail(j);
+    }else if(rememberedIds.has(item.id)){
+      trackJobBanner(item.id,{prefix});
+    }
   }
 }
 async function submit(action,data){
