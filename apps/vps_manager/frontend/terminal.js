@@ -980,7 +980,7 @@ async function terminalPage(view,path,rev){
     const list=loadTermTemplates(),tpl=list.find(t=>t.id===tid);
     if(!tpl)return;
     modal(vt('Xoá template','Delete template'),'<p>'+vt('Xoá template ','Delete template ')+'<strong>'+escapeHTML(tpl.name)+'</strong>?</p>',async()=>{
-      await api('vps/terminal-templates/'+encodeURIComponent(tid),{method:'DELETE'});
+      await api('vps/terminal-templates/'+encodeURIComponent(tid),undefined,'DELETE');
       saveTermTemplates(loadTermTemplates().filter(t=>t.id!==tid));
       for(const w of termWorkspaces)if(w.templateId===tid)w.templateId='';
       syncTemplatesUI();
