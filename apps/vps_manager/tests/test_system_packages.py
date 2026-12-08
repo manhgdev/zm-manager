@@ -137,3 +137,53 @@ def test_install_catalog_passes_apt_retry_and_timeout_flags(monkeypatch):
     assert "Acquire::http::Timeout=30" in install_call
     assert "Acquire::https::Timeout=30" in install_call
     assert install_timeout == 1800
+
+
+def test_install_catalog_batches_standard_apt_and_parallelizes_safe_recipes(monkeypatch):
+    apt_install_calls = []
+    installed = set()
+    events = []
+
+    def fake_version(entry, apt, user):
+        key = entry.get("_id")
+        return "1.0" if key in installed else ""
+
+    def fake_command(args, check=True, timeout=60):
+        if args[0] == "apt-cache":
+            return "  Candidate: 1.0"
+        if "install" in args:
+            pkgs = args[args.index("-y") + 1:]
+            apt_install_calls.append(pkgs)
+            installed.update(pkgs)
+        return ""
+
+    class _DummyProc:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_recipe(script, as_user, user, timeout, errexit=True):
+        installed.add(script.split()[-1])
+        return _DummyProc()
+
+    monkeypatch.setattr(worker, "package_version", fake_version)
+    monkeypatch.setattr(worker, "command", fake_command)
+    monkeypatch.setattr(worker, "recipe_process", fake_recipe)
+    monkeypatch.setattr(worker, "event", events.append)
+
+    entries = {
+        "nginx": {"_id": "nginx", "apt": ["nginx"]},
+        "git": {"_id": "git", "apt": ["git"]},
+        "zip": {"_id": "zip", "apt": ["zip"]},
+        "rust": {"_id": "rust", "install": "install rust", "deps": ["git"], "user": True},
+        "deno": {"_id": "deno", "install": "install deno", "deps": ["zip"], "user": True},
+        "pm2": {"_id": "pm2", "install": "npm i -g pm2", "deps": ["git"], "user": True},
+    }
+    assert worker._is_parallel_safe_recipe("rust", entries["rust"]) is True
+    assert worker._is_parallel_safe_recipe("pm2", entries["pm2"]) is False
+
+    res = worker.install_catalog(["nginx", "git", "zip", "rust", "deno", "pm2"], entries, "/usr/bin/apt-get", None, "root")
+    assert res == {"packages": ["nginx", "git", "zip", "rust", "deno", "pm2"]}
+    assert apt_install_calls == [["nginx", "git", "zip"]]
+    assert any(e.startswith("Đang cài gộp APT · 3 gói") for e in events)
+    assert any(e.startswith("Đang cài song song · 2 gói") for e in events)
