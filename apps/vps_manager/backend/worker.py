@@ -1,5 +1,6 @@
 """Allowlisted operations executed on the selected Linux host."""
 
+import concurrent.futures
 import fcntl
 import glob
 import json
@@ -10,6 +11,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -194,8 +196,12 @@ def command(args, check=True, timeout=60):
     return proc.stdout.strip()
 
 
+_EVENT_LOCK = threading.Lock()
+
+
 def event(message):
-    print(json.dumps({"event": message}), flush=True)
+    with _EVENT_LOCK:
+        print(json.dumps({"event": message}), flush=True)
 
 
 def probe(url, domain):
@@ -1239,6 +1245,19 @@ def setup_units(item,user):
         command(["systemctl","enable",name])
 
 
+_SYSTEM_LOCK_TOKENS = (
+    "apt-get", "apt ", "dpkg", "add-apt-repository", "systemctl",
+    "timedatectl", "snap ", "npm ", "pm2 ", "gem ", "dnf ", "yum ",
+)
+
+
+def _is_parallel_safe_recipe(item, entry):
+    if "install" not in entry or item in {"yt-nightly-timer", "pm2-startup"}:
+        return False
+    script = entry["install"]
+    return not any(tok in script for tok in _SYSTEM_LOCK_TOKENS)
+
+
 def install_catalog(requested, entries, apt, dnf, user):
     if not apt and not dnf:
         raise ValueError("Máy cần APT hoặc DNF.")
@@ -1254,12 +1273,31 @@ def install_catalog(requested, entries, apt, dnf, user):
         add(item)
     refreshed=False
     total=len(ordered)
+    index_map={item:idx for idx,item in enumerate(ordered,1)}
+    apt_net=["-o","Acquire::Retries=3","-o","Acquire::http::Timeout=30","-o","Acquire::https::Timeout=30"]
     event(f"Kế hoạch cài · {total} gói")
-    for idx,item in enumerate(ordered,1):
+
+    def ensure_apt_updated():
+        nonlocal refreshed
+        if apt and not refreshed:
+            command([apt,*apt_net,"-o","APT::Update::Error-Mode=any","update"],timeout=600)
+            refreshed=True
+
+    def resolve_apt_name(item,entry):
+        choices=native_names(entry,apt)
+        if not choices:
+            raise ValueError(f"{item} chưa có ánh xạ cho APT.")
+        name=next((n for n in choices if re.search(r"Candidate:\s+(?!\(none\))\S+",command(["apt-cache","policy",n],False))),None)
+        if not name:
+            raise ValueError(f"Kho APT chưa cung cấp {item}.")
+        return name
+
+    def install_one(item):
+        idx=index_map[item]
         entry=entries[item]
         if package_version(entry,apt,user):
             event(f"Đã có · {item} ({idx}/{total})")
-            continue
+            return
         event(f"Đang cài · {item} ({idx}/{total})")
         if "install" in entry:
             setup_units(item,user)
@@ -1272,13 +1310,8 @@ def install_catalog(requested, entries, apt, dnf, user):
             if not choices:
                 raise ValueError(f"{item} chưa có ánh xạ cho DNF.")
             if apt:
-                apt_net=["-o","Acquire::Retries=3","-o","Acquire::http::Timeout=30","-o","Acquire::https::Timeout=30"]
-                if not refreshed:
-                    command([apt,*apt_net,"-o","APT::Update::Error-Mode=any","update"],timeout=600)
-                    refreshed=True
-                name=next((name for name in choices if re.search(r"Candidate:\s+(?!\(none\))\S+",command(["apt-cache","policy",name],False))),None)
-                if not name:
-                    raise ValueError(f"Kho APT chưa cung cấp {item}.")
+                ensure_apt_updated()
+                name=resolve_apt_name(item,entry)
                 guard=["--no-remove"]
                 if item=="libavcodec-extra":
                     plan=command([apt,"--simulate","install",name])
@@ -1304,6 +1337,67 @@ def install_catalog(requested, entries, apt, dnf, user):
         if not package_version(entry,apt,user):
             raise ValueError("Chưa xác minh được sau khi cài · "+item)
         event(f"Hoàn tất · {item} ({idx}/{total})")
+
+    done_set=set()
+    pending=[]
+    for item in ordered:
+        if package_version(entries[item],apt,user):
+            event(f"Đã có · {item} ({index_map[item]}/{total})")
+            done_set.add(item)
+        else:
+            pending.append(item)
+
+    while pending:
+        ready=[item for item in pending if all(dep in done_set for dep in entries[item].get("deps",[]))]
+        if not ready:
+            ready=[pending[0]]
+
+        apt_batch=[item for item in ready if apt and "install" not in entries[item] and item not in {"ufw","libavcodec-extra"}]
+        if len(apt_batch)>=2:
+            ensure_apt_updated()
+            resolved=[(item,resolve_apt_name(item,entries[item])) for item in apt_batch]
+            preview=", ".join(apt_batch[:6])+("…" if len(apt_batch)>6 else "")
+            event(f"Đang cài gộp APT · {len(apt_batch)} gói ({preview})")
+            try:
+                command([apt,*apt_net,"-o","DPkg::Lock::Timeout=120","--no-remove","install","-y",*[name for _,name in resolved]],timeout=1800)
+                for item,_ in resolved:
+                    if not package_version(entries[item],apt,user):
+                        raise ValueError("Chưa xác minh được sau khi cài · "+item)
+                    event(f"Hoàn tất · {item} ({index_map[item]}/{total})")
+                    done_set.add(item)
+            except ValueError:
+                event("Gói gộp APT lỗi, chuyển sang cài lẻ từng gói…")
+                for item,_ in resolved:
+                    if item not in done_set:
+                        install_one(item)
+                        done_set.add(item)
+            pending=[item for item in pending if item not in done_set]
+            continue
+
+        par_batch=[item for item in ready if _is_parallel_safe_recipe(item,entries[item])]
+        if len(par_batch)>=2:
+            wave=par_batch[:4]
+            event(f"Đang cài song song · {len(wave)} gói ({', '.join(wave)})")
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(wave)) as pool:
+                futs={pool.submit(install_one,item):item for item in wave}
+                first_err=None
+                for fut in concurrent.futures.as_completed(futs):
+                    try:
+                        fut.result()
+                        done_set.add(futs[fut])
+                    except Exception as exc:
+                        if first_err is None:
+                            first_err=exc
+                if first_err is not None:
+                    raise first_err
+            pending=[item for item in pending if item not in done_set]
+            continue
+
+        item=ready[0]
+        install_one(item)
+        done_set.add(item)
+        pending=[p for p in pending if p not in done_set]
+
     return {"packages":requested}
 
 
