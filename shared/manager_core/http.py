@@ -280,7 +280,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         response.headers['X-Frame-Options'] = 'DENY'
         if auth.origin:
             response.headers['Strict-Transport-Security'] = 'max-age=31536000'
-        script_src = "script-src 'self' 'unsafe-eval'" if is_desktop_mode() else "script-src 'self'"
+        script_src = "script-src 'self' 'unsafe-eval'" if _is_app_client(request) else "script-src 'self'"
         response.headers["Content-Security-Policy"] = f"default-src 'self'; style-src 'self' 'unsafe-inline'; {script_src}; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         return response
 

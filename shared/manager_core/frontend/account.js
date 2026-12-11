@@ -208,8 +208,16 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('click',async event=>{
   const gBtn=event.target.closest('#google-login-btn');
-  const openExt=window.pywebview?.api?.open_external
-    ?(u=>window.pywebview.api.open_external(u))
+  const callPyBridge=(fn,args=[])=>{
+    if(window.pywebview?.api?.[fn])return window.pywebview.api[fn](...args);
+    const id=String(Date.now())+Math.random().toString(36).slice(2,6);
+    if(window.pywebview?._jsApiCallback){window.pywebview._jsApiCallback(fn,args,id);return {ok:true};}
+    if(window.webkit?.messageHandlers?.jsBridge){window.webkit.messageHandlers.jsBridge.postMessage(JSON.stringify({funcName:fn,params:args,id}));return {ok:true};}
+    if(window.chrome?.webview?.postMessage&&window.pywebview){window.chrome.webview.postMessage([fn,JSON.stringify(args),id]);return {ok:true};}
+    return null;
+  };
+  const openExt=(window.pywebview?.api?.open_external||window.pywebview?._jsApiCallback||window.webkit?.messageHandlers?.jsBridge||(window.chrome?.webview?.postMessage&&window.pywebview))
+    ?(u=>callPyBridge('open_external',[u]))
     :(window.zmAndroid?.openExternal
       ?(u=>({ok:Boolean(window.zmAndroid.openExternal(u))}))
       :(window.webkit?.messageHandlers?.zmOpenExternal
@@ -232,7 +240,7 @@ document.addEventListener('click',async event=>{
           const appKind=_zmAppClient();if(appKind)hdrs['X-ZM-App']=appKind;
           const res=await fetch('/api/auth/google/desktop-poll?nonce='+encodeURIComponent(nonce),{headers:hdrs});
           const data=await res.json().catch(()=>({}));
-          if(data.status==='ok'){try{window.webkit?.messageHandlers?.zmCloseAuthSession?.postMessage('ok');}catch{}try{await window.pywebview?.api?.focus_app?.();}catch{}sessionStorage.removeItem('zm_workspace_user');finish();return;}
+          if(data.status==='ok'){try{window.webkit?.messageHandlers?.zmCloseAuthSession?.postMessage('ok');}catch{}try{await callPyBridge('focus_app');}catch{}sessionStorage.removeItem('zm_workspace_user');finish();return;}
           if(data.status==='error'||!res.ok){if(err){err.style.color='';err.textContent=data.detail||dataLabel('Đăng nhập Google thất bại.','Google sign-in failed.');}return;}
         }catch{}
         setTimeout(poll,1200);
