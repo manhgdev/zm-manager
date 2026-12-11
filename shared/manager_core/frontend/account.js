@@ -51,7 +51,17 @@ const loginIcons={
   forgot:svgIcon('<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>'),
   back:svgIcon('<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>'),
   login:svgIcon('<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/>'),
-  privacy:svgIcon('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>')
+  privacy:svgIcon('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>'),
+  copy:svgIcon('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
+  close:svgIcon('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
+  save:svgIcon('<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>'),
+  send:svgIcon('<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>'),
+  eye:svgIcon('<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>'),
+  link:svgIcon('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'),
+  server:svgIcon('<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>'),
+  terminal:svgIcon('<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>'),
+  help:svgIcon('<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>'),
+  check:svgIcon('<polyline points="20 6 9 17 4 12"/>')
 };
 function button(label, action, glyph='', tone=''){
   const cls=tone==='text-button'?'text-button':('button'+(tone?' '+tone:''));
@@ -69,19 +79,19 @@ function modal(title,body,footer=''){
   if(!$('#modal').open)$('#modal').showModal();
 }
 function recoveryCopy(value){
-  return `<div class="recovery-copy"><code>${esc(value)}</code>${button(dataLabel('Sao chép','Copy'),'copy-recovery','','small')}</div>`;
+  return `<div class="recovery-copy"><code>${esc(value)}</code>${button(dataLabel('Sao chép','Copy'),'copy-recovery',loginIcons.copy,'small')}</div>`;
 }
 function showRecoveryCode(code){
   const t=dataLabel;
-  modal(t('Lưu mã khôi phục','Save your recovery code'),`<div class="modal-body"><p>${t('Lưu mã này để đặt lại mật khẩu khi cần. Mã chỉ hiển thị lần này.','Save this code to reset your password later. It is displayed only once.')}</p>${recoveryCopy(code)}</div>`,button(uiText('Đóng'),'modal-close'));
+  modal(t('Lưu mã khôi phục','Save your recovery code'),`<div class="modal-body"><p>${t('Lưu mã này để đặt lại mật khẩu khi cần. Mã chỉ hiển thị lần này.','Save this code to reset your password later. It is displayed only once.')}</p>${recoveryCopy(code)}</div>`,button(uiText('Đóng'),'modal-close',loginIcons.close));
 }
 const recoveryViewKey='mongo-manager-recovery-view';
 function showRecoveryHelp(savedMethod='Terminal'){
   const t=dataLabel;
   const methods={Terminal:'bash start-web.sh',PM2:'pm2 restart mongodb-manager',systemd:'sudo systemctl restart mongodb-manager'};
   modal(t('Hướng dẫn lấy lại mật khẩu','Password recovery guide'),`<div class="modal-body recovery-help">
-    <div class="recovery-methods" role="group" aria-label="${t('Cách chạy Manager','Launch method')}">${Object.keys(methods).map(name=>`<button type="button" class="button small" data-method="${name}" aria-pressed="${name==='Terminal'}">${name}</button>`).join('')}</div>
-    <div id="recovery-steps"></div></div>`,button(uiText('Đóng'),'modal-close'));
+    <div class="recovery-methods" role="group" aria-label="${t('Cách chạy Manager','Launch method')}">${Object.keys(methods).map(name=>`<button type="button" class="button small" data-method="${name}" aria-pressed="${name==='Terminal'}">${loginIcons.terminal}${name}</button>`).join('')}</div>
+    <div id="recovery-steps"></div></div>`,button(uiText('Đóng'),'modal-close',loginIcons.close));
   function updateSteps(method){
     localStorage.setItem(recoveryViewKey,method);
     const systemd=method==='systemd';
@@ -107,7 +117,7 @@ function showRecoveryHelp(savedMethod='Terminal'){
 function showRecoveryForm(){
   localStorage.setItem(recoveryViewKey,'form-email');
   const t=dataLabel;
-  const notice=emailResetEnabled?'':`<div class="callout" style="margin:8px 0">${t('Chưa cấu hình máy chủ gửi Email (SMTP). Admin cần vào <strong>Hệ thống → Google &amp; Email</strong> để thiết lập trước khi gửi mã.','Email (SMTP) is not configured yet. Admin needs to configure <strong>System → Google &amp; Email</strong> first.')} ${button(t('Hướng dẫn cho Admin','Admin CLI guide'),'recovery-help','','text-button')}</div>`;
+  const notice=emailResetEnabled?'':`<div class="callout" style="margin:8px 0">${t('Chưa cấu hình máy chủ gửi Email (SMTP). Admin cần vào <strong>Hệ thống → Google &amp; Email</strong> để thiết lập trước khi gửi mã.','Email (SMTP) is not configured yet. Admin needs to configure <strong>System → Google &amp; Email</strong> first.')} ${button(t('Hướng dẫn cho Admin','Admin CLI guide'),'recovery-help',loginIcons.help,'text-button')}</div>`;
   $('#login-root').innerHTML=`<form id="recovery-form" data-mode="email" class="login-card recovery-card">
     <div class="recovery-heading"><div class="brand"><span class="brandmark">z</span><span>ZM Manager</span></div>${languagePicker()}</div>
     <header><h2>${t('Đặt lại mật khẩu','Reset password')}</h2>
@@ -116,13 +126,13 @@ function showRecoveryForm(){
     <label class="field"><span>${t('Tên đăng nhập hoặc Email','Username or Email')}</span>
       <div style="display:flex;gap:8px;align-items:stretch">
         <input name="identifier" autocomplete="username" placeholder="manhg hoặc email@gmail.com" style="flex:1;min-width:0">
-        <button type="button" class="button" data-act="send-email-code" style="flex-shrink:0;white-space:nowrap">${t('Gửi mã','Send code')}</button>
+        <button type="button" class="button" data-act="send-email-code" style="flex-shrink:0;white-space:nowrap">${loginIcons.send}${t('Gửi mã','Send code')}</button>
       </div>
       <small id="email-code-status" style="color:#186b4b;font-weight:550"></small>
     </label>
     <label class="field"><span>${t('Mã xác nhận 6 số','6-digit code')}</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" style="letter-spacing:.2em;font-weight:600"></label>
     <div class="recovery-passwords">${field('password',t('Mật khẩu mới','New password'),'','password',t('Ít nhất 6 ký tự','At least 6 characters'))}${field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password')}</div>
-    <div id="login-error" role="alert"></div><button type="submit" class="button primary">${t('Đặt lại mật khẩu','Reset password')}</button><div style="display:flex;justify-content:center">${button(t('Quay lại đăng nhập','Back to sign in'),'back-login',loginIcons.back,'text-button')}</div></form>`;
+    <div id="login-error" role="alert"></div><button type="submit" class="button primary">${loginIcons.forgot}${t('Đặt lại mật khẩu','Reset password')}</button><div style="display:flex;justify-content:center">${button(t('Quay lại đăng nhập','Back to sign in'),'back-login',loginIcons.back,'text-button')}</div></form>`;
   for(const input of $('#recovery-form').querySelectorAll('input'))input.required=true;
   $('#recovery-form').elements.password.minLength=6;
 }
@@ -135,19 +145,20 @@ function showLogin(message='',setup=false,register=false){
   const title=setup?t('Tạo tài khoản quản trị đầu tiên','Create the first administrator account'):(register?t('Đăng ký tài khoản','Create an account'):uiText("Đăng nhập"));
   const sub=register?t('Mỗi người dùng có không gian lưu trữ và quản lý cụm/VPS riêng.','Each user gets an isolated workspace for clusters and servers.'):uiText("Quản lý các cụm MongoDB và VPS của bạn.");
   const switchLinks=setup
-    ?`<div style="display:flex;flex-direction:column;gap:8px;align-items:center">${button(t('Đã có tài khoản? Kết nối máy chủ Web','Already have an account? Connect Web Server'),'connect-remote','','text-button')}${desktopMode?button(t('Bỏ qua, dùng ngay trên máy này','Skip, use locally on this device'),'quick-local-setup','','text-button'):''}</div>`
+    ?`<div style="display:flex;flex-direction:column;gap:8px;align-items:center">${button(t('Đã có tài khoản? Kết nối máy chủ Web','Already have an account? Connect Web Server'),'connect-remote',loginIcons.link,'text-button')}${desktopMode?button(t('Bỏ qua, dùng ngay trên máy này','Skip, use locally on this device'),'quick-local-setup',loginIcons.server,'text-button'):''}</div>`
     :(register
     ?`<div style="display:flex;justify-content:center">${button(t('Đã có tài khoản? Đăng nhập','Already have an account? Sign in'),'back-login',loginIcons.login,'text-button')}</div>`
     :`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap">${allowRegistration?button(t('Đăng ký tài khoản mới','Create an account'),'show-register',loginIcons.register,'text-button'):'<span></span>'}${button(t('Quên mật khẩu?','Forgot password?'),'forgot-password',loginIcons.forgot,'text-button')}</div>`);
   const landingLink=`<div style="display:flex;justify-content:center;gap:14px;flex-wrap:wrap;padding-top:12px;margin-top:2px;border-top:1px solid #edf2ee"><a href="/" class="text-button">${loginIcons.back}${t('Trang giới thiệu','Overview')}</a><a href="/privacy" class="text-button">${loginIcons.privacy}${t('Chính sách bảo mật','Privacy Policy')}</a></div>`;
-  const demoBtn=(!setup&&!register)?`<button type="button" class="button" data-act="demo-preview" style="justify-content:center;width:100%">${t('Xem thử giao diện (Demo)','Try Demo Mode')}</button>`:'';
+  const demoBtn=(!setup&&!register)?`<button type="button" class="button" data-act="demo-preview" style="justify-content:center;width:100%">${loginIcons.eye}${t('Xem thử giao diện (Demo)','Try Demo Mode')}</button>`:'';
   const rememberSaved=localStorage.getItem('zm-login-remember')==='1';
   const rememberBox=!desktopMode?`<label class="field checkbox" style="display:flex;flex-direction:row;align-items:center;gap:8px;font-size:13px;font-weight:500;cursor:pointer;margin:2px 0"><input type="checkbox" name="remember" id="login-remember" ${rememberSaved?'checked':''} style="width:16px;height:16px;margin:0;flex-shrink:0"><span>${t('Giữ đăng nhập 7 ngày (không tự đăng xuất)','Keep me signed in for 7 days (no auto-logout)')}</span></label>`:'';
   const googleBtn=googleEnabled?`<a id="google-login-btn" href="/api/auth/google/login?next=${encodeURIComponent(target.pathname)}${(!desktopMode&&rememberSaved)?'&remember=1':''}" class="button" style="justify-content:center;gap:10px;width:100%"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-3l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1C3.3 21.3 7.3 24 12 24z"/><path fill="#FBBC05" d="M5.3 14.2c-.2-.7-.4-1.4-.4-2.2s.1-1.5.4-2.2V6.7H1.3C.5 8.3 0 10.1 0 12s.5 3.7 1.3 5.3l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.4.6 4.6 1.8l3.5-3.5C17.9 1.2 15.2 0 12 0 7.3 0 3.3 2.7 1.3 6.7l4 3.1c.9-2.9 3.6-5 6.7-5z"/></svg><span>${t('Đăng nhập bằng Google','Sign in with Google')}</span></a>`:'';
   const idleText=uiText("Phiên tự hết hạn sau 30 phút không hoạt động.");
   const keepText=t('Phiên được giữ trong 7 ngày, không tự đăng xuất khi không hoạt động.','Session stays active for 7 days with no idle auto-logout.');
   const sessionNote=desktopMode?t('Phiên đăng nhập được giữ trên ứng dụng này.','Session stays signed in on this app.'):(rememberSaved?keepText:idleText);
-  root.innerHTML=`<form id="login-form" data-setup="${setup}" data-register="${register}" class="login-card"><div class="recovery-heading"><div class="brand"><span class="brandmark">z</span><span>ZM Manager</span></div>${languagePicker()}</div><div class="eyebrow">${uiText("QUẢN TRỊ HỆ THỐNG")}</div><h2>${title}</h2><p>${sub}</p><label class="field"><span>Username</span><input name="username" autocomplete="username" required maxlength="80"></label><label class="field"><span>${uiText("Mật khẩu")}</span>${passwordControl('<input name="password" type="password" autocomplete="'+(isNew?'new-password':'current-password')+'" required maxlength="1000" '+(isNew?'minlength="6"':'')+'>')}</label>${isNew?field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password'):''}${register?field('email',t('Email (tùy chọn — để khôi phục mật khẩu)','Email (optional — for password reset)'),'','email'):''}${rememberBox}<div id="login-error" role="alert">${message?esc(message):''}</div><button type="submit" class="button primary">${setup?t('Tạo tài khoản','Create account'):(register?uiText('Đăng ký'):uiText("Đăng nhập"))}</button>${googleBtn}${demoBtn}<small id="login-session-note">${isNew?t('Mật khẩu từ 6 ký tự.', 'Use at least 6 characters.'):sessionNote}</small>${switchLinks}${landingLink}</form>`;
+  const submitIcon=setup||register?loginIcons.register:loginIcons.login;
+  root.innerHTML=`<form id="login-form" data-setup="${setup}" data-register="${register}" class="login-card"><div class="recovery-heading"><div class="brand"><span class="brandmark">z</span><span>ZM Manager</span></div>${languagePicker()}</div><div class="eyebrow">${uiText("QUẢN TRỊ HỆ THỐNG")}</div><h2>${title}</h2><p>${sub}</p><label class="field"><span>Username</span><input name="username" autocomplete="username" required maxlength="80"></label><label class="field"><span>${uiText("Mật khẩu")}</span>${passwordControl('<input name="password" type="password" autocomplete="'+(isNew?'new-password':'current-password')+'" required maxlength="1000" '+(isNew?'minlength="6"':'')+'>')}</label>${isNew?field('repeat',t('Nhập lại mật khẩu','Confirm password'),'','password'):''}${register?field('email',t('Email (tùy chọn — để khôi phục mật khẩu)','Email (optional — for password reset)'),'','email'):''}${rememberBox}<div id="login-error" role="alert">${message?esc(message):''}</div><button type="submit" class="button primary">${submitIcon}${setup?t('Tạo tài khoản','Create account'):(register?uiText('Đăng ký'):uiText("Đăng nhập"))}</button>${googleBtn}${demoBtn}<small id="login-session-note">${isNew?t('Mật khẩu từ 6 ký tự.', 'Use at least 6 characters.'):sessionNote}</small>${switchLinks}${landingLink}</form>`;
   const remEl=$('#login-remember');
   if(remEl){
     remEl.onchange=()=>{
@@ -165,12 +176,12 @@ async function openConnectModal(backToApp=false){
   let current='';
   try{if(window.pywebview?.api?.get_server_url)current=await window.pywebview.api.get_server_url();}catch{}
   const savedUrl=current||localStorage.getItem('zm-remote-server-url')||'https://vm.zivofly.com';
-  const localBtn=window.pywebview?.api?.use_local_server?button(t('Dùng máy chủ cục bộ','Use Local Server'),'use-local-server'):'';
+  const localBtn=window.pywebview?.api?.use_local_server?button(t('Dùng máy chủ cục bộ','Use Local Server'),'use-local-server',loginIcons.server):'';
   modal(t('Kết nối máy chủ Web','Connect to Web Server'),`<form id="connect-remote-form"><div class="modal-body">
     <p style="margin:0 0 12px;font-size:12px;color:var(--muted)">${t('Nhập địa chỉ ZM Manager đã triển khai trên web (ví dụ: https://vm.zivofly.com) để đăng nhập bằng tài khoản sẵn có và đồng bộ dữ liệu trên mọi thiết bị.','Enter your deployed ZM Manager web URL (e.g. https://vm.zivofly.com) to sign in with an existing account and sync your database across devices.')}</p>
     <div class="form-grid"><label class="field wide"><span>${t('Địa chỉ máy chủ (URL)','Server URL')}</span><input name="server_url" type="url" required placeholder="https://vm.zivofly.com" value="${esc(savedUrl)}"></label></div>
     <p role="alert" class="form-error"></p></div>
-    <div class="modal-footer">${localBtn}${button(uiText('Hủy'),'modal-close')}<button class="button primary" type="submit">${t('Kết nối & Đăng nhập','Connect & Sign in')}</button></div></form>`);
+    <div class="modal-footer">${localBtn}${button(uiText('Hủy'),'modal-close',loginIcons.close)}<button class="button primary" type="submit">${loginIcons.link}${t('Kết nối & Đăng nhập','Connect & Sign in')}</button></div></form>`);
   const form=$('#connect-remote-form');
   form.onsubmit=async e=>{
     e.preventDefault();
@@ -200,7 +211,7 @@ function editAccount(auth){
     +field('repeat',t('Nhập lại mật khẩu mới','Repeat new password'),'','password');
   modal(t('Tài khoản của tôi','My account')+` <small style="font-weight:500;opacity:.75">(${esc(roleBadge)})</small>`,`<form id="manager-admin-form">
     <div class="modal-body"><div class="form-grid">${fields}</div><p role="alert" class="form-error"></p></div>
-    <div class="modal-footer">${button(uiText('Hủy'),'modal-close')}<button class="button primary" type="submit">${t('Lưu và đăng nhập lại','Save and sign in again')}</button></div>
+    <div class="modal-footer">${button(uiText('Hủy'),'modal-close',loginIcons.close)}<button class="button primary" type="submit">${loginIcons.save}${t('Lưu và đăng nhập lại','Save and sign in again')}</button></div>
   </form>`);
 }
 document.addEventListener('change',e=>{
