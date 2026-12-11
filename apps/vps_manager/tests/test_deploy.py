@@ -2301,7 +2301,7 @@ def test_self_deploy_and_control_defers_runtime_and_schedules_detach(tmp_path, m
     from apps.vps_manager.backend import app as module
 
     user = getpass.getuser()
-    mgr_dir = tmp_path / "setup_mongodb_replica"
+    mgr_dir = tmp_path / "zm-manager"
     (mgr_dir / "gateway").mkdir(parents=True)
     (mgr_dir / "gateway" / "app.py").write_text("app = None\n")
     (mgr_dir / "apps" / "vps_manager").mkdir(parents=True)

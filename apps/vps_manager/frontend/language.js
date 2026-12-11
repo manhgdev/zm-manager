@@ -21,7 +21,7 @@ const englishLabels={
   'Cài Certbot và plugin tương ứng trong Software Center trước khi cấp SSL.':'Install Certbot and the matching plugin in Software Center before requesting a certificate.',
   'Xóa cấu hình tên miền khỏi Nginx trên máy này?':'Remove this domain configuration from Nginx on this server?',
   'Tổng quan VPS':'VPS overview','Nginx & tên miền':'Nginx & domains','Lịch sử tác vụ':'Job history',
-  'Tài khoản':'Username','Mật khẩu':'Password','Đăng nhập':'Sign in','Đăng xuất':'Sign out',
+  'Tài khoản':'Username','Mật khẩu':'Password','Đổi mật khẩu':'Change password','Đăng nhập':'Sign in','Đăng xuất':'Sign out',
   'Máy chủ':'Server','Thêm VPS':'Add server','Hủy':'Cancel','Xác nhận':'Confirm',
   'Tạo tài khoản quản trị':'Create administrator','Lưu mã khôi phục':'Save recovery code',
   'Hệ điều hành':'Operating system','Kiến trúc':'Architecture','Ổ đĩa trống':'Free disk space',

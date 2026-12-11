@@ -120,7 +120,7 @@ $('#popup').onsubmit=async e=>{
   catch(err){let p=$('#fields [role=alert]');if(!p){p=document.createElement('p');p.setAttribute('role','alert');$('#fields').append(p);}p.textContent=err.message;}
   finally{if(button){button.disabled=false;button.innerHTML=origHtml;}}
 };
-const titles={servers:'Máy chủ',git:'Git & SSH Key',overview:'Tổng quan VPS',software:'Software Center',docker:'Docker & Compose',deploy:'Deploy & Web Apps',firewall:'Firewall',terminal:'SSH Terminal',sftp:'SFTP',sysadmin:'User & Ổ đĩa',domains:'Nginx & tên miền',jobs:'Lịch sử tác vụ',integrations:'Google & Email',settings:'Cài đặt',users:'Người dùng'};
+const titles={servers:'Máy chủ',git:'Git & SSH Key',overview:'Tổng quan VPS',software:'Software Center',docker:'Docker & Compose',deploy:'Deploy & Web Apps',firewall:'Firewall',terminal:'SSH Terminal',sftp:'SFTP',sysadmin:'User & Ổ đĩa',domains:'Nginx & tên miền',jobs:'Lịch sử tác vụ',integrations:'Google & Email','change-password':'Đổi mật khẩu',settings:'Cài đặt',users:'Người dùng'};
 function certificateWarning(days){
   const threshold=[0,7,14,30].find(limit=>days<=limit);
   if(threshold===undefined||days===null)return '';
@@ -562,6 +562,7 @@ async function render(){
     domains:['Quản lý cấu hình website, định tuyến và chứng chỉ SSL trên VPS.','Manage website configurations, routes and SSL certificates on this server.'],
     jobs:['Theo dõi tiến độ và mở nhật ký để xem kết quả của từng tác vụ.','Track progress and open the logs to inspect each job’s result.'],
     integrations:['Cấu hình đăng nhập Google (OAuth 2.0) và máy chủ gửi Email (SMTP).','Configure Google OAuth 2.0 sign-in and Email (SMTP) server.'],
+    'change-password':['Cập nhật mật khẩu đăng nhập cho tài khoản ZM Manager của bạn.','Update the sign-in password for your ZM Manager account.'],
     settings:['Quản lý nơi lưu trữ dữ liệu (SQLite / MongoDB) và tài khoản quản trị ứng dụng.','Manage app data storage (SQLite / MongoDB) and administrator account settings.'],
     users:['Quản lý tài khoản đăng nhập, vai trò và workspace của người dùng.','Manage web login accounts, roles and user workspaces.']
   };
@@ -573,6 +574,7 @@ async function render(){
   for(const link of document.querySelectorAll('nav a')){const active=link.hash==='#'+section;link.setAttribute('aria-current',active?'page':'false');link.classList.toggle('active',active);}
   if(section==='settings'){await settingsPageVps(view,rev);return;}
   if(section==='integrations'){await window.zmIntegrationsPage({container:view,csrfToken:csrf,auth:currentAuth,en:vpsEnglish});return;}
+  if(section==='change-password'){await window.zmChangePasswordPage({container:view,csrfToken:csrf,auth:currentAuth,en:vpsEnglish});return;}
   if(section==='users'){await window.zmUsersPage({container:view,csrfToken:csrf,auth:currentAuth,en:vpsEnglish});return;}
   if(!$('#hosts').value){
     view.innerHTML='<section class="vps-box vps-empty"><h2>'+vt('Chưa có máy chủ','No servers yet')+'</h2><button class="button primary" id="first-machine">+ '+vt('Thêm VPS','Add server')+'</button></section>';
@@ -1268,7 +1270,7 @@ async function start(){
  $('#manager-account .avatar').textContent=(auth.username||'AD').slice(0,2).toUpperCase();
  $('#manager-account').title=vt('Tài khoản của tôi','My account')+' · '+auth.username;
  $('#manager-account').setAttribute('aria-label',$('#manager-account').title);
- $('#manager-account').onclick=()=>managerLogin(true);
+ $('#manager-account').onclick=()=>{location.hash='change-password';};
  const topActions=$('.top-actions');
  topActions.querySelectorAll('.zm-extra-btn').forEach(el=>el.remove());
  const nav=$('#navigation');
@@ -1517,13 +1519,13 @@ async function settingsPageVps(view,rev){
     +(info.mongo_count!=null?'<div class="key-value"><span>'+vt('Số bản ghi MongoDB','MongoDB records')+'</span><strong>'+info.mongo_count+'</strong></div>':'')
     +(info.uri_masked?'<div class="key-value"><span>MongoDB URI</span><strong class="mono">'+escapeHTML(info.uri_masked)+'</strong></div>':'')
     +'</div></section>'
-    +'<section class="panel"><div class="panel-head"><div><h2>'+vt('Tài khoản & Phân quyền','Account & Roles')+'</h2><p>'+vt('Tài khoản đăng nhập giao diện web ZM VPS Manager & MongoDB Manager.','Web login account for ZM VPS Manager & MongoDB Manager.')+'</p></div><div class="actions">'+usersBtn+'<button type="button" class="button small" data-tone="configure" id="vps-edit-admin">'+ico('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>')+' '+vt('Tài khoản của tôi','My account')+'</button></div></div></section>';
+    +'<section class="panel"><div class="panel-head"><div><h2>'+vt('Tài khoản & Phân quyền','Account & Roles')+'</h2><p>'+vt('Tài khoản đăng nhập giao diện web ZM VPS Manager & MongoDB Manager.','Web login account for ZM VPS Manager & MongoDB Manager.')+'</p></div><div class="actions">'+usersBtn+'<button type="button" class="button small" data-tone="configure" id="vps-edit-admin">'+ico('<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9 2 2-2 2 1 1-2 2-2-2"/>')+' '+vt('Đổi mật khẩu','Change password')+'</button></div></div></section>';
   if(hasHost){
     const vpsBox=$('#settings-vps-box');
     if(vpsBox)hostnameControls(vpsBox,endpoint());
     if($('#settings-account'))$('#settings-account').onclick=()=>accountDialog();
   }
   $('#vps-open-storage').onclick=()=>window.zmStorageModal({csrfToken:csrf,en:vpsEnglish,openModal:modal,closeModal:()=>$('dialog').close(),onSwitched:()=>location.reload()}).catch(err=>modal('Storage',escapeHTML(err.message),async()=>{}));
-  $('#vps-edit-admin').onclick=()=>managerLogin(true);
+  $('#vps-edit-admin').onclick=()=>{location.hash='change-password';};
   if($('#vps-manage-users'))$('#vps-manage-users').onclick=()=>{location.hash='users';};
 }

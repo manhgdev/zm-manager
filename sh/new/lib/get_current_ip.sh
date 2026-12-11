@@ -23,7 +23,7 @@ is_public_ipv4() {
 }
 
 get_current_ip() {
-    local cache_file="${CURRENT_IP_CACHE_FILE:-${XDG_CACHE_HOME:-$HOME/.cache}/setup_mongodb_replica/public_ipv4}"
+    local cache_file="${CURRENT_IP_CACHE_FILE:-${XDG_CACHE_HOME:-$HOME/.cache}/zm-manager/public_ipv4}"
     local ip cached_ip="" cache_dir temp_file
 
     if [[ -f "$cache_file" ]]; then

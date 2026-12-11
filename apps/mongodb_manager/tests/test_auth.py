@@ -304,3 +304,31 @@ def test_privacy_policy_public_route(tmp_path):
         assert res.status_code == 200
         assert 'Chính sách bảo mật' in res.text
         assert 'Privacy Policy' in res.text
+
+
+def test_change_password_page_and_api_flow(directory):
+    with client_for(directory) as api:
+        page = api.get('/change-password')
+        assert page.status_code == 200
+        assert '/manager-login/account.js' in page.text
+        assert page.headers['cache-control'] == 'no-cache, must-revalidate'
+        assert api.get('/change-password/').status_code == 200
+        login(api)
+        bad = api.post('/api/auth/account', json={
+            'username': 'testadmin',
+            'current_password': 'wrong-password',
+            'password': 'new-strong-password',
+        })
+        assert bad.status_code == 403
+        ok = api.post('/api/auth/account', json={
+            'username': 'testadmin',
+            'current_password': 'test-only-password',
+            'password': 'new-strong-password',
+        })
+        assert ok.status_code == 200
+        assert ok.json()['saved'] is True
+        assert ok.json()['recovery_code']
+        # Previous session revoked; new password works
+        assert api.get('/api/state').status_code == 401
+        assert api.post('/api/auth/login', json={'username': 'testadmin', 'password': 'test-only-password'}).status_code == 401
+        assert api.post('/api/auth/login', json={'username': 'testadmin', 'password': 'new-strong-password'}).status_code == 200
