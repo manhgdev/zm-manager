@@ -459,3 +459,158 @@ window.zmIntegrationsPage = async function ({ container, csrfToken, auth, en = f
 
   draw();
 };
+
+window.zmChangePasswordPage = async function ({ container, csrfToken, auth, en = false }) {
+  const t = (vi, e) => (en ? e : vi);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const isDemo = localStorage.getItem('mongo-manager-demo') === 'true';
+  const roleLabel = window.zmWorkspaceHelper ? window.zmWorkspaceHelper.roleLabel(auth?.role, en) : (auth?.role || 'User');
+  const notifyToast = (msg, isErr = false) => {
+    if (typeof toast === 'function') toast(msg, isErr);
+    else if (typeof vpsToast === 'function') vpsToast(msg, isErr);
+  };
+  const eyeSvg = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const pwInput = (name, ac, req = true, minLen = 0) =>
+    `<span class="password-control"><input name="${name}" type="password" autocomplete="${ac}" ${req ? 'required' : ''} ${minLen ? `minlength="${minLen}"` : ''} maxlength="1000"><button type="button" class="zm-pw-eye" aria-pressed="false" aria-label="${t('Hiện mật khẩu', 'Show password')}">${eyeSvg}</button></span>`;
+
+  if (isDemo) {
+    container.innerHTML = `<section class="panel"><div class="panel-head"><div><h2>${t('Đổi mật khẩu', 'Change password')}</h2><p>${t('Cập nhật mật khẩu đăng nhập tài khoản ZM Manager.', 'Update your ZM Manager sign-in password.')}</p></div><span class="badge">${t('Xem thử', 'Demo')}</span></div><div class="panel-body"><div class="callout neutral">${t('Chế độ xem thử không hỗ trợ đổi mật khẩu. Hãy chuyển sang dữ liệu thật để quản lý tài khoản.', 'Password changes are disabled in Demo mode. Switch to live data to manage your account.')}</div></div></section>`;
+    return;
+  }
+
+  const drawForm = () => {
+    container.innerHTML = `<section class="panel" style="max-width:640px">
+      <div class="panel-head">
+        <div>
+          <h2>${t('Đổi mật khẩu tài khoản', 'Change account password')}</h2>
+          <p>${t('Sau khi đổi mật khẩu, tất cả phiên đang đăng nhập của tài khoản này sẽ tự động đăng xuất và hệ thống cấp mã khôi phục mới.', 'After changing your password, all active sessions for this account will be signed out and a new recovery code will be issued.')}</p>
+        </div>
+        <span class="badge dark">${esc(roleLabel)}</span>
+      </div>
+      <div class="panel-body">
+        <form id="zm-change-password-form">
+          <div class="form-grid">
+            <label class="field wide">
+              <span>${t('Tên đăng nhập', 'Username')}</span>
+              <input name="username" type="text" autocomplete="username" required maxlength="80" value="${esc(auth?.username || '')}">
+              <small>${t('Giữ nguyên nếu bạn chỉ muốn đổi mật khẩu.', 'Leave unchanged if you only want to change your password.')}</small>
+            </label>
+            <label class="field wide">
+              <span>${t('Mật khẩu hiện tại', 'Current password')}</span>
+              ${pwInput('current_password', 'current-password', true, 0)}
+            </label>
+            <label class="field">
+              <span>${t('Mật khẩu mới', 'New password')}</span>
+              ${pwInput('password', 'new-password', true, 6)}
+              <small>${t('Ít nhất 6 ký tự.', 'At least 6 characters.')}</small>
+            </label>
+            <label class="field">
+              <span>${t('Nhập lại mật khẩu mới', 'Confirm new password')}</span>
+              ${pwInput('repeat', 'new-password', true, 6)}
+            </label>
+          </div>
+          <p class="form-error" role="alert" hidden style="margin-top:10px"></p>
+          <div class="actions" style="margin-top:16px">
+            <button type="submit" class="button primary" data-tone="configure">${t('Đổi mật khẩu', 'Change password')}</button>
+          </div>
+        </form>
+      </div>
+    </section>`;
+
+    container.querySelectorAll('.zm-pw-eye').forEach(btn => {
+      btn.onclick = () => {
+        const input = btn.previousElementSibling;
+        const reveal = input.type === 'password';
+        input.type = reveal ? 'text' : 'password';
+        btn.setAttribute('aria-pressed', String(reveal));
+        btn.setAttribute('aria-label', reveal ? t('Ẩn mật khẩu', 'Hide password') : t('Hiện mật khẩu', 'Show password'));
+      };
+    });
+
+    const form = container.querySelector('#zm-change-password-form');
+    form.onsubmit = async ev => {
+      ev.preventDefault();
+      const errEl = form.querySelector('.form-error');
+      const submitBtn = form.querySelector('button[type="submit"]');
+      const origText = submitBtn ? submitBtn.textContent : '';
+      if (errEl) { errEl.textContent = ''; errEl.hidden = true; }
+      const username = (form.elements.username.value || '').trim();
+      const current_password = form.elements.current_password.value || '';
+      const password = form.elements.password.value || '';
+      const repeat = form.elements.repeat.value || '';
+      if (password.length < 6) {
+        if (errEl) { errEl.textContent = t('Mật khẩu mới cần ít nhất 6 ký tự.', 'New password must be at least 6 characters.'); errEl.hidden = false; }
+        return;
+      }
+      if (password !== repeat) {
+        if (errEl) { errEl.textContent = t('Hai mật khẩu mới chưa khớp.', 'New passwords do not match.'); errEl.hidden = false; }
+        return;
+      }
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = t('Đang lưu…', 'Saving…'); }
+      try {
+        const res = await fetch('/api/auth/account', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-MongoDB-Manager': '1', 'X-CSRF-Token': csrfToken || '' },
+          body: JSON.stringify({ username, current_password, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) { managerLogin(); return; }
+        if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'HTTP ' + res.status);
+        window.zmUiCache?.clearAll();
+        const msg = t('Đã đổi mật khẩu thành công.', 'Password changed successfully.');
+        notifyToast(msg);
+        drawSuccess(data.recovery_code || '');
+      } catch (err) {
+        if (errEl) { errEl.textContent = err.message; errEl.hidden = false; }
+        notifyToast(err.message, true);
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = origText; }
+      }
+    };
+  };
+
+  const drawSuccess = recoveryCode => {
+    const nextUrl = '/login?' + new URLSearchParams({ next: location.pathname });
+    container.innerHTML = `<section class="panel" style="max-width:640px">
+      <div class="panel-head">
+        <div>
+          <h2>${t('Đã đổi mật khẩu thành công', 'Password updated')}</h2>
+          <p>${t('Phiên đăng nhập cũ đã được thu hồi. Lưu mã khôi phục bên dưới rồi đăng nhập lại bằng mật khẩu mới.', 'Your previous session has been revoked. Save the recovery code below and sign in again with your new password.')}</p>
+        </div>
+        <span class="badge ok">${t('Hoàn tất', 'Done')}</span>
+      </div>
+      <div class="panel-body">
+        ${recoveryCode ? `<div class="callout" style="margin-bottom:14px">
+          <strong>${t('Mã khôi phục mới (chỉ hiển thị một lần)', 'New recovery code (shown only once)')}</strong>
+          <div class="recovery-copy" style="margin-top:8px;margin-bottom:0">
+            <code id="zm-pw-recovery-code">${esc(recoveryCode)}</code>
+            <button type="button" class="button small" id="zm-pw-copy-code">${t('Sao chép', 'Copy')}</button>
+          </div>
+        </div>` : ''}
+        <div class="actions">
+          <a href="${esc(nextUrl)}" class="button primary">${t('Đăng nhập lại →', 'Sign in again →')}</a>
+        </div>
+      </div>
+    </section>`;
+    const copyBtn = container.querySelector('#zm-pw-copy-code');
+    if (copyBtn) {
+      copyBtn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(recoveryCode);
+          copyBtn.textContent = t('Đã sao chép ✓', 'Copied ✓');
+        } catch {
+          const codeEl = container.querySelector('#zm-pw-recovery-code');
+          if (codeEl) {
+            const range = document.createRange();
+            range.selectNodeContents(codeEl);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+          copyBtn.textContent = t('Nhấn Ctrl+C hoặc ⌘C', 'Press Ctrl+C or ⌘C');
+        }
+      };
+    }
+  };
+
+  drawForm();
+};

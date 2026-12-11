@@ -56,8 +56,8 @@ Quản trị MongoDB Community trên VPS Ubuntu từ một giao diện web tiế
 Trên máy cá nhân hoặc VPS quản trị có Git và Python 3.10 trở lên (trên Linux chạy bằng `root` hoặc `sudo` không mật khẩu, `start-web.sh` sẽ tự cài thêm `python3`, `python3.<minor>-venv`, `pip` nếu thiếu và tự tạo lại `.venv` khi cần), chạy:
 
 ```bash
-git clone https://github.com/manhgdev/setup_mongodb_replica.git
-cd setup_mongodb_replica
+git clone https://github.com/manhgdev/zm-manager.git
+cd zm-manager
 bash start-web.sh
 ```
 

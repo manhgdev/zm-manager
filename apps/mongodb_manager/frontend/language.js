@@ -371,6 +371,8 @@ const englishLabels = {
   "Tạo user MongoDB": "Create MongoDB user",
   "Quyền": "Role",
   "Root / backup / clusterMonitor phải dùng database admin.": "Root, backup and clusterMonitor roles require the admin database.",
+  "Đổi mật khẩu": "Change password",
+  "Cập nhật mật khẩu đăng nhập cho tài khoản ZM Manager của bạn.": "Update the sign-in password for your ZM Manager account.",
   "Đổi mật khẩu user": "Change user password",
   "Database xác thực": "Authentication database",
   "Mật khẩu mới": "New password",
