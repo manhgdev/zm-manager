@@ -349,7 +349,21 @@ window.zmIntegrationsPage = async function ({ container, csrfToken, auth, en = f
     };
 
     const linkBtn = container.querySelector('#zm-google-link-btn');
-    const openExt = window.pywebview?.api?.open_external ? (u => window.pywebview.api.open_external(u)) : (window.zmAndroid?.openExternal ? (u => window.zmAndroid.openExternal(u)) : null);
+    const callPyBridge = (fn, args = []) => {
+      if (window.pywebview?.api?.[fn]) return window.pywebview.api[fn](...args);
+      const id = String(Date.now()) + Math.random().toString(36).slice(2, 6);
+      if (window.pywebview?._jsApiCallback) { window.pywebview._jsApiCallback(fn, args, id); return { ok: true }; }
+      if (window.webkit?.messageHandlers?.jsBridge) { window.webkit.messageHandlers.jsBridge.postMessage(JSON.stringify({ funcName: fn, params: args, id })); return { ok: true }; }
+      if (window.chrome?.webview?.postMessage && window.pywebview) { window.chrome.webview.postMessage([fn, JSON.stringify(args), id]); return { ok: true }; }
+      return null;
+    };
+    const openExt = (window.pywebview?.api?.open_external || window.pywebview?._jsApiCallback || window.webkit?.messageHandlers?.jsBridge || (window.chrome?.webview?.postMessage && window.pywebview))
+      ? (u => callPyBridge('open_external', [u]))
+      : (window.zmAndroid?.openExternal
+        ? (u => ({ ok: Boolean(window.zmAndroid.openExternal(u)) }))
+        : (window.webkit?.messageHandlers?.zmOpenExternal
+          ? (u => { window.webkit.messageHandlers.zmOpenExternal.postMessage(u); return { ok: true }; })
+          : null));
     if (linkBtn && openExt) {
       linkBtn.onclick = async ev => {
         ev.preventDefault();
@@ -368,7 +382,7 @@ window.zmIntegrationsPage = async function ({ container, csrfToken, auth, en = f
             const res = await fetch('/api/auth/google/desktop-poll?nonce=' + encodeURIComponent(nonce), { headers: { 'X-MongoDB-Manager': '1' } });
             const data = await res.json().catch(() => ({}));
             if (data.status === 'ok') {
-              try { await window.pywebview?.api?.focus_app?.(); } catch {}
+              try { await callPyBridge('focus_app'); } catch {}
               usersState = await req('/api/users').catch(() => ({ users: [] }));
               draw(t('Đã liên kết tài khoản Google.', 'Google account linked.'), '');
               return;
