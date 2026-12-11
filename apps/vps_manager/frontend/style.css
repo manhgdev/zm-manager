@@ -148,7 +148,8 @@
 .shell .page-heading .actions{flex:0 1 auto;flex-wrap:wrap;justify-content:flex-start;margin-left:auto;gap:8px;min-width:0;max-width:100%}
 .demo-toggle{display:inline-flex;align-items:center;gap:5px}
 @media(max-width:680px){.shell .page-heading{align-items:stretch;gap:12px}.shell .page-heading>div:first-child{flex:0 0 auto;min-width:0}.shell .page-heading .actions{margin-left:0;width:100%}}
-.shell .page-heading .actions .button,.vps-machine .actions .button,.vps-section-actions .button,.sc-toolbar-actions .button,.docker-panel header .actions .button{padding:8px 14px;min-height:35px;font-size:11.5px;font-weight:600;gap:7px}
+.shell .page-heading .actions .button,.vps-section-actions .button,.sc-toolbar-actions .button,.docker-panel header .actions .button{padding:6px 12px;min-height:32px;font-size:11px;font-weight:600;gap:6px}
+.vps-machine .actions .button{padding:5px 10px;min-height:30px;height:30px;font-size:11px;font-weight:600;gap:5px}
 .panel-head .actions .button{padding:5px 11px;min-height:30px;height:30px;font-size:11px;font-weight:600;gap:5px}
 .panel-head .actions .search-box{height:30px;padding:0 10px;font-size:11px}
 .shell .page-heading .actions .button svg,.panel-head .actions .button svg,.vps-machine .actions .button svg,.vps-section-actions .button svg,.sc-toolbar-actions .button svg,.docker-panel header .actions .button svg{width:14px;height:14px;flex-shrink:0}
@@ -372,7 +373,7 @@ td .site-warning{display:block;margin-top:4px}
 
 #site-list .domain-head{font-size:9px;letter-spacing:.7px;font-weight:550;color:#8a968d;border-bottom:1px solid var(--line);padding:4px 0 8px;margin-bottom:2px}
 
-#site-list th,#site-list td{padding:12px 12px}#site-list .site-tag{white-space:nowrap}#site-list .domain-actions{flex-wrap:nowrap;justify-content:flex-end}
+#site-list th,#site-list td{padding:10px 12px}#site-list .site-tag{white-space:nowrap}#site-list .domain-actions{flex-wrap:nowrap;justify-content:flex-end;gap:4px}#site-list .domain-actions .button{min-height:26px;height:26px;padding:0 8px;font-size:10.5px;gap:4px;white-space:nowrap}#site-list .domain-actions .button.srv-icon-btn{width:26px;min-width:26px;padding:0;justify-content:center}
 
 .vps-jobs{align-items:start}.vps-job-log{padding:14px 16px}.vps-job-log h2{margin:0}.vps-job-log p{margin:6px 0 10px;font-size:12px;color:var(--muted)}.vps-job-log pre{margin:0;padding:10px 12px;background:#f7faf8;border:1px solid var(--line);border-radius:8px;font-size:12px;line-height:1.5;overflow:auto;max-height:360px}
 
@@ -399,7 +400,7 @@ td .site-warning{display:block;margin-top:4px}
 .sftp-os-badge.is-xs svg{width:11px;height:11px}
 .batch-machines label:has(.sftp-os-badge),.copy-list label:has(.sftp-os-badge){display:inline-flex;align-items:center;gap:6px}
 .host-select-box{position:relative;display:flex;align-items:center;border:1px solid #d5e1d8;border-radius:7px;background:#fff;padding:6px 10px;min-height:36px}
-.sftp-pane-head .host-select-box{max-width:190px;min-width:130px;padding:4px 8px;min-height:30px;border-radius:6px}
+.sftp-pane-head .host-select-box{max-width:190px;min-width:130px;padding:0 8px;height:30px;min-height:30px;border-radius:6px;box-sizing:border-box}
 .term-host-select-box{min-width:185px;max-width:250px;min-height:34px;padding:4px 10px}
 .host-select-box .host-picker-menu{max-width:min(320px,calc(100vw - 24px))}
 .page-heading{flex-wrap:wrap}
@@ -757,8 +758,9 @@ body:has(.term-shell.is-fullscreen){position:fixed!important;inset:0!important;w
 .sftp-resize-se{position:absolute;right:2px;bottom:1px;font-size:10px;line-height:1;color:#8da095;cursor:nwse-resize;z-index:5;user-select:none}
 .sftp-host-select{max-width:170px;border:1px solid #d5e1d8;border-radius:6px;padding:5px 8px;font-size:12px;background:#fff;color:#214231}
 .sftp-nav-btns{display:flex;gap:4px}
+.sftp-pane-head .button.small{height:30px;min-height:30px;box-sizing:border-box}
 .sftp-path-form{flex:1;min-width:140px}
-.sftp-path-input{width:100%;border:1px solid #d5e1d8;border-radius:6px;padding:5px 8px;font-size:11.5px;background:#fff;color:#214231}
+.sftp-path-input{width:100%;height:30px;min-height:30px;box-sizing:border-box;border:1px solid #d5e1d8;border-radius:6px;padding:0 10px;font-size:12px;background:#fff;color:#214231}
 .sftp-pane-tools{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:7px 10px;border-bottom:1px solid #eef2ee;background:#fcfdfc}
 .sftp-hidden-toggle{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:#51675b;margin-left:auto;cursor:pointer}
 .sftp-filter{border:1px solid #d5e1d8;border-radius:6px;padding:4px 8px;font-size:11.5px;width:120px;background:#fff}
@@ -845,9 +847,14 @@ body:has(.term-shell.is-fullscreen){position:fixed!important;inset:0!important;w
 .deploy-app-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;color:#4a5e53}
 .deploy-app-meta code{font-size:12px;background:#f3f7f4;padding:1px 6px;border-radius:4px}
 .deploy-detail-line{display:block;margin-top:2px;font-size:11.5px;color:#62756a}
-.deploy-app-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.deploy-app-actions .button{display:inline-flex;align-items:center;gap:5px}
-.deploy-app-actions .button svg{width:13.5px;height:13.5px;flex-shrink:0}
+.deploy-app-actions{display:flex;align-items:center;gap:4px;flex-wrap:nowrap;flex-shrink:0}
+.deploy-app-actions .button{display:inline-flex;align-items:center;gap:4px;min-height:26px;height:26px;padding:0 9px;font-size:10.5px;white-space:nowrap}
+.deploy-app-actions .button.srv-icon-btn{width:26px;min-width:26px;padding:0;justify-content:center}
+.deploy-app-actions .button svg{width:13px;height:13px;flex-shrink:0}
+.deploy-discover-table td:nth-child(2){min-width:240px}
+.deploy-discover-table .deploy-discover-dir{max-width:260px}
+.deploy-discover-table .deploy-discover-dir code{display:block;overflow-wrap:anywhere;word-break:break-word;font-size:11px;line-height:1.45}
+.deploy-discover-table td:nth-child(4),.deploy-discover-table td:nth-child(5),.deploy-discover-table td:nth-child(6){white-space:nowrap;width:1%}
 .deploy-domain-link{color:var(--green);font-weight:600;text-decoration:none}
 .deploy-domain-link:hover{text-decoration:underline}
 .deploy-muted{color:#6d7f74}

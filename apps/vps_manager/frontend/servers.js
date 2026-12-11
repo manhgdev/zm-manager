@@ -157,8 +157,7 @@ async function serversPage(view,path,rev){
       mk('Terminal','create','<path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M7 10l3 3-3 3 M12 16h5"/>',()=>{$('#hosts').value=m.id;localStorage.setItem('vps-selected-machine',m.id);location.hash='terminal?machine='+encodeURIComponent(m.id);});
       mk('Nginx','configure','<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8 M3.6 15h16.8 M12 3a14 14 0 0 1 0 18 M12 3a14 14 0 0 0 0 18"/>',()=>{$('#hosts').value=m.id;localStorage.setItem('vps-selected-machine',m.id);location.hash='domains';});
       mk('Firewall','warning','<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',()=>{$('#hosts').value=m.id;localStorage.setItem('vps-selected-machine',m.id);location.hash='firewall';});
-      const sep=document.createElement('span');sep.className='srv-act-sep';sep.setAttribute('aria-hidden','true');act.append(sep);
-      mkIcon(vt('Kiểm tra','Check'),'create','<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',async()=>{
+      mk(vt('Kiểm tra','Check'),'create','<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',async()=>{
         modal(vt('Kiểm tra VPS · ','Check VPS · ')+escapeHTML(m.name),'<div id="srv-chk"><span class="spinner"></span> '+vt('Đang kiểm tra kết nối & tài nguyên…','Checking connection & resources…')+'</div>',async()=>{});
         try{
           const info=await api('vps/machines/'+encodeURIComponent(m.id)+'?refresh=true');
@@ -169,6 +168,7 @@ async function serversPage(view,path,rev){
             +'Nginx: '+escapeHTML(info.nginx||'—')+' · Load: '+escapeHTML((info.load_average||[]).join(', '))+'</div>';
         }catch(err){const box=$('#srv-chk');if(box?.isConnected)box.innerHTML='<div class="callout error" style="margin:0">✗ '+escapeHTML(err.message)+'</div>';}
       });
+      const sep=document.createElement('span');sep.className='srv-act-sep';sep.setAttribute('aria-hidden','true');act.append(sep);
       mkIcon(vt('Sửa','Edit'),'configure','<path d="M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',()=>addVps(m));
       if(!m.profile_id)mkIcon(vt('Xóa','Delete'),'remove','<path d="M3 6h18 M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2 M6 6l1 14a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-14 M10 11v6 M14 11v6"/>',()=>modal(vt('Xóa hồ sơ máy chủ','Delete server record'),'<p>'+escapeHTML(m.name)+' · '+escapeHTML(vt('Hồ sơ chỉ bị xóa khỏi Manager. Dữ liệu và dịch vụ trên VPS giữ nguyên.','Only the Manager record is removed. Data and services on the VPS stay untouched.'))+'</p>',async()=>{await api('vps/servers/'+encodeURIComponent(m.id),undefined,'DELETE');selectedIds.delete(m.id);setTimeout(()=>loadHosts(),0);}));
       body.append(tr);

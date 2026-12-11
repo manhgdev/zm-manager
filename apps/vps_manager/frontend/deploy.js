@@ -898,14 +898,15 @@ async function deployPage(view, path, rev) {
           ${live.detail ? `<small class="deploy-detail-line">${escapeHTML(live.detail)}</small>` : ''}
         </div>
         <div class="deploy-app-actions">
-          <button type="button" class="button small" data-tone="create" data-op="redeploy">${deployActionIcon('redeploy')}<span>${vt('Deploy / Cập nhật', 'Deploy / Update')}</span></button>
+          <button type="button" class="button small" data-tone="create" data-op="redeploy" title="${escapeHTML(vt('Deploy / Cập nhật', 'Deploy / Update'))}">${deployActionIcon('redeploy')}<span>Deploy</span></button>
           ${hasRuntime ? (isUp
             ? `<button type="button" class="button small" data-tone="configure" data-op="restart">${deployActionIcon('restart')}<span>Restart</span></button><button type="button" class="button small" data-tone="warning" data-op="stop">${deployActionIcon('stop')}<span>Stop</span></button>`
             : `<button type="button" class="button small" data-tone="create" data-op="start">${deployActionIcon('start')}<span>Start</span></button>`) : ''}
           ${hasRuntime ? `<button type="button" class="button small" data-tone="info" data-op="logs">${deployActionIcon('logs')}<span>Log</span></button>` : ''}
           <button type="button" class="button small" data-op="sftp">${deployActionIcon('sftp')}<span>SFTP</span></button>
-          <button type="button" class="button small" data-tone="configure" data-op="edit">${deployActionIcon('edit')}<span>${vt('Sửa', 'Edit')}</span></button>
-          <button type="button" class="button small" data-tone="remove" data-op="remove">${deployActionIcon('remove')}<span>${vt('Xóa', 'Delete')}</span></button>
+          <span class="srv-act-sep" aria-hidden="true"></span>
+          <button type="button" class="button small srv-icon-btn" data-tone="configure" data-op="edit" title="${escapeHTML(vt('Sửa', 'Edit'))}" aria-label="${escapeHTML(vt('Sửa', 'Edit'))}">${deployActionIcon('edit')}</button>
+          <button type="button" class="button small srv-icon-btn" data-tone="remove" data-op="remove" title="${escapeHTML(vt('Xóa', 'Delete'))}" aria-label="${escapeHTML(vt('Xóa', 'Delete'))}">${deployActionIcon('remove')}</button>
         </div>
       `;
 
@@ -1005,7 +1006,7 @@ async function deployPage(view, path, rev) {
     const srcLabels = {pm2: 'PM2', docker: 'Docker', docker_compose: 'Compose', systemd: 'Systemd', process: 'Process', nginx: 'Nginx'};
     const wrap = document.createElement('div');
     wrap.className = 'table-wrap';
-    wrap.innerHTML = `<table><thead><tr><th>#</th><th>${vt('Ứng dụng', 'App')}</th><th>${vt('Thư mục', 'Directory')}</th><th>${vt('Cổng / Tên miền', 'Port / Domain')}</th><th>${vt('Trạng thái', 'Status')}</th><th></th></tr></thead><tbody></tbody></table>`;
+    wrap.innerHTML = `<table class="deploy-discover-table"><thead><tr><th>#</th><th>${vt('Ứng dụng', 'App')}</th><th>${vt('Thư mục', 'Directory')}</th><th>${vt('Cổng / Tên miền', 'Port / Domain')}</th><th>${vt('Trạng thái', 'Status')}</th><th></th></tr></thead><tbody></tbody></table>`;
     const tbody = wrap.querySelector('tbody');
     for (const [idx, item] of discoveredApps.entries()) {
       const badge = deployBadgeMeta(item.live?.state || 'unknown');
@@ -1014,6 +1015,7 @@ async function deployPage(view, path, rev) {
         item.runtime_mode !== 'none' ? (Number(item.port) > 0 ? `<code>:${escapeHTML(String(item.port))}</code>` : `<span>${vt('Không mở port', 'No port')}</span>`) : '',
         item.nginx_domain ? `<span>${escapeHTML(item.nginx_domain)}</span>` : '',
       ].filter(Boolean).join(' · ') || '—';
+      const detailText = (item.live?.detail || '').replace(/\s*·\s*Port\s*:?\d+\b/gi, '').trim();
       tr.innerHTML = `
         <td class="row-number">${idx + 1}</td>
         <td>
@@ -1021,15 +1023,15 @@ async function deployPage(view, path, rev) {
             <span class="site-tag" data-tone="info">${escapeHTML(srcLabels[item.discovery_source] || item.discovery_source || 'VPS')}</span>
             <strong>${escapeHTML(item.name)}</strong>
           </div>
-          ${item.live?.detail ? `<small class="deploy-detail-line">${escapeHTML(item.live.detail)}</small>` : ''}
+          ${detailText ? `<small class="deploy-detail-line">${escapeHTML(detailText)}</small>` : ''}
         </td>
-        <td><code>${escapeHTML(item.target_dir)}</code>${item.run_user ? `<small class="deploy-detail-line">${escapeHTML(item.run_user)}</small>` : ''}</td>
+        <td class="deploy-discover-dir"><code title="${escapeHTML(item.target_dir)}">${escapeHTML(item.target_dir)}</code>${item.run_user ? `<small class="deploy-detail-line">${escapeHTML(item.run_user)}</small>` : ''}</td>
         <td>${netParts}</td>
         <td><span class="site-tag" data-tone="${badge.tone}">${escapeHTML(badge.label)}</span></td>
         <td>
           <div class="deploy-app-actions button-row">
-            <button type="button" class="button small" data-tone="create" data-op="import-one"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/></svg> ${vt('Nhận vào danh sách', 'Import')}</button>
-            <button type="button" class="button small" data-tone="configure" data-op="import-edit"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg> ${vt('Cấu hình & Nhận', 'Configure & Import')}</button>
+            <button type="button" class="button small" data-tone="create" data-op="import-one" title="${escapeHTML(vt('Nhận vào danh sách', 'Import to list'))}"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/></svg> ${vt('Nhận', 'Import')}</button>
+            <button type="button" class="button small" data-tone="configure" data-op="import-edit" title="${escapeHTML(vt('Cấu hình & Nhận', 'Configure & Import'))}"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg> ${vt('Cấu hình', 'Configure')}</button>
           </div>
         </td>
       `;

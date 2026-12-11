@@ -248,6 +248,9 @@ window.zmSmtpModal=async function({csrfToken,openModal,closeModal,onSaved,en=fal
     grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
     globe:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M2 12h20 M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z',
     shield:'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
+    columns:'M12 3v18 M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5z',
+    up:'M18 15l-6-6-6 6',
+    down:'M6 9l6 6 6-6',
     chevron:'M9 18l6-6-6-6',
   };
   function pickIcon(el,text){
@@ -259,7 +262,11 @@ window.zmSmtpModal=async function({csrfToken,openModal,closeModal,onSaved,en=fal
     if(el.classList.contains('danger')||tone==='remove'||/\b(xóa|delete|remove|drop|gỡ|uninstall|prune|purge|dọn)\b/.test(hay))return 'trash';
     if(/\b(hủy google|unlink|đăng xuất|sign out|logout)\b/.test(hay))return 'logout';
     if(/\b(hủy|cancel|đóng|close|bỏ qua|skip)\b/.test(raw)||id==='cancel'||act==='modal-close')return 'x';
-    if(/\b(sao chép|copy|đã chép|copied)\b/.test(hay))return 'copy';
+    if(/\b(sao chép|chép|copy|đã chép|copied)\b/.test(hay))return 'copy';
+    if(/\b(di chuyển|move)\b/.test(hay))return 'arrow';
+    if(/\b(thu gọn|thu nhỏ|collapse)\b/.test(raw))return 'up';
+    if(/\b(mở rộng|expand)\b/.test(raw))return 'down';
+    if(/\b(khung|pane|dual|split)\b/.test(raw))return 'columns';
     if(/\b(tải về|tải từ|download|pull|export|xuất)\b/.test(hay))return 'download';
     if(/\b(tải lên|upload|deploy|triển khai|đồng bộ lên|push|import|nhập)\b/.test(hay))return 'upload';
     if(/\b(khởi động lại|restart|làm mới|refresh|reload|gia hạn|renew|đồng bộ|sync|thử lại|retry)\b/.test(hay))return 'refresh';
@@ -279,7 +286,7 @@ window.zmSmtpModal=async function({csrfToken,openModal,closeModal,onSaved,en=fal
     if(/\b(firewall|tường lửa|bảo mật|security|ufw|oci)\b/.test(hay))return 'shield';
     if(/\b(kiểm tra|test|check|chẩn đoán|diagnose|inspect|ping|xác thực|validate)\b/.test(hay))return 'activity';
     if(/\b(nhật ký|logs?|terminal|shell|console|ssh|cli|lệnh|broadcast)\b/.test(hay))return 'terminal';
-    if(/\b(thư mục|folder|file|tệp|sftp|duyệt|browse)\b/.test(hay))return 'folder';
+    if(/\b(thư mục|folder|file|tệp|duyệt|browse)\b/.test(raw+' '+act)||/\bsftp\b/.test(raw))return 'folder';
     if(/\b(xem|view|preview|demo|chi tiết|detail|hiện|show)\b/.test(hay))return 'eye';
     if(/\b(hướng dẫn|guide|help|trợ giúp)\b/.test(hay))return 'help';
     if(/\b(tìm|search|lọc|filter|truy vấn|query)\b/.test(hay))return 'search';
@@ -316,11 +323,11 @@ window.zmSmtpModal=async function({csrfToken,openModal,closeModal,onSaved,en=fal
     if(!(el instanceof Element))return;
     if(el.dataset.noIcon!==undefined)return;
     if(el.classList.contains('icon-button')||el.classList.contains('host-picker-btn')||el.classList.contains('account-profile')||el.classList.contains('demo-toggle'))return;
-    if(el.closest('.password-control'))return;
-    if(el.querySelector('svg,img,.spinner,.avatar'))return;
+    if(el.closest('.password-control,.term-shell,[data-section="terminal"]'))return;
+    if(el.querySelector('svg,img,.spinner,.avatar,[aria-hidden="true"]'))return;
     const text=(el.textContent||'').trim();
-    if(!text||/^[0-9×✕←→↑↓«»+−–—·…\s]+$/.test(text))return;
-    if(/^[←→↗↖↘↙‹›«»]/.test(text)||/[←→↗↖↘↙‹›«»✕×]$/.test(text))return;
+    if(!text||!/\p{L}/u.test(text))return;
+    if(!/^[\p{L}\p{N}]/u.test(text)||/[←→↑↓↗↖↘↙‹›«»✕×]$/u.test(text))return;
     el.prepend(makeSvg(pickIcon(el,text)));
   }
   function decorateTree(root=document){

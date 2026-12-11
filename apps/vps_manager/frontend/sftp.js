@@ -148,9 +148,9 @@ async function sftpPage(view,path,rev){
       <div class="sftp-top-actions">
         <button type="button" class="button small" id="sftp-new-tab" data-tone="create">+ ${vt('Tab SFTP','New SFTP tab')}</button>
         <button type="button" class="button small" id="sftp-toggle-dual" data-tone="info"></button>
-        <button type="button" class="button small" id="sftp-swap" title="${vt('Đổi vị trí 2 khung','Swap panes')}">⇄ ${vt('Đảo khung','Swap')}</button>
-        <button type="button" class="button small" id="sftp-tile" title="${vt('Xếp đều các khung thành lưới','Auto-tile panes into grid')}">⊞</button>
-        <button type="button" class="button small" id="sftp-fullscreen" title="${vt('Toàn màn hình','Fullscreen')}">⛶ ${vt('Toàn màn hình','Fullscreen')}</button>
+        <button type="button" class="button small" id="sftp-swap" data-tone="configure" title="${vt('Đổi vị trí 2 khung','Swap panes')}">⇄ ${vt('Đảo khung','Swap')}</button>
+        <button type="button" class="button small" id="sftp-tile" data-tone="info" title="${vt('Xếp đều các khung thành lưới','Auto-tile panes into grid')}">⊞</button>
+        <button type="button" class="button small" id="sftp-fullscreen" data-tone="configure" title="${vt('Toàn màn hình','Fullscreen')}">⛶ ${vt('Toàn màn hình','Fullscreen')}</button>
       </div>
     </div>
     <div class="sftp-stage" id="sftp-stage"></div>
@@ -158,8 +158,8 @@ async function sftpPage(view,path,rev){
       <div class="sftp-drawer-head">
         <strong>${vt('Hàng đợi truyền file','Transfer queue')} (<span id="sftp-xfer-count">0</span>)</strong>
         <div class="actions">
-          <button type="button" class="button small" id="sftp-xfer-clear">${vt('Xóa đã xong','Clear finished')}</button>
-          <button type="button" class="button small" id="sftp-xfer-toggle">${sftpDrawerOpen?vt('Thu gọn','Collapse'):vt('Mở rộng','Expand')}</button>
+          <button type="button" class="button small" id="sftp-xfer-clear" data-tone="warning">${vt('Xóa đã xong','Clear finished')}</button>
+          <button type="button" class="button small" id="sftp-xfer-toggle" data-tone="info">${sftpDrawerOpen?vt('Thu gọn','Collapse'):vt('Mở rộng','Expand')}</button>
         </div>
       </div>
       <div class="sftp-drawer-body" id="sftp-drawer-body" ${sftpDrawerOpen?'':'hidden'}></div>
@@ -526,27 +526,27 @@ async function sftpPage(view,path,rev){
           ${servers.map(s=>`<option value="${escapeHTML(s.id)}" ${s.id===pane.machineId?'selected':''}>${escapeHTML(s.name)}</option>`).join('')}
         </select>
         <div class="sftp-nav-btns">
-          <button type="button" class="button small sftp-home" ${connected?'':'disabled'} title="${vt('Thư mục Home','Home directory')}">~</button>
-          <button type="button" class="button small sftp-up" ${connected?'':'disabled'} title="${vt('Lên 1 cấp','Parent directory')}">..</button>
-          <button type="button" class="button small sftp-refresh" ${connected?'':'disabled'} title="${vt('Làm mới','Refresh')}">↻</button>
+          <button type="button" class="button small sftp-home" data-tone="info" ${connected?'':'disabled'} title="${vt('Thư mục Home','Home directory')}">~</button>
+          <button type="button" class="button small sftp-up" data-tone="info" ${connected?'':'disabled'} title="${vt('Lên 1 cấp','Parent directory')}">..</button>
+          <button type="button" class="button small sftp-refresh" data-tone="create" ${connected?'':'disabled'} title="${vt('Làm mới','Refresh')}">↻</button>
         </div>
         <form class="sftp-path-form">
           <input type="text" class="sftp-path-input mono" ${connected?'':'disabled'} value="${escapeHTML(connected?(pane.cwd||'~'):'')}" placeholder="${connected?'':vt('Chưa kết nối','Not connected')}" aria-label="${vt('Đường dẫn','Path')}">
         </form>
-        <button type="button" class="button small sftp-pane-max" title="${isMax?vt('Thu về vị trí cũ','Restore size'):vt('Phóng to khung này','Maximize pane')}">${isMax?'🗗':'⛶'}</button>
-        <button type="button" class="button small sftp-pane-close" ${single?'hidden':''} title="${vt('Đóng khung này','Close pane')}">×</button>
+        <button type="button" class="button small sftp-pane-max" data-tone="configure" title="${isMax?vt('Thu về vị trí cũ','Restore size'):vt('Phóng to khung này','Maximize pane')}">${isMax?'🗗':'⛶'}</button>
+        <button type="button" class="button small sftp-pane-close" data-tone="remove" ${single?'hidden':''} title="${vt('Đóng khung này','Close pane')}">×</button>
       </div>
       <div class="sftp-pane-tools">
         <button type="button" class="button small sftp-mkdir" data-tone="create" ${connected?'':'disabled'}>+ ${vt('Thư mục','Folder')}</button>
-        <button type="button" class="button small sftp-touch" ${connected?'':'disabled'}>+ ${vt('File','File')}</button>
+        <button type="button" class="button small sftp-touch" data-tone="create" ${connected?'':'disabled'}>+ ${vt('File','File')}</button>
         <button type="button" class="button small sftp-upload" data-tone="info" ${connected?'':'disabled'}>↑ ${vt('Tải lên','Upload')}</button>
         <input type="file" class="sftp-file-input" multiple hidden>
-        <button type="button" class="button small sftp-download" ${selectedArr.length?'':'disabled'}>↓ ${vt('Tải xuống','Download')}</button>
+        <button type="button" class="button small sftp-download" data-tone="info" ${selectedArr.length?'':'disabled'}>↓ ${vt('Tải xuống','Download')}</button>
         <button type="button" class="button small sftp-copy-other" data-tone="configure" ${selectedArr.length&&connectedOthers.length?'':'disabled'}>${vt('Chép sang…','Copy to…')}</button>
-        <button type="button" class="button small sftp-move-other" ${selectedArr.length&&connectedOthers.length?'':'disabled'}>${vt('Di chuyển…','Move to…')}</button>
-        <button type="button" class="button small sftp-edit" ${firstSelected&&firstSelected.type!=='dir'?'':'disabled'}>${vt('Sửa','Edit')}</button>
-        <button type="button" class="button small sftp-rename" ${firstSelected?'':'disabled'}>${vt('Đổi tên','Rename')}</button>
-        <button type="button" class="button small sftp-chmod" ${firstSelected?'':'disabled'}>Chmod</button>
+        <button type="button" class="button small sftp-move-other" data-tone="warning" ${selectedArr.length&&connectedOthers.length?'':'disabled'}>${vt('Di chuyển…','Move to…')}</button>
+        <button type="button" class="button small sftp-edit" data-tone="configure" ${firstSelected&&firstSelected.type!=='dir'?'':'disabled'}>${vt('Sửa','Edit')}</button>
+        <button type="button" class="button small sftp-rename" data-tone="warning" ${firstSelected?'':'disabled'}>${vt('Đổi tên','Rename')}</button>
+        <button type="button" class="button small sftp-chmod" data-tone="info" ${firstSelected?'':'disabled'}>Chmod</button>
         <button type="button" class="button small sftp-delete" data-tone="remove" ${selectedArr.length?'':'disabled'}>${vt('Xóa','Delete')}</button>
         <label class="sftp-hidden-toggle"><input type="checkbox" ${pane.showHidden?'checked':''} ${connected?'':'disabled'}> ${vt('File ẩn','Hidden')}</label>
         <input type="search" class="sftp-filter" ${connected?'':'disabled'} value="${escapeHTML(pane.filter)}" placeholder="${vt('Lọc…','Filter…')}">
@@ -703,7 +703,7 @@ async function sftpPage(view,path,rev){
             </div>
             <h3>${vt('Kết nối máy chủ','Connect to host')}</h3>
             <p>${vt('Chọn một máy chủ đã lưu để bắt đầu quản lý file qua SFTP.','Start by connecting to a saved host to manage your files with SFTP.')}</p>
-            <button type="button" class="button small sftp-pick-host">${vt('Chọn máy chủ','Select host')}</button>
+            <button type="button" class="button small sftp-pick-host" data-tone="info">${vt('Chọn máy chủ','Select host')}</button>
           </div>
         `;
         body.querySelector('.sftp-pick-host').onclick=()=>{
