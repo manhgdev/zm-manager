@@ -120,8 +120,10 @@ async function dockerPage(view,path,rev){
         sftpBtn.onclick=()=>window.openSftpForMachine(host,c.compose_dir,{singlePane:true});
         act.append(sftpBtn);
       }
+      const sep=document.createElement('span');sep.className='srv-act-sep';sep.setAttribute('aria-hidden','true');act.append(sep);
       const editBtn=document.createElement('button');
-      editBtn.type='button';editBtn.className='button small icon-btn';editBtn.dataset.tone='configure';editBtn.innerHTML=dockerIcon('edit')+'<span>'+vt('Sửa','Edit')+'</span>';
+      const editLbl=vt('Sửa','Edit');
+      editBtn.type='button';editBtn.className='button small srv-icon-btn';editBtn.dataset.tone='configure';editBtn.title=editLbl;editBtn.setAttribute('aria-label',editLbl);editBtn.innerHTML=dockerIcon('edit');
       editBtn.onclick=()=>{
         const composeNote=c.compose_dir?'<p><small>'+escapeHTML(vt('Thư mục Compose: ','Compose directory: '))+'<code>'+escapeHTML(c.compose_dir)+'</code></small></p>':'';
         modal(vt('Sửa container','Edit container')+' · '+escapeHTML(c.Names),
@@ -132,7 +134,8 @@ async function dockerPage(view,path,rev){
       };
       act.append(editBtn);
       const delBtn=document.createElement('button');
-      delBtn.type='button';delBtn.className='button small icon-btn';delBtn.dataset.tone='remove';delBtn.innerHTML=dockerIcon('remove')+'<span>'+vt('Xóa','Delete')+'</span>';
+      const delLbl=vt('Xóa','Delete');
+      delBtn.type='button';delBtn.className='button small srv-icon-btn';delBtn.dataset.tone='remove';delBtn.title=delLbl;delBtn.setAttribute('aria-label',delLbl);delBtn.innerHTML=dockerIcon('remove');
       delBtn.onclick=()=>modal(vt('Xóa container','Delete container')+' · '+escapeHTML(c.Names),
         '<p>'+escapeHTML($('#hosts').selectedOptions[0].textContent)+' · <code>'+escapeHTML(c.Image)+'</code></p><p><small>'+escapeHTML(vt('Chạy docker rm -f để xóa container khỏi VPS.','Runs docker rm -f to remove this container from the server.'))+'</small></p>',
         ()=>submit('docker/container',{container:c.ID,operation:'remove'}));
