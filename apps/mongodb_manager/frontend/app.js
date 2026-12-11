@@ -32,7 +32,6 @@ const nav = [
   ['backup','Backup & restore','backup',uiText("VẬN HÀNH")],['data',uiText("Dữ liệu"),'db'],['diagnostics',uiText("Chẩn đoán & nâng cấp"),'pulse'],['jobs',uiText("Lịch sử tác vụ"),'clock'],
   ['settings',uiText("Cài đặt"),'settings',uiText("HỆ THỐNG")],
   ['integrations',uiText("Google & Email"),'shield'],
-  ['change-password',uiText("Đổi mật khẩu"),'key'],
 ];
 let state = {profiles:[],machines:[],jobs:[]};
 let demo = localStorage.getItem('mongo-manager-demo') === 'true';
@@ -611,7 +610,7 @@ document.addEventListener('submit',async event=>{
  await api('/machines/batch',{method:'POST',body:JSON.stringify(records)});form.elements.ssh_password.value='';$('#modal').close();await refreshState();await render();toast((uiText("Đã lưu SSH cho")+" ")+records.length+' VPS.');
  }catch(error){formError(error);}finally{submit.disabled=false;}
 });
-function settingsPage(){const p=profile();const usersBtn=currentAuth?.can_manage_users?button(dataLabel('Quản lý người dùng →','Manage users →'),'manage-users','users','small','data-tone="info"'):'';return heading(uiText("Cấu hình workspace"),uiText("Thông tin kết nối và các thiết lập của cụm đang chọn."),button(uiText("Chỉnh kết nối"),'profile-edit','settings','primary'))+(demo?'':panel(dataLabel('Tài khoản & Lưu trữ','Account & Storage'),'',dataLabel('Tài khoản đăng nhập, phân quyền người dùng và chế độ lưu trữ.','Web login, user roles, and data storage.'),`<div class="actions">${usersBtn}${button(dataLabel('Lưu trữ dữ liệu (SQLite / MongoDB)','Data Storage (SQLite / MongoDB)'),'storage-settings','db','small','data-tone="info"')}${button(dataLabel('Đổi mật khẩu','Change password'),'manager-admin','key','small','data-tone="configure"')}</div>`))+sshSettingsPanel()+panel(uiText("Hồ sơ MongoDB"),p?`<div class="panel-body">${[[uiText("Tên cụm"),p.name],['Seed list',p.seeds.join(', ')],['Replica set',p.replica_set||'Standalone'],['Username',p.username||uiText("Không dùng")],['Auth database',p.auth_db],['TLS',p.tls?uiText("Bật"):uiText("Tắt")]].map(([k,v])=>`<div class="key-value"><span>${k}</span><strong>${esc(v)}</strong></div>`).join('')}<div class="section-title"></div><div class="actions">${button(uiText("Chỉnh kết nối"),'profile-edit','settings','primary')}${button(uiText("Chuỗi kết nối"),'connection','external')}${button(uiText("Xóa hồ sơ"),'profile-delete','trash','danger')}</div></div>`:empty(uiText("Chưa chọn cụm"),uiText("Tạo hồ sơ kết nối trước khi cấu hình.")))+`<div class="callout neutral">${uiText("Hồ sơ và mật khẩu được mã hóa trên máy quản trị. Khóa mã hóa nằm cùng thư mục dữ liệu, chỉ tài khoản hệ điều hành hiện tại có quyền đọc. SSH hỗ trợ mật khẩu hoặc key/agent của tài khoản chạy ứng dụng.")}</div>`;}
+function settingsPage(){const p=profile();const usersBtn=currentAuth?.can_manage_users?button(dataLabel('Quản lý người dùng →','Manage users →'),'manage-users','users','small','data-tone="info"'):'';return heading(uiText("Cấu hình workspace"),uiText("Thông tin kết nối và các thiết lập của cụm đang chọn."),button(uiText("Chỉnh kết nối"),'profile-edit','settings','primary'))+(demo?'':panel(dataLabel('Tài khoản & Lưu trữ','Account & Storage'),'',dataLabel('Tài khoản đăng nhập, phân quyền người dùng và chế độ lưu trữ.','Web login, user roles, and data storage.'),`<div class="actions">${usersBtn}${button(dataLabel('Lưu trữ dữ liệu (SQLite / MongoDB)','Data Storage (SQLite / MongoDB)'),'storage-settings','db','small','data-tone="info"')}${button(dataLabel('Tài khoản của tôi','My account'),'manager-admin','settings','small','data-tone="configure"')}</div>`))+sshSettingsPanel()+panel(uiText("Hồ sơ MongoDB"),p?`<div class="panel-body">${[[uiText("Tên cụm"),p.name],['Seed list',p.seeds.join(', ')],['Replica set',p.replica_set||'Standalone'],['Username',p.username||uiText("Không dùng")],['Auth database',p.auth_db],['TLS',p.tls?uiText("Bật"):uiText("Tắt")]].map(([k,v])=>`<div class="key-value"><span>${k}</span><strong>${esc(v)}</strong></div>`).join('')}<div class="section-title"></div><div class="actions">${button(uiText("Chỉnh kết nối"),'profile-edit','settings','primary')}${button(uiText("Chuỗi kết nối"),'connection','external')}${button(uiText("Xóa hồ sơ"),'profile-delete','trash','danger')}</div></div>`:empty(uiText("Chưa chọn cụm"),uiText("Tạo hồ sơ kết nối trước khi cấu hình.")))+`<div class="callout neutral">${uiText("Hồ sơ và mật khẩu được mã hóa trên máy quản trị. Khóa mã hóa nằm cùng thư mục dữ liệu, chỉ tài khoản hệ điều hành hiện tại có quyền đọc. SSH hỗ trợ mật khẩu hoặc key/agent của tài khoản chạy ứng dụng.")}</div>`;}
 function diagnosticsPage(){const upgradeCard=`<article class="feature-card"><span class="quick-icon">${icon('arrow')}</span><h2>${uiText("Phiên bản & nâng cấp")}</h2><p>${uiText("Kiểm tra tương thích Ubuntu, MongoDB và nâng cấp phiên bản an toàn.")}</p><a class="button" data-tone="configure" href="#upgrade">${icon('arrow')}${uiText("Mở nâng cấp")}</a></article>`;return heading(uiText("Chẩn đoán & nâng cấp"),uiText("Kiểm tra kết nối MongoDB, môi trường máy chủ và nâng cấp phiên bản."),`<a class="button" data-tone="configure" href="#upgrade">${icon('arrow')}${uiText("Phiên bản & nâng cấp")}</a>`+button(uiText("Kiểm tra kết nối"),'diagnose','pulse','primary'))+`<div class="cards diag-cards">${feature(uiText("Kết nối các node"),uiText("Kết nối trực tiếp từng seed, xác thực và đọc vai trò từ máy quản trị."),'cluster','diagnose',uiText("Chạy chẩn đoán"))}${feature(uiText("Môi trường VPS"),uiText("Kiểm tra Ubuntu, CPU, kernel, đĩa, package và service qua SSH."),'server','preflight',uiText("Kiểm tra máy"))}${feature(uiText("Nhật ký MongoDB"),uiText("Xem journal của service để xác định lỗi startup, quyền hoặc port."),'terminal','logs',uiText("Đọc nhật ký"))}${upgradeCard}</div><div class="section-title"><h2>${uiText("Kết quả kiểm tra")}</h2></div><div id="query-result">${empty(uiText("Sẵn sàng kiểm tra"),uiText("Chọn một phép kiểm tra phía trên. Các bước chẩn đoán chỉ đọc thông tin."),'','','pulse')}</div>`;}
 function hostCompatibilityPanel(){
   const hosts=machines().filter(m=>(m.profile_id||'')===(profile()?.id||''));
@@ -782,11 +781,6 @@ async function render(){
   if(currentRoute==='integrations'){
     $('#content').innerHTML=heading(uiText('Google & Email'),uiText('Cấu hình đăng nhập Google (OAuth 2.0) và máy chủ gửi Email (SMTP).'))+'<div id="zm-integrations-page"></div>';
     await window.zmIntegrationsPage({container:$('#zm-integrations-page'),csrfToken,auth:currentAuth,en:uiLanguage==='en'});
-    return;
-  }
-  if(currentRoute==='change-password'){
-    $('#content').innerHTML=heading(uiText('Đổi mật khẩu'),uiText('Cập nhật mật khẩu đăng nhập cho tài khoản ZM Manager của bạn.'))+'<div id="zm-change-password-page"></div>';
-    await window.zmChangePasswordPage({container:$('#zm-change-password-page'),csrfToken,auth:currentAuth,en:uiLanguage==='en'});
     return;
   }
   if(currentRoute==='backup'){await loadArchiveCatalog(id);return;}
@@ -1602,11 +1596,7 @@ document.addEventListener('click',async event=>{
   const act=target.dataset.act;
   try{
     if(act==='page-back'){await goMongoBack();return;}
-    if(act==='manager-admin'){
-      event.preventDefault();
-      location.hash='change-password';
-      return;
-    }
+    if(act==='manager-admin'){managerLogin(true);return;}
     if(act==='manage-users'){
       event.preventDefault();
       location.hash='accounts';

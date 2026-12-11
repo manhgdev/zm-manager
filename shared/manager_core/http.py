@@ -105,16 +105,6 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             asset_dirs=(frontend,),
         )
 
-    @app.get("/change-password")
-    @app.get("/change-password/")
-    def change_password_page(request: Request):
-        return render_html_page(
-            frontend / "login.html",
-            request,
-            canonical_path="/change-password",
-            asset_dirs=(frontend,),
-        )
-
     @app.get("/privacy")
     @app.get("/privacy/")
     def privacy_page(request: Request):
@@ -273,7 +263,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             "/favicon.svg",
             "/vps/favicon.svg",
         }
-        is_html_page = path in {"/", "/mongodb", "/mongodb/", "/vps", "/vps/", "/login", "/change-password", "/change-password/", "/privacy", "/privacy/", "/landing-page/index.html"}
+        is_html_page = path in {"/", "/mongodb", "/mongodb/", "/vps", "/vps/", "/login", "/privacy", "/privacy/", "/landing-page/index.html"}
         if is_static and not is_desktop_mode():
             if request.query_params.get("v") or path.startswith("/vps/static/vendor/"):
                 response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
