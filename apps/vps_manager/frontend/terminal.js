@@ -461,6 +461,7 @@ async function terminalPage(view,path,rev){
   const snippets=[
     ['btop','COLORTERM=truecolor btop','monitor'],
     ['htop','htop','monitor'],
+    ['vnstat','vnstat','monitor'],
     ['df -h','df -h','disk'],
     ['free -h','free -h','disk'],
     ['bench.sh','curl -Lso- bench.sh | bash','monitor'],

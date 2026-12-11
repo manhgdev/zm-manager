@@ -491,8 +491,8 @@ dialog#modal:has(.sftp-editor-area) .modal-body{max-height:80vh;display:flex;fle
   .domain-row{padding:8px 0;gap:8px}
 }
 @media(max-width:1024px){
-  .term-controls{flex-wrap:wrap;margin-left:0;width:100%}
-  .term-snippets{flex-wrap:wrap;gap:5px;padding:6px 10px}
+  .term-controls{flex-wrap:nowrap;margin-left:0;width:100%}
+  .term-snippets{flex-wrap:nowrap;gap:5px;padding:6px 10px}
 }
 td .actions,td .button-row{flex-wrap:nowrap;gap:5px}
 td .actions .button,td .button-row .button{min-height:26px;height:auto;padding:3px 8px;font-size:11px;white-space:nowrap}
@@ -539,8 +539,9 @@ body:has(.term-shell.is-fullscreen){position:fixed!important;inset:0!important;w
 .term-controls .button{background:#21262d;border-color:#30363d;color:#c9d1d9;min-height:28px;height:28px;padding:0 8px;font-size:11.5px;white-space:nowrap}
 .term-controls .term-icon-btn{padding:0 7px;min-width:28px;font-size:12.5px}
 .term-tpl-select{height:28px;border:1px solid #30363d;border-radius:6px;padding:0 22px 0 8px;background-color:#21262d;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23c9d1d9' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")!important;background-position:right 6px center!important;color:#c9d1d9;font-size:11.5px;max-width:130px}
-.term-snippets{display:flex;align-items:center;gap:6px;padding:7px 12px;background:#121720;border-bottom:1px solid #21262d;overflow-x:auto;scrollbar-width:none}
+.term-snippets{display:flex;align-items:center;gap:6px;padding:7px 12px;background:#121720;border-bottom:1px solid #21262d;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .term-snippets::-webkit-scrollbar{display:none}
+.term-snippets>*{flex-shrink:0}
 .term-chip{border:1px solid #2d3542;background:#1b222c;color:#9cc9b1;border-radius:6px;padding:3px 9px;font-size:11px;font-family:ui-monospace,monospace;white-space:nowrap;cursor:pointer}
 .term-chip[data-kind=monitor]{color:#56d4dd;border-color:#234652}
 .term-chip[data-kind=disk]{color:#e3b341;border-color:#4b3d1b}
@@ -911,8 +912,8 @@ body:has(.term-shell.is-fullscreen){position:fixed!important;inset:0!important;w
   .shell .page-heading .actions .button svg,.panel-head .actions .button svg,.vps-machine .actions .button svg,.vps-section-actions .button svg,.sc-toolbar-actions .button svg,.docker-panel header .actions .button svg,.deploy-app-actions .button svg{width:12px;height:12px}
   .sc-modes{flex-wrap:wrap;gap:4px}
   .sc-modes button,.sc-index button{padding:4px 7px;font-size:10.5px}
-  .term-controls{flex-wrap:wrap;margin-left:0;width:100%}
-  .term-snippets{flex-wrap:wrap;gap:5px;padding:6px 10px}
+  .term-controls{flex-wrap:nowrap;margin-left:0;width:100%}
+  .term-snippets{flex-wrap:nowrap;gap:5px;padding:6px 10px}
   .sftp-top-actions{flex-wrap:wrap;margin-left:0;width:100%}
   .top-actions .language-picker{padding:0 18px 0 7px;line-height:28px}
   .panel-head .actions .search-box{height:26px;font-size:10.5px}
@@ -957,8 +958,8 @@ body:has(.term-shell.is-fullscreen){position:fixed!important;inset:0!important;w
   .domain-row{padding:8px 0;gap:8px}
 }
 @media(max-width:1024px){
-  .term-controls{flex-wrap:wrap;margin-left:0;width:100%}
-  .term-snippets{flex-wrap:wrap;gap:5px;padding:6px 10px}
+  .term-controls{flex-wrap:nowrap;margin-left:0;width:100%}
+  .term-snippets{flex-wrap:nowrap;gap:5px;padding:6px 10px}
 }
 td .actions,td .button-row{flex-wrap:nowrap;gap:5px}
 td .actions .button,td .button-row .button{min-height:26px;height:auto;padding:3px 8px;font-size:11px;white-space:nowrap}
