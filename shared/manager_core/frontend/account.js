@@ -14,23 +14,10 @@ const esc = value => String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt
 const params = new URLSearchParams(location.search);
 const _zmAppClient = () => window.pywebview?.api ? 'desktop' : (window.zmAndroid ? 'android' : '');
 let desktopMode = Boolean(_zmAppClient());
-const isChangePasswordRoute = location.pathname.replace(/\/+$/, '') === '/change-password';
 let target;
-try{target=new URL(params.get('next') || (isChangePasswordRoute ? '/change-password' : '/mongodb/'),location.origin);}catch{target=new URL('/mongodb/',location.origin);}
-function appReturnHref(){
-  const raw = params.get('next');
-  if (raw) {
-    try {
-      const u = new URL(raw, location.origin);
-      if (u.origin === location.origin && !['/login', '/change-password', '/change-password/'].includes(u.pathname)) {
-        return u.href;
-      }
-    } catch {}
-  }
-  return '/mongodb/';
-}
+try{target=new URL(params.get('next') || '/mongodb/',location.origin);}catch{target=new URL('/mongodb/',location.origin);}
 function finish(){
-  const allowed = target.origin === location.origin && ['/mongodb/', '/vps/', '/', '/change-password', '/change-password/'].includes(target.pathname);
+  const allowed = target.origin === location.origin && ['/mongodb/', '/vps/', '/'].includes(target.pathname);
   location.replace(allowed ? target.href : '/mongodb/');
 }
 let csrf = '';
@@ -207,26 +194,14 @@ function editAccount(auth){
   const t=dataLabel;
   const roleNames={admin:'Admin',manager:t('Quản trị','Manager'),user:'User'};
   const roleBadge=roleNames[auth.role]||'User';
-  document.title=t('Đổi mật khẩu — ZM Manager','Change password — ZM Manager');
-  const backHref=appReturnHref();
-  $('#login-root').innerHTML=`<form id="manager-admin-form" class="login-card">
-    <div class="recovery-heading"><div class="brand"><span class="brandmark">z</span><span>ZM Manager</span></div>${languagePicker()}</div>
-    <div class="eyebrow">${t('BẢO MẬT TÀI KHOẢN','ACCOUNT SECURITY')}</div>
-    <h2>${t('Đổi mật khẩu','Change password')} <small style="font-weight:500;font-size:13px;opacity:.75">(${esc(roleBadge)})</small></h2>
-    <p>${t('Cập nhật mật khẩu đăng nhập cho tài khoản ZM Manager của bạn. Sau khi đổi, phiên hiện tại sẽ đăng xuất và cấp mã khôi phục mới.','Update the sign-in password for your ZM Manager account. After saving, your current session will sign out and a new recovery code will be issued.')}</p>
-    ${field('username',t('Tên đăng nhập','Username'),auth.username||'','text','',true)}
-    ${auth.enabled?field('current_password',t('Mật khẩu hiện tại','Current password'),'','password','',true):''}
-    ${field('password',t('Mật khẩu mới','New password'),'','password',t('Ít nhất 6 ký tự.','At least 6 characters.'),true)}
-    ${field('repeat',t('Nhập lại mật khẩu mới','Confirm new password'),'','password','',true)}
-    <div id="login-error" role="alert" class="form-error"></div>
-    <button type="submit" class="button primary">${t('Lưu mật khẩu mới','Save new password')}</button>
-    <div style="display:flex;justify-content:center;padding-top:10px;margin-top:2px;border-top:1px solid #edf2ee"><a href="${esc(backHref)}" class="text-button">${loginIcons.back}${t('Quay lại ứng dụng','Back to app')}</a></div>
-  </form>`;
-  const form=$('#manager-admin-form');
-  if(form.elements.username)form.elements.username.required=true;
-  if(form.elements.current_password)form.elements.current_password.required=true;
-  if(form.elements.password){form.elements.password.required=true;form.elements.password.minLength=6;}
-  if(form.elements.repeat)form.elements.repeat.required=true;
+  const fields=field('username',t('Tên đăng nhập','Username'),auth.username||'','text','',true)
+    +(auth.enabled?field('current_password',t('Mật khẩu hiện tại','Current password'),'','password','',true):'')
+    +field('password',t('Mật khẩu mới','New password'),'','password',t('Để trống để giữ mật khẩu hiện tại.','Leave blank to keep the current password.'))
+    +field('repeat',t('Nhập lại mật khẩu mới','Repeat new password'),'','password');
+  modal(t('Tài khoản của tôi','My account')+` <small style="font-weight:500;opacity:.75">(${esc(roleBadge)})</small>`,`<form id="manager-admin-form">
+    <div class="modal-body"><div class="form-grid">${fields}</div><p role="alert" class="form-error"></p></div>
+    <div class="modal-footer">${button(uiText('Hủy'),'modal-close')}<button class="button primary" type="submit">${t('Lưu và đăng nhập lại','Save and sign in again')}</button></div>
+  </form>`);
 }
 document.addEventListener('change',e=>{
   if(e.target.matches('[data-language]')){localStorage.setItem('mongo-manager-language',e.target.value);location.reload();}
@@ -350,14 +325,10 @@ document.addEventListener('submit',async event=>{
     const {repeat,...body}=Object.fromEntries(new FormData(form));
     submit.disabled=true;
     try{
-      if((body.password||'').length<6)throw new Error(dataLabel('Mật khẩu mới cần ít nhất 6 ký tự.','New password must be at least 6 characters.'));
       if(repeat!==body.password)throw new Error(dataLabel('Hai mật khẩu chưa khớp.','Passwords do not match.'));
+      body.password ||= body.current_password;
       const updated=await api('/auth/account',body);
-      if($('#modal').open)$('#modal').close();
-      if(isChangePasswordRoute){
-        try{target=new URL(appReturnHref(),location.origin);}catch{}
-      }
-      showLogin(dataLabel('Đã đổi mật khẩu thành công. Vui lòng đăng nhập lại.','Password changed successfully. Please sign in again.'));showRecoveryCode(updated.recovery_code);
+      $('#modal').close();showLogin(dataLabel('Đã lưu tài khoản. Vui lòng đăng nhập lại.','Account saved. Please sign in again.'));showRecoveryCode(updated.recovery_code);
     }catch(error){form.querySelector('[role=alert]').textContent=error.message;}
     finally{submit.disabled=false;}
     return;
@@ -398,8 +369,9 @@ async function boot(){
     return;
   }
   if(auth.authenticated){
-    if(isChangePasswordRoute||params.get('account')==='1'){
-      editAccount(auth);
+    if(params.get('account')==='1'){
+      $('#login-root').replaceChildren();editAccount(auth);
+      $('#modal').addEventListener('close',()=>{if(!$('#login-form'))finish();},{once:true});
     }else finish();
     return;
   }

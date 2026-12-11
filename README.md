@@ -26,7 +26,7 @@ A unified, self-hosted web control plane combining **MongoDB Manager** (`http://
 - **Diagnostics & Rolling Upgrades**: Connectivity/journal/keyfile diagnostics (`0400` auto-fix) plus preflight-checked **Ubuntu LTS** and **MongoDB** upgrade plans with live APT progress tracking.
 
 ### Platform, Security & Clients
-- **Multi-User RBAC & Isolated Workspaces**: `admin`, `manager`, and `user` roles with per-workspace SQLite/MongoDB storage, Google OAuth 2.0, SMTP OTP password reset, and a dedicated **Change Password** page (`/change-password` and in-app `#change-password` across both MongoDB & VPS Manager) with session revocation and one-time recovery code rotation.
+- **Multi-User RBAC & Isolated Workspaces**: `admin`, `manager`, and `user` roles with per-workspace SQLite/MongoDB storage, Google OAuth 2.0, and SMTP OTP password reset.
 - **Zero-Disk Secret Sync**: SSH passwords, private keys (`db://ssh-keys/<id>`), `.env` files, and OCI keys are **Fernet-encrypted** and synced in MongoDB when using the MongoDB backend; editing a server's IP/SSH details reuses its saved SSH password automatically during connection tests without requiring reveal or re-entry.
 - **Built-in Demo Mode**: Explore both MongoDB and VPS interfaces with simulated sample data without connecting live servers.
 - **Cross-Platform**: Packaged native Desktop apps (`desktop/`) and iOS/Android clients (`mobile/`) with biometric unlock and external-browser Google OAuth handoff across both local and remote servers.
