@@ -373,7 +373,7 @@ def website_file(action, params, root):
     import hashlib
     import stat
     with (root / ".zm-vps.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX if action in {"apply","lifecycle","external-certificate","renew-ssl","renew-test"} else fcntl.LOCK_SH)
+        fcntl.flock(lock, fcntl.LOCK_EX if action in {"apply","lifecycle","rename-file","external-certificate","renew-ssl","renew-test"} else fcntl.LOCK_SH)
         inventory = discover_sites(root)
         rows = [s for s in inventory["sites"] if s["file_id"] == params["file_id"]]
         if not rows:
@@ -421,6 +421,129 @@ def website_file(action, params, root):
                     all(w == ["server"] or w[0] == "upstream" for w, _ in nginx_blocks(old))
                     and all(row["enabled"] for row in rows))
         history = root / "zm-backups" / params["file_id"]
+        if action == "rename-file":
+            allowed_parents = (root / "sites-available", root / "conf.d", root / "zm-disabled")
+            if path.parent not in allowed_parents or revision != params.get("revision"):
+                raise ValueError("Đường dẫn hoặc phiên bản tệp đã thay đổi.")
+            raw_name = (params.get("name") or "").strip()
+            if (
+                not raw_name
+                or "/" in raw_name
+                or "\\" in raw_name
+                or raw_name in {".", ".."}
+                or raw_name.startswith(".")
+                or not re.fullmatch(r"[A-Za-z0-9._-]+", raw_name)
+            ):
+                raise ValueError("Tên file không hợp lệ. Chỉ dùng chữ, số, dấu chấm, gạch ngang và gạch dưới.")
+            if path.parent in (root / "conf.d", root / "zm-disabled") and not raw_name.endswith(".conf"):
+                raw_name += ".conf"
+            stem = raw_name[:-5] if raw_name.endswith(".conf") else raw_name
+            if path.name.startswith("zm-") and stem.startswith("zm-"):
+                stem = stem[3:]
+            stem = stem.lower()
+            new_domain = ""
+            try:
+                validate_domain(stem)
+                new_domain = stem
+            except ValueError:
+                new_domain = ""
+            old_domain = next(
+                (
+                    cand
+                    for r in rows
+                    for cand in ([r.get("primary") or ""] + (r.get("domain") or "").split())
+                    if cand and cand != "_"
+                ),
+                "",
+            )
+            new_content = old
+            if old_domain and new_domain and new_domain != old_domain.lower():
+                def _replace_server_name(match):
+                    prefix, names_str, suffix = match.group(1), match.group(2), match.group(3)
+                    tokens = names_str.split()
+                    updated = [new_domain if t.lower() == old_domain.lower() else t for t in tokens]
+                    return prefix + " ".join(updated) + suffix
+
+                new_content = re.sub(
+                    r"(\bserver_name[ \t]+)([^;]+)(;)",
+                    _replace_server_name,
+                    old,
+                )
+            content_changed = new_content != old
+            if raw_name == path.name and not content_changed:
+                raise ValueError("Tên file mới trùng tên hiện tại.")
+            target = path.parent / raw_name
+            if target != path:
+                if os.path.lexists(target):
+                    raise ValueError("Tệp đã tồn tại: " + raw_name)
+                if path.parent == root / "conf.d" and os.path.lexists(root / "zm-disabled" / raw_name):
+                    raise ValueError("Tệp đã tồn tại trong zm-disabled: " + raw_name)
+                if path.parent == root / "zm-disabled" and os.path.lexists(root / "conf.d" / raw_name):
+                    raise ValueError("Tệp đã tồn tại trong conf.d: " + raw_name)
+            enabled_dir = root / "sites-enabled"
+            original_links = []
+            created_links = []
+            if target != path and path.parent == root / "sites-available" and enabled_dir.is_dir():
+                links = [p for p in enabled_dir.iterdir() if p.is_symlink() and p.resolve() == path]
+                original_links = [(p, os.readlink(p)) for p in links]
+                for link, _ in original_links:
+                    if link.name == path.name:
+                        dest_link = enabled_dir / raw_name
+                        if os.path.lexists(dest_link) and dest_link not in links:
+                            raise ValueError("Symlink đã tồn tại trong sites-enabled: " + raw_name)
+            renamed = False
+            if content_changed:
+                history.mkdir(parents=True, mode=0o700, exist_ok=True)
+                atomic_write(history / (str(time.time_ns()) + ".conf"), old)
+            original_stat = path.stat()
+
+            def _write_target(dest, text):
+                with NamedTemporaryFile(mode="w", dir=dest.parent, delete=False) as temp:
+                    temp.write(text)
+                    os.fchown(temp.fileno(), original_stat.st_uid, original_stat.st_gid)
+                    os.fchmod(temp.fileno(), stat.S_IMODE(original_stat.st_mode))
+                os.replace(temp.name, dest)
+
+            try:
+                if target != path:
+                    path.rename(target)
+                    renamed = True
+                if content_changed:
+                    _write_target(target, new_content)
+                for link, _ in original_links:
+                    link.unlink()
+                for link, _ in original_links:
+                    new_link = (enabled_dir / raw_name) if link.name == path.name else link
+                    new_link.symlink_to(target)
+                    created_links.append(new_link)
+                command(["nginx", "-t"])
+                command(["systemctl", "reload", "nginx"])
+                command(["systemctl", "is-active", "nginx"])
+            except Exception:
+                for link in created_links:
+                    if link.is_symlink():
+                        link.unlink()
+                if content_changed and target.exists():
+                    _write_target(target, old)
+                if renamed and target.exists() and not path.exists():
+                    target.rename(path)
+                for link, old_target in original_links:
+                    if not os.path.lexists(link):
+                        link.symlink_to(old_target)
+                command(["nginx", "-t"], False)
+                command(["systemctl", "reload", "nginx"], False)
+                raise
+            new_file_id = hashlib.sha256(str(target).encode()).hexdigest()
+            new_history = root / "zm-backups" / new_file_id
+            if target != path and history.is_dir() and not new_history.exists():
+                history.rename(new_history)
+            return dict(
+                file=str(target),
+                old_file=str(path),
+                name=target.name,
+                file_id=new_file_id,
+                domain=new_domain if content_changed else old_domain,
+            )
         if action == "lifecycle":
             operation = params["operation"]
             if path.parent != root / "sites-available" or revision != params["revision"]:
@@ -1888,7 +2011,7 @@ def execute(action, p):
                 path.symlink_to(record["target"])
                 raise
             return {"removed":record["path"],"backup":str(backup/path.name)}
-    if action in {"detail","logs","apply","diff","check","lifecycle","ssl-status","external-certificate","renew-ssl","renew-test"}:
+    if action in {"detail","logs","apply","diff","check","lifecycle","rename-file","ssl-status","external-certificate","renew-ssl","renew-test"}:
         return website_file(action,p,Path("/etc/nginx"))
     if action == "inventory":
         return discover_sites(Path("/etc/nginx"))

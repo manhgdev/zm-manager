@@ -16,7 +16,7 @@ const englishLabels={
   'Chưa có bản sao từ editor.':'No editor backups yet.',
   'Không có lỗi cấu hình được ghi nhận.':'No configuration errors reported.',
   'Chưa tìm thấy log riêng trong cấu hình website.':'No readable log found for this website.',
-  'Thêm tên miền':'Add domain','Đang bật':'Enabled','Đã tắt':'Disabled','Sửa':'Edit','Bật site':'Enable site','Tắt site':'Disable site','Thử gia hạn':'Test renewal','Cấp SSL':'Issue certificate','Xóa':'Delete','Xác thực':'Validation',
+  'Thêm tên miền':'Add domain','Đang bật':'Enabled','Đã tắt':'Disabled','Sửa':'Edit','Đổi tên file':'Rename file','Đổi tên file Nginx':'Rename Nginx file','Bật site':'Enable site','Tắt site':'Disable site','Thử gia hạn':'Test renewal','Cấp SSL':'Issue certificate','Xóa':'Delete','Xác thực':'Validation',
   'Chưa có tên miền do Manager quản lý.':'No domains managed by this application.',
   'Cài Certbot và plugin tương ứng trong Software Center trước khi cấp SSL.':'Install Certbot and the matching plugin in Software Center before requesting a certificate.',
   'Xóa cấu hình tên miền khỏi Nginx trên máy này?':'Remove this domain configuration from Nginx on this server?',

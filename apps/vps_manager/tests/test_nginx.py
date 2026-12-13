@@ -330,3 +330,106 @@ def test_save_cloudflare_token_updates_credentials_and_reuses_default(monkeypatc
     monkeypatch.setattr(worker, "command", run)
     worker.issue_certificate("new.example.test", {"method": "cloudflare", "email": "admin@example.test", "token": ""})
     assert str(default_ini) in run.call_args.args[0]
+
+
+def test_rename_sites_available_updates_symlink_and_history(monkeypatch, tmp_path):
+    import hashlib
+
+    avail = tmp_path / "sites-available"
+    enabled = tmp_path / "sites-enabled"
+    avail.mkdir()
+    enabled.mkdir()
+    site = avail / "old-app.conf"
+    content = "server { listen 80; server_name app.example.test; }\n"
+    site.write_text(content)
+    link = enabled / "old-app.conf"
+    link.symlink_to(site)
+    old_id = hashlib.sha256(str(site).encode()).hexdigest()
+    revision = hashlib.sha256(content.encode()).hexdigest()
+    hist_dir = tmp_path / "zm-backups" / old_id
+    hist_dir.mkdir(parents=True)
+    (hist_dir / "12345.conf").write_text(content)
+
+    monkeypatch.setattr(worker, "discover_sites", lambda root: {
+        "sites": [{
+            "file_id": old_id,
+            "source": str(site),
+            "domain": "app.example.test",
+            "primary": "app.example.test",
+            "enabled": True,
+            "https": False,
+            "renewal_names": [],
+        }],
+        "diagnostics": [],
+        "broken": [],
+    })
+    run = Mock(return_value="")
+    monkeypatch.setattr(worker, "command", run)
+
+    res = worker.website_file(
+        "rename-file",
+        {"file_id": old_id, "revision": revision, "name": "new-app.example.test.conf"},
+        tmp_path,
+    )
+    new_site = avail / "new-app.example.test.conf"
+    new_link = enabled / "new-app.example.test.conf"
+    new_id = hashlib.sha256(str(new_site).encode()).hexdigest()
+    assert res == {
+        "file": str(new_site),
+        "old_file": str(site),
+        "name": "new-app.example.test.conf",
+        "file_id": new_id,
+        "domain": "new-app.example.test",
+    }
+    assert not site.exists()
+    assert "server_name new-app.example.test;" in new_site.read_text()
+    assert not link.exists() and not link.is_symlink()
+    assert new_link.is_symlink() and new_link.resolve() == new_site
+    assert (tmp_path / "zm-backups" / new_id / "12345.conf").read_text() == content
+    cmds = [call.args[0] for call in run.call_args_list]
+    assert ["nginx", "-t"] in cmds
+    assert ["systemctl", "reload", "nginx"] in cmds
+
+
+def test_rename_conf_d_appends_extension_and_rolls_back_on_failure(monkeypatch, tmp_path):
+    import hashlib
+
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    site = conf_dir / "zm-api.test.conf"
+    content = "server { listen 80; server_name api.test; }\n"
+    site.write_text(content)
+    fid = hashlib.sha256(str(site).encode()).hexdigest()
+    revision = hashlib.sha256(content.encode()).hexdigest()
+
+    monkeypatch.setattr(worker, "discover_sites", lambda root: {
+        "sites": [{
+            "file_id": fid,
+            "source": str(site),
+            "domain": "api.test",
+            "enabled": True,
+            "https": False,
+            "renewal_names": [],
+        }],
+        "diagnostics": [],
+        "broken": [],
+    })
+
+    # Invalid names are rejected
+    with pytest.raises(ValueError, match="không hợp lệ"):
+        worker.website_file("rename-file", {"file_id": fid, "revision": revision, "name": "../evil.conf"}, tmp_path)
+
+    # Rollback when nginx -t fails
+    run_fail = Mock(side_effect=[ValueError("nginx -t failed"), "", ""])
+    monkeypatch.setattr(worker, "command", run_fail)
+    with pytest.raises(ValueError, match="nginx -t failed"):
+        worker.website_file("rename-file", {"file_id": fid, "revision": revision, "name": "api-custom"}, tmp_path)
+    assert site.exists() and site.read_text() == content
+    assert not (conf_dir / "api-custom.conf").exists()
+
+    # Success auto-appends .conf
+    monkeypatch.setattr(worker, "command", Mock(return_value=""))
+    res = worker.website_file("rename-file", {"file_id": fid, "revision": revision, "name": "api-custom"}, tmp_path)
+    assert res["name"] == "api-custom.conf"
+    assert (conf_dir / "api-custom.conf").is_file()
+    assert not site.exists()

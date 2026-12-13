@@ -130,7 +130,7 @@ def worker(machine, action, params, emit):
         machine,
         ROOT / "backend/worker.py",
         {"action": action, "params": dict(params, catalog=list(CATALOG))},
-        action in {"native-install", "install", "uninstall", "maintain", "service-control", "site", "sites", "inventory", "detail", "logs", "apply", "diff", "check", "repair-link", "lifecycle", "ssl-status","external-certificate","renew-ssl","renew-test","ssl-renew-enable","ssl-renew-test","cloudflare-token"},
+        action in {"native-install", "install", "uninstall", "maintain", "service-control", "site", "sites", "inventory", "detail", "logs", "apply", "diff", "check", "repair-link", "lifecycle", "rename-file", "ssl-status","external-certificate","renew-ssl","renew-test","ssl-renew-enable","ssl-renew-test","cloudflare-token"},
         emit,
     )
 
@@ -1391,7 +1391,7 @@ def register(app):
 
     @app.post("/api/vps/machines/{ident}/{action}", status_code=202)
     def submit(ident: str, action: str, body: Operation):
-        if action not in {"site", "nginx-import", "nginx-reload", "install","uninstall","native-install","maintain","service-control","apply","lifecycle","repair-link","external-certificate","renew-ssl","renew-test","ssl-renew-enable","ssl-renew-test","cloudflare-token"}:
+        if action not in {"site", "nginx-import", "nginx-reload", "install","uninstall","native-install","maintain","service-control","apply","lifecycle","rename-file","repair-link","external-certificate","renew-ssl","renew-test","ssl-renew-enable","ssl-renew-test","cloudflare-token"}:
             raise HTTPException(404)
         if action in {"install","uninstall"} and (
             not body.packages or set(body.packages) - CATALOG.keys()
@@ -1426,7 +1426,7 @@ def register(app):
                 "stack-export":"Đóng gói Portable Stack","stack-deploy":"Triển khai Portable Stack",
                 "deploy-run":"Deploy ứng dụng","deploy-control":"Điều khiển ứng dụng","deploy-remove":"Gỡ ứng dụng",
                 "db-create":"Tạo Database","db-control":"Quản lý Database",
-                "maintain":"Bảo trì gói hệ thống","install":"Cài phần mềm","uninstall":"Gỡ phần mềm","native-install":"Cài phần mềm","service-control":"Quản lý dịch vụ","password":"Đặt mật khẩu Linux","firewall":"Firewall","cloudflare-token":"Token Cloudflare"}
+                "maintain":"Bảo trì gói hệ thống","install":"Cài phần mềm","uninstall":"Gỡ phần mềm","native-install":"Cài phần mềm","service-control":"Quản lý dịch vụ","password":"Đặt mật khẩu Linux","firewall":"Firewall","cloudflare-token":"Token Cloudflare","rename-file":"Đổi tên file Nginx"}
         labels.update({"git-"+k:v for k,v in GIT_ACTIONS.items()})
         if action=="docker-container":
             labels[action]="Docker · "+body.operation

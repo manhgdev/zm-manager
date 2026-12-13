@@ -4,9 +4,23 @@ async function showWebsite(site, machinePath, currentRevision, initialTab) {
   if (revision !== currentRevision) return;
   const view = $('#view');
   const tabs = ['Cấu hình', 'SSL', 'Nhật ký', 'Chẩn đoán', 'Lịch sử thay đổi'];
+  const canRename = typeof canRenameNginxFile === 'function' && canRenameNginxFile(site);
+  const hasSource = Boolean(site.source);
   view.innerHTML = '<article class="panel website-detail"><div class="panel-head"><div><h2>' + escapeHTML(site.domain) +
     '</h2><code class="website-file">' +
-    escapeHTML(site.source) + '</code></div><button class="button small" data-tone="info" id="back-sites">← Website</button></div><div class="panel-body"><div class="domain-actions" id="website-tabs"></div><section id="website-body"></section></div></article>';
+    escapeHTML(site.source) + '</code></div><div class="actions">' +
+    (hasSource ? '<button type="button" class="button small" data-tone="info" id="open-site-sftp">SFTP</button>' : '') +
+    (canRename ? '<button type="button" class="button small" data-tone="configure" id="rename-site-file">' + escapeHTML(typeof vt === 'function' ? vt('Đổi tên file', 'Rename file') : 'Đổi tên file') + '</button>' : '') +
+    '<button class="button small" data-tone="info" id="back-sites">← Website</button></div></div><div class="panel-body"><div class="domain-actions" id="website-tabs"></div><section id="website-body"></section></div></article>';
+  if (hasSource) {
+    $('#open-site-sftp').onclick = () => {
+      const dir = site.source.slice(0, site.source.lastIndexOf('/')) || '/';
+      window.openSftpForMachine?.($('#hosts')?.value || '', dir, {singlePane: true, selectFile: site.source});
+    };
+  }
+  if (canRename) {
+    $('#rename-site-file').onclick = () => openRenameNginxFile({...site, revision: detail.revision || site.revision});
+  }
   $('#back-sites').onclick = () => {
     window.popVpsSiteState?.();
     history.replaceState(null, '', '#domains');

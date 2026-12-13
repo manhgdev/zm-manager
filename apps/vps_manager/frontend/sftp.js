@@ -2,12 +2,13 @@
 const sftpTabs=[];
 let activeSftpTabId='',sftpTabSeq=0,sftpPaneSeq=0,sftpXferSeq=0;
 const sftpTransfers=[];
-let sftpDrawerOpen=true,sftpPendingMachineId='',sftpPendingPath='',sftpPendingSingle=false;
+let sftpDrawerOpen=true,sftpPendingMachineId='',sftpPendingPath='',sftpPendingSingle=false,sftpPendingSelectFile='';
 
 window.openSftpForMachine=function(machineId,initialPath='',opts={}){
   sftpPendingMachineId=machineId||'';
   sftpPendingPath=initialPath||'';
   sftpPendingSingle=Boolean(opts&&opts.singlePane);
+  sftpPendingSelectFile=(opts&&opts.selectFile)||'';
   location.hash='#sftp';
 };
 
@@ -126,13 +127,15 @@ async function sftpPage(view,path,rev){
   }
   const currentHost=$('#hosts')?.value||servers.find(s=>s.id!=='__local__')?.id||servers[0]?.id||'';
   if(sftpPendingMachineId){
-    const targetId=sftpPendingMachineId,targetPath=sftpPendingPath,singlePane=sftpPendingSingle;
+    const targetId=sftpPendingMachineId,targetPath=sftpPendingPath,singlePane=sftpPendingSingle,selectFile=sftpPendingSelectFile;
     sftpPendingMachineId='';
     sftpPendingPath='';
     sftpPendingSingle=false;
+    sftpPendingSelectFile='';
     const tab=createSftpTab(servers,targetId);
     if(singlePane)tab.dualPane=false;
     if(targetPath&&tab.panes[0])tab.panes[0].initialPath=targetPath;
+    if(selectFile&&tab.panes[0])tab.panes[0].pendingSelectFile=selectFile;
   }else if(!sftpTabs.length){
     createSftpTab(servers,'');
   }
@@ -221,6 +224,12 @@ async function sftpPage(view,path,rev){
       pane.home=res.home||res.cwd;
       pane.entries=res.entries||[];
       pane.selected.clear();
+      if(pane.pendingSelectFile){
+        const targetSel=pane.pendingSelectFile;
+        pane.pendingSelectFile='';
+        const matched=pane.entries.find(e=>e.path===targetSel||e.name===targetSel);
+        if(matched){pane.selected.add(matched.path);pane.scrollToPath=matched.path;}
+      }
       if(prevCwd&&res.cwd!==prevCwd)pane.filter='';
     }catch(err){
       pane.error=err.message||vt('Không đọc được thư mục.','Failed to list directory.');
@@ -852,6 +861,12 @@ async function sftpPage(view,path,rev){
         tbody.append(tr);
       }
       body.replaceChildren(table);
+      if(pane.scrollToPath){
+        const scrollPath=pane.scrollToPath;
+        pane.scrollToPath='';
+        const targetRow=tbody.querySelector('tr[data-path="'+CSS.escape(scrollPath)+'"]');
+        if(targetRow)requestAnimationFrame(()=>targetRow.scrollIntoView({block:'center',behavior:'smooth'}));
+      }
     }
     renderBody();
     return el;

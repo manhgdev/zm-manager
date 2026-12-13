@@ -315,8 +315,58 @@ async function submit(action,data){
   sessionStorage.setItem('vps-selected-job',selectedJob);
   if($('dialog')?.open)$('dialog').close();
   return trackJobBanner(selectedJob,{
-    onDone:async()=>{if(action==='hostname')await loadHosts($('#hosts').value);else await render();}
+    onDone:async(job)=>{
+      if(action==='hostname')await loadHosts($('#hosts').value);
+      else{
+        if(action==='rename-file'&&job?.result?.file_id&&location.hash.includes('site=')){
+          const [base,qs='']=location.hash.split('?');
+          const params=new URLSearchParams(qs);
+          params.set('site',job.result.file_id);
+          history.replaceState(null,'',base+'?'+params.toString());
+        }
+        await render();
+      }
+    }
   });
+}
+function canRenameNginxFile(site){
+  return Boolean(site&&site.file_id&&/^\/etc\/nginx\/(sites-available|conf\.d|zm-disabled)\//.test(site.source||''));
+}
+function openRenameNginxFile(site){
+  if(!canRenameNginxFile(site))return;
+  const src=site.source||'';
+  const slash=src.lastIndexOf('/');
+  const dir=src.slice(0,slash+1);
+  const curName=src.slice(slash+1);
+  const isConfDir=/^\/etc\/nginx\/(conf\.d|zm-disabled)\//.test(src);
+  const hint=isConfDir
+    ?vt('Tệp trong thư mục này cần đuôi <code>.conf</code> (hệ thống sẽ tự thêm nếu bỏ trống). Nginx sẽ chạy <code>nginx -t</code> và reload tự động.','Files in this directory require the <code>.conf</code> extension (auto-appended if omitted). Nginx will run <code>nginx -t</code> and reload automatically.')
+    :vt('Symlink tương ứng trong <code>/etc/nginx/sites-enabled/</code> (nếu có) sẽ được cập nhật tự động, chạy <code>nginx -t</code> và reload Nginx.','Matching symlinks in <code>/etc/nginx/sites-enabled/</code> (if any) will be updated automatically, followed by <code>nginx -t</code> and Nginx reload.');
+  const hostLabel=$('#hosts')?.selectedOptions?.[0]?.textContent||'';
+  const domain=site.primary||site.domain||'';
+  modal(
+    vt('Đổi tên file Nginx','Rename Nginx file'),
+    '<p>'+escapeHTML(hostLabel)+(domain?' · '+escapeHTML(domain):'')+'</p>'
+      +'<p><small>'+vt('Đường dẫn hiện tại','Current path')+':</small> <code>'+escapeHTML(src)+'</code></p>'
+      +'<label class="field">'+vt('Tên file mới','New filename')+' <small>('+escapeHTML(dir)+')</small><input name="name" required value="'+escapeHTML(curName)+'" pattern="[A-Za-z0-9._-]+" autocomplete="off" spellcheck="false"></label>'
+      +'<p><small>'+hint+'</small></p>',
+    form=>{
+      const raw=(form.get('name')||'').trim();
+      if(!raw)throw new Error(vt('Nhập tên file mới.','Enter a new filename.'));
+      if(!/^[A-Za-z0-9._-]+$/.test(raw)||raw.startsWith('.')||raw==='.'||raw==='..'){
+        throw new Error(vt('Tên file chỉ được chứa chữ, số, dấu chấm, gạch ngang và gạch dưới.','Filename may only contain letters, numbers, dots, hyphens, and underscores.'));
+      }
+      const normalized=isConfDir&&!raw.endsWith('.conf')?raw+'.conf':raw;
+      if(normalized===curName)throw new Error(vt('Tên file mới trùng tên hiện tại.','New filename matches the current name.'));
+      return submit('rename-file',{file_id:site.file_id,revision:site.revision||'',name:normalized});
+    }
+  );
+  const input=$('#popup')?.elements?.name;
+  if(input){
+    input.focus();
+    const dot=curName.endsWith('.conf')?curName.length-5:curName.length;
+    input.setSelectionRange(0,dot);
+  }
 }
 const _nginxReadyCache={};
 function fetchNginxReadyCache(){
@@ -600,17 +650,18 @@ async function render(){
       const openId=hashParams.get('site');
       if(openId){const target=sites.find(x=>x.file_id===openId);if(target){await showWebsite(target,path,rev,hashParams.get('tab'));return;}}
       if(rev!==revision)return;
-      const labels={'renew-ssl':'Gia hạn SSL',detail:'Chi tiết',edit:'Sửa',disable:'Tắt site',enable:'Bật site',certificate:'Cấp SSL','renew-enable':'Bật tự gia hạn','renew-test':'Thử gia hạn',delete:'Xóa'};
-      const tones={'renew-ssl':'create',detail:'info',edit:'configure',disable:'warning',enable:'create',certificate:'configure','renew-test':'info','renew-enable':'create',delete:'remove'};
+      const labels={'renew-ssl':'Gia hạn SSL',detail:'Chi tiết',edit:'Sửa',rename:'Đổi tên file',disable:'Tắt site',enable:'Bật site',certificate:'Cấp SSL','renew-enable':'Bật tự gia hạn','renew-test':'Thử gia hạn',sftp:vt('Mở SFTP tới file này','Open SFTP to this file'),delete:'Xóa'};
+      const tones={'renew-ssl':'create',detail:'info',edit:'configure',rename:'configure',disable:'warning',enable:'create',certificate:'configure','renew-test':'info','renew-enable':'create',sftp:'info',delete:'remove'};
       const dIco=d=>'<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+d+'</svg>';
       const siteIcons={
         edit:'<path d="M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
         detail:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
         disable:'<rect x="6" y="6" width="12" height="12"/>',
         enable:'<polygon points="6 4 20 12 6 20 6 4"/>',
+        sftp:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
         delete:'<path d="M3 6h18 M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2 M6 6l1 14a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-14 M10 11v6 M14 11v6"/>',
       };
-      const iconOnlyKeys=new Set(['delete']);
+      const iconOnlyKeys=new Set(['sftp','delete']);
       const actionButton=(key)=>{
         const lbl=escapeHTML(labels[key]||key);
         if(iconOnlyKeys.has(key))return '<button type="button" class="button small srv-icon-btn" data-tone="'+tones[key]+'" data-action="'+key+'" title="'+lbl+'" aria-label="'+lbl+'">'+dIco(siteIcons[key])+'</button>';
@@ -681,9 +732,12 @@ async function render(){
           const actions=site.managed?[...(site.port?['edit']:[]),site.enabled?'disable':'enable',...(site.enabled?['certificate']:[]),...(site.enabled&&site.https&&!sslRenewal.enabled?['renew-enable']:[]),'delete']:(site.source.startsWith('/etc/nginx/sites-available/')?[site.enabled?'disable':'enable',...(site.enabled&&needsCert&&site.primary.includes('.')&&routes.length===1?['certificate']:[]),...(site.enabled&&site.https&&!sslRenewal.enabled?['renew-enable']:[]),'delete']:[]);
           if(site.enabled&&site.https)actions.splice(Math.max(0,actions.indexOf('delete')),0,'renew-ssl');
           if(!actions.includes('edit')&&site.enabled&&/^\/etc\/nginx\/(conf\.d|sites-available)\//.test(site.source))actions.unshift('edit');
+          if(site.source){const delIdx=actions.indexOf('delete');actions.splice(delIdx>=0?delIdx:actions.length,0,'sftp');}
+          const renameable=canRenameNginxFile(site);
           const sslBadge=site.https?'<span class="site-tag" data-protocol="tls">'+(Number.isFinite(soonest)?vt('Còn '+soonest+' ngày',soonest+'d left'):vt('Đang bật','Active'))+'</span>':'<span class="site-tag" data-state="off">'+vt('Chưa có SSL','No SSL')+'</span>';
           const checked=siteSelected.has(key)?' checked':'';
-          tbody.insertAdjacentHTML('beforeend',`<tr data-row="${idx}" data-key="${escapeHTML(key)}"><td><input type="checkbox" class="site-pick" value="${idx}"${checked}></td><td class="row-number">${start+pos+1}</td><td><div class="domain-name"><strong>${escapeHTML(domains)}</strong> <span class="site-tag" data-state="${site.enabled?'on':'off'}">${site.enabled?'Đang bật':'Đã tắt'}</span></div><small class="domain-source">${escapeHTML(site.source)}</small>${soonest<=30?'<small class="site-warning">SSL · '+certificateWarning(soonest)+'</small>':''}</td><td>${sslBadge}</td><td><div class="file-routes">${routes.map(r=>`<div class="domain-route"><span class="site-tag site-kind">${escapeHTML(r.kind)}</span> <span class="site-tag" data-protocol="${r.https?'tls':'http'}">${r.https?'HTTPS':'HTTP'} · ${escapeHTML(r.listeners.join(', '))}</span> <code>${escapeHTML(r.target)}</code></div>`).join('')}</div></td><td><div class="domain-actions">${(actions.includes('edit')?actions:['detail',...actions]).map(actionButton).join('')}</div></td></tr>`);
+          const renameAttr=renameable?' data-renameable="1" title="'+escapeHTML(vt('Nhấp đúp để đổi tên file','Double-click to rename file'))+'"':'';
+          tbody.insertAdjacentHTML('beforeend',`<tr data-row="${idx}" data-key="${escapeHTML(key)}"><td><input type="checkbox" class="site-pick" value="${idx}"${checked}></td><td class="row-number">${start+pos+1}</td><td><div class="domain-name"><strong${renameAttr}>${escapeHTML(domains)}</strong> <span class="site-tag" data-state="${site.enabled?'on':'off'}">${site.enabled?'Đang bật':'Đã tắt'}</span></div><small class="domain-source"${renameAttr}>${escapeHTML(site.source)}</small>${soonest<=30?'<small class="site-warning">SSL · '+certificateWarning(soonest)+'</small>':''}</td><td>${sslBadge}</td><td><div class="file-routes">${routes.map(r=>`<div class="domain-route"><span class="site-tag site-kind">${escapeHTML(r.kind)}</span> <span class="site-tag" data-protocol="${r.https?'tls':'http'}">${r.https?'HTTPS':'HTTP'} · ${escapeHTML(r.listeners.join(', '))}</span> <code>${escapeHTML(r.target)}</code></div>`).join('')}</div></td><td><div class="domain-actions">${(actions.includes('edit')?actions:['detail',...actions]).map(actionButton).join('')}</div></td></tr>`);
         }
         const pickAllEl=$('#select-all-sites');
         if(pickAllEl)pickAllEl.checked=slice.length>0&&slice.every(({key})=>siteSelected.has(key));
@@ -1022,7 +1076,55 @@ async function render(){
       $('#copy-sites').onclick=()=>openNginxCopy();
       window._vpsRestoreSiteAction=p=>{if(!p)return;if(p.action==='create'){openSite('create');return;}const match=groups.flat().find(r=>r.file_id===p.file_id);if(match)openSite(p.action,match);};
       if(window.vpsModalPersist.read()?.key==='nginx-copy'&&!$('dialog')?.open)openNginxCopy();
-      list.onclick=e=>{const button=e.target.closest('[data-action]');if(!button)return;const routes=groups[Number(button.closest('[data-row]').dataset.row)];const site=representative(routes);if(button.dataset.action==='renew-ssl'&&routes.filter(r=>r.https).length>1){const tls=routes.filter(r=>r.https);modal(labels['renew-ssl'],'<label class="field">Domain<select name="route">'+tls.map((r,i)=>'<option value="'+i+'">'+escapeHTML(r.domain+' · '+(r.renewal_names||[]).join(', '))+'</option>').join('')+'</select></label>',form=>{const r=tls[Number(form.get('route'))];return submit('renew-ssl',{file_id:r.file_id,domain:r.domain,revision:r.revision});});return;}if(button.dataset.action==='detail'||(button.dataset.action==='edit'&&!(site.managed&&site.port))){showWebsite(site,path,rev).catch(err=>{if(revision===rev)view.textContent=err.message;});}else openSite(button.dataset.action,site);};
+      list.onclick=e=>{const button=e.target.closest('[data-action]');if(!button)return;const routes=groups[Number(button.closest('[data-row]').dataset.row)];const site=representative(routes);if(button.dataset.action==='sftp'){const src=site.source||'';const dir=src.slice(0,src.lastIndexOf('/'))||'/';window.openSftpForMachine?.($('#hosts').value,dir,{singlePane:true,selectFile:src});return;}if(button.dataset.action==='renew-ssl'&&routes.filter(r=>r.https).length>1){const tls=routes.filter(r=>r.https);modal(labels['renew-ssl'],'<label class="field">Domain<select name="route">'+tls.map((r,i)=>'<option value="'+i+'">'+escapeHTML(r.domain+' · '+(r.renewal_names||[]).join(', '))+'</option>').join('')+'</select></label>',form=>{const r=tls[Number(form.get('route'))];return submit('renew-ssl',{file_id:r.file_id,domain:r.domain,revision:r.revision});});return;}if(button.dataset.action==='detail'||(button.dataset.action==='edit'&&!(site.managed&&site.port))){showWebsite(site,path,rev).catch(err=>{if(revision===rev)view.textContent=err.message;});}else openSite(button.dataset.action,site);};
+      list.ondblclick=e=>{
+        const trigger=e.target.closest('[data-renameable="1"]');
+        if(!trigger)return;
+        const rowEl=trigger.closest('[data-row]');if(!rowEl)return;
+        const nameEl=rowEl.querySelector('.domain-name strong[data-renameable="1"]');
+        if(!nameEl||nameEl.querySelector('input'))return;
+        const site=representative(groups[Number(rowEl.dataset.row)]);
+        if(!canRenameNginxFile(site))return;
+        e.preventDefault();
+        window.getSelection?.()?.removeAllRanges();
+        const origLabel=nameEl.textContent;
+        const src=site.source||'';
+        const curName=src.slice(src.lastIndexOf('/')+1);
+        const isConfDir=/^\/etc\/nginx\/(conf\.d|zm-disabled)\//.test(src);
+        const input=document.createElement('input');
+        input.type='text';input.className='domain-rename-input';input.value=curName;
+        input.spellcheck=false;input.autocomplete='off';
+        input.setAttribute('aria-label',vt('Tên file mới','New filename'));
+        nameEl.replaceChildren(input);
+        input.focus();
+        const dot=curName.endsWith('.conf')?curName.length-5:curName.length;
+        input.setSelectionRange(0,dot);
+        let done=false;
+        const cancel=()=>{if(done)return;done=true;nameEl.textContent=origLabel;};
+        const commit=async()=>{
+          if(done)return;
+          const raw=input.value.trim();
+          if(!raw){input.setCustomValidity(vt('Nhập tên file mới.','Enter a new filename.'));input.reportValidity();input.focus();return;}
+          if(!/^[A-Za-z0-9._-]+$/.test(raw)||raw.startsWith('.')||raw==='.'||raw==='..'){
+            input.setCustomValidity(vt('Tên file chỉ được chứa chữ, số, dấu chấm, gạch ngang và gạch dưới.','Filename may only contain letters, numbers, dots, hyphens, and underscores.'));
+            input.reportValidity();input.focus();return;
+          }
+          const normalized=isConfDir&&!raw.endsWith('.conf')?raw+'.conf':raw;
+          const stem=(normalized.endsWith('.conf')?normalized.slice(0,-5):normalized).replace(/^zm-/,'').toLowerCase();
+          const primary=(site.primary||'').toLowerCase();
+          const needsDomainSync=Boolean(primary&&primary!=='_'&&stem.includes('.')&&stem!==primary);
+          if(normalized===curName&&!needsDomainSync){cancel();return;}
+          done=true;input.disabled=true;
+          try{await submit('rename-file',{file_id:site.file_id,revision:site.revision||'',name:normalized});}
+          catch(err){nameEl.textContent=origLabel;modal('✗ '+vt('Đổi tên file thất bại','Rename failed'),'<div class="callout error">'+escapeHTML(err.message)+'</div>',async()=>{});}
+        };
+        input.oninput=()=>input.setCustomValidity('');
+        input.onblur=()=>{if(!done)commit();};
+        input.onkeydown=ev=>{
+          if(ev.key==='Escape'){ev.preventDefault();cancel();return;}
+          if(ev.key==='Enter'){ev.preventDefault();commit();}
+        };
+      };
       return;
     }
     if(window._vpsMetricsTimer){clearInterval(window._vpsMetricsTimer);window._vpsMetricsTimer=null;}
