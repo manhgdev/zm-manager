@@ -9,3 +9,66 @@ def test_ssh_alias_cannot_start_second_host_job():
     with pytest.raises(Busy) as error:
         slots.reserve("second", set(), machine_keys(dict(machine, id="b")))
     assert error.value.job_id == "first"
+
+
+def test_runner_identity_and_recovery_are_local(tmp_path):
+    from types import SimpleNamespace
+    local = SimpleNamespace(mongo_coordination=lambda: None)
+    shared = SimpleNamespace(mongo_coordination=lambda: object())
+    before = JobSlots(directory=tmp_path)
+    after = JobSlots(directory=tmp_path)
+    job = dict(id="test", **before.identity())
+    assert before.instance == after.instance and before.session != after.session
+    assert not after.owns_recovery(shared, {"id": "legacy"})
+    assert not JobSlots().owns_recovery(shared, job)
+    assert not before.owns_recovery(local, job)
+    assert after.owns_recovery(local, job)
+
+
+def test_mac_shared_storage_is_manual_by_default(monkeypatch):
+    from types import SimpleNamespace
+    from shared.manager_core import job_slots
+    store = SimpleNamespace(mongo_coordination=lambda: object())
+    monkeypatch.delenv("ZM_MANAGER_ROLE", raising=False)
+    monkeypatch.setattr(job_slots.platform, "system", lambda: "Darwin")
+    assert not job_slots.scheduler_enabled(store)
+    monkeypatch.setattr(job_slots.platform, "system", lambda: "Linux")
+    assert job_slots.scheduler_enabled(store)
+    monkeypatch.setenv("ZM_MANAGER_ROLE", "dev")
+    assert not job_slots.scheduler_enabled(store)
+
+
+def test_two_runners_share_reservations_and_expire_dead_leases(monkeypatch):
+    from types import SimpleNamespace
+    from shared.manager_core import job_slots
+    mongo = pytest.importorskip("mongomock").MongoClient()
+    meta = mongo.db["_zm_meta"]
+    store = SimpleNamespace(workspace_id="team", mongo_coordination=lambda: meta)
+    a, b = JobSlots(), JobSlots()
+    clock = [1000]
+    monkeypatch.setattr(job_slots, "time", SimpleNamespace(time=lambda: clock[0]))
+    resource = {("host", "server")}
+    try:
+        a.reserve("first", resource, set(), "first", store)
+        b.reserve("reader", resource, set(), "reader", store)
+        b.release("reader")
+        with pytest.raises(Busy) as blocked:
+            b.reserve("second", set(), resource, "second", store)
+        assert blocked.value.job_id == "first"
+        b.reserve("other", set(), {("host", "other")}, "other", store)
+        b.release("other")
+        clock[0] += job_slots.LEASE - 1
+        a._renew()
+        clock[0] += 5
+        with pytest.raises(Busy):
+            b.reserve("second", set(), resource, "second", store)
+        clock[0] += job_slots.LEASE + 1
+        b.reserve("second", set(), resource, "second", store)
+        a.release("first")
+        with pytest.raises(Busy):
+            a.reserve("third", resource, set(), "third", store)
+        b.release("second")
+        assert meta.find_one()["leases"] == []
+    finally:
+        a.close()
+        b.close()

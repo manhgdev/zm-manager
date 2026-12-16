@@ -258,7 +258,7 @@ class _MongoBackend:
         now = time.monotonic()
         with self._cache_lock:
             cached = self._all_cache.get(kind)
-            if kind != "users" and cached and cached[0] > now:
+            if kind not in {"users", "jobs"} and cached and cached[0] > now:
                 return [dict(item) for item in cached[1]]
         docs = [self._decode_doc(d) for d in self._col(kind).find(self._ws_filter())]
         with self._cache_lock:
@@ -288,7 +288,7 @@ class _MongoBackend:
         now = time.monotonic()
         with self._cache_lock:
             cached = self._item_cache.get((kind, record_id))
-            if kind != "users" and cached and cached[0] > now:
+            if kind not in {"users", "jobs"} and cached and cached[0] > now:
                 return dict(cached[1])
         doc = self._col(kind).find_one(self._ws_filter({"_id": self._doc_id(record_id)}))
         if not doc:
@@ -561,6 +561,10 @@ class Store:
 
     def sqlite_backend(self) -> _SqliteBackend:
         return self._sqlite
+
+    def mongo_coordination(self):
+        self._ensure_fresh()
+        return self._mongo.db["_zm_meta"] if self._mongo is not None else None
 
     def _ensure_fresh(self):
         mtime = self.config_path.stat().st_mtime if self.config_path.exists() else None

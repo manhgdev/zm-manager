@@ -1802,11 +1802,50 @@ def is_manager_install(target_dir: Path) -> bool:
         return False
 
 
+def restart_marker(token):
+    if not re.fullmatch(r"[a-f0-9]{32}", token):
+        raise ValueError("ID kiểm tra khởi động không hợp lệ.")
+    return Path("/run") / ("zm-restart-" + token)
+
+
+def check_manager_restart(p):
+    import http.client
+    marker = restart_marker(p["token"])
+    if not marker.is_file():
+        return {"state": "waiting"}
+    state = marker.read_text()
+    if state == "failed":
+        return {"state": "failed"}
+    if state != "started":
+        return {"state": "waiting"}
+    conn = http.client.HTTPConnection("127.0.0.1", int(p["port"]), timeout=3)
+    try:
+        conn.request("GET", "/api/auth/status", headers={"X-MongoDB-Manager": "1"})
+        response = conn.getresponse()
+        data = json.loads(response.read(65536))
+        if response.status == 200 and isinstance(data, dict) and "authenticated" in data:
+            return {"state": "ready"}
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    finally:
+        conn.close()
+    return {"state": "waiting"}
+
+
 def deploy_runtime(p: dict) -> dict:
     run_user = validate_run_user(p.get("run_user") or p.get("login_user") or "root")
     target_dir = validate_target_dir(p.get("target_dir") or "")
     secrets = [val for val in parse_env_text(str(p.get("env_content") or "")).values() if len(val) >= 4]
-    return start_runtime(p, target_dir, run_user, secrets)
+    marker = restart_marker(p["_restart_token"]) if p.get("_restart_token") else None
+    try:
+        result = start_runtime(p, target_dir, run_user, secrets)
+    except Exception:
+        if marker:
+            marker.write_text("failed")
+        raise
+    if marker:
+        marker.write_text("started")
+    return result
 
 
 DETACHED_ACTIONS = {"deploy-runtime", "deploy-control"}
@@ -3234,6 +3273,8 @@ def execute(action: str, p: dict):
         return deploy_discover(p)
     if action == "deploy-run":
         return deploy_run(p)
+    if action == "deploy-verify-restart":
+        return check_manager_restart(p)
     if action == "deploy-runtime":
         return deploy_runtime(p)
     if action == "deploy-detach":

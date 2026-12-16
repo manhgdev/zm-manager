@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from croniter import croniter
 from pydantic import BaseModel, ConfigDict, Field
 
-from shared.manager_core.job_slots import Busy
+from shared.manager_core.job_slots import Busy, scheduler_enabled
 from shared.manager_core.workspaces import use_store
 from .operations import validate_params
 
@@ -82,6 +82,8 @@ class BackupScheduler:
                 self._tick_store(self.store, current, "default")
 
     def _tick_store(self, store, current, ws_id):
+        if not scheduler_enabled(store):
+            return
         due = sorted((s for s in store.all(KIND) if s["enabled"] and
                       datetime.fromisoformat(s["next_run"]) <= current), key=lambda s: s["next_run"])
         for schedule in due:

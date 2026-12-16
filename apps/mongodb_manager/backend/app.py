@@ -28,7 +28,7 @@ from .operations import (HOST_ACTIONS, LABELS, PROFILE_ACTIONS, READ_ACTIONS, ex
                          client, discover, host_run, mongo_error, read_documents, write_document, query, redact, snapshot, validate_params)
 from .releases import catalog
 from . import ubuntu
-from shared.manager_core.job_slots import Busy, JobSlots, machine_keys
+from shared.manager_core.job_slots import Busy, machine_keys, scheduler_enabled
 from shared.manager_core.store import Store
 from shared.manager_core.workspaces import init_app_state, current_workspace_id, use_store
 from shared.manager_core.http import Login, import_ssh_key_response, register_auth
@@ -94,19 +94,27 @@ def create_app(data_dir=None):
     @asynccontextmanager
     async def lifespan(app):
         ws_stores = init_app_state(app, data_dir, app_name="mongo")
-        rename_generated_machines(app.state.system_store)
+        if scheduler_enabled(app.state.system_store):
+            rename_generated_machines(app.state.system_store)
         app.state.pool = ThreadPoolExecutor(max_workers=8)
         app.state.stop = threading.Event()
         for ws_id, ws_store in ws_stores:
             for job in ws_store.all("jobs"):
                 if job["status"] in {"queued", "running"}:
+                    if job.get("action", "").startswith("vps_"):
+                        if hasattr(app.state, "recover_vps_job"):
+                            app.state.recover_vps_job(ws_store, ws_id, job)
+                        continue
+                    if not app.state.slots.owns_recovery(ws_store, job):
+                        continue
                     if job.get("action") in {"add_member", "join_fresh"}:
                         fail_lost_member_job(ws_store, job)
                         continue
                     if job.get("action") == "ubuntu_upgrade":
                         ctx = ws_store.get("ubuntu-jobs", job["id"])
                         try:
-                            reserve_job(ctx["plan"], job["id"])
+                            reserve_job(ctx["plan"], job["id"], ws_store)
+                            job.update(app.state.slots.identity())
                         except Busy:
                             pass
                         else:
@@ -124,6 +132,7 @@ def create_app(data_dir=None):
             scheduler.stop.set()
             scheduler.thread.join()
             app.state.pool.shutdown(wait=True)
+            app.state.slots.close()
 
     app = FastAPI(title="MongoDB Manager", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(GZipMiddleware, minimum_size=500)
@@ -305,8 +314,8 @@ def create_app(data_dir=None):
         saved = app.state.store.save_many(records)
         return {"profile": public_profile(saved[0]), "machines": [public_machine(m) for m in saved[1:]], "status": status}
 
-    def reserve_job(plan, job_id):
-        app.state.slots.reserve(job_id, *job_scope(plan), job_id=job_id)
+    def reserve_job(plan, job_id, store=None):
+        app.state.slots.reserve(job_id, *job_scope(plan), job_id=job_id, store=store)
 
     @app.exception_handler(Busy)
     async def busy_response(request, exc):
@@ -1039,6 +1048,7 @@ def create_app(data_dir=None):
         public = plan["public"]
         job = {"id": job_id, "machine_id": (plan["machine"] or {}).get("id", ""), "profile_id": (plan["profile"] or {}).get("id") or (plan["machine"] or {}).get("profile_id", ""), "action": public["action"], "label": public["label"], "target": public["target"],
                "status": "queued", "created_at": now(), "events": [], "result": None, "error": None}
+        job.update(app.state.slots.identity())
         if public["action"] in {"add_member", "join_fresh"}:
             job["endpoint"] = plan["params"].get("host") or plan["params"].get("advertise")
         records = [("jobs", job, job["id"])]
@@ -1060,8 +1070,7 @@ def create_app(data_dir=None):
                         if current["status"] in {"queued", "running"}:
                             fail_lost_member_job(store, current)
                     finally:
-                        with app.state.slots.guard:
-                            app.state.slots.active.pop(job_id, None)
+                        app.state.slots.release(job_id)
                 future.add_done_callback(reconcile)
         except Exception:
             store.update_fields("jobs", job["id"], {"status": "failed", "finished_at": now(), "error": "Không khởi chạy được tác vụ."})
@@ -1072,7 +1081,7 @@ def create_app(data_dir=None):
         public = {"action": "backup", "label": "Backup định kỳ", "target": machine["name"] + " → " + profile["name"]}
         plan = {"public": public, "params": schedule["params"], "profile": profile, "machine": machine, "workspace_id": ws_id or "default"}
         job_id = uuid4().hex
-        reserve_job(plan, job_id)
+        reserve_job(plan, job_id, ws_store)
         try:
             enqueue(plan, job_id, schedule, ws_store=ws_store, ws_id=ws_id)
         except Exception:
@@ -1149,7 +1158,7 @@ def create_app(data_dir=None):
             ctx.pop("verify_until", None)
             ctx.pop("ready_until", None)
             ctx.pop("launch_error", None)
-            job.update(status="queued", error=None)
+            job.update(status="queued", error=None, **app.state.slots.identity())
             job.pop("finished_at", None)
             store.save_many([("ubuntu-jobs", ctx, job_id), ("jobs", job, job_id)])
             app.state.pool.submit(run_job, plan, job, store.current() if hasattr(store, "current") else store, current_workspace_id())

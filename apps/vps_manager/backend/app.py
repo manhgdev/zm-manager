@@ -267,6 +267,59 @@ def account_info(machine):
 
 
 def register(app):
+    def verify_restart(store, job, machine):
+        check = job["restart_check"]
+        message = "Chưa xác minh được ZM Manager sau khi khởi động lại. Kiểm tra dịch vụ trên VPS."
+        success = False
+        while time.time() < check["deadline"]:
+            if app.state.stop.is_set():
+                return  # The same runner will continue verification after startup.
+            try:
+                state = worker(machine, "deploy-verify-restart", {
+                    "token": job["id"], "port": check["port"]}, lambda _: None)["state"]
+            except Exception:
+                state = "waiting"
+            if state == "ready":
+                message = "ZM Manager đã khởi động lại và phản hồi kiểm tra HTTP."
+                success = True
+                break
+            if state == "failed":
+                message = "Tiến trình khởi động lại ZM Manager báo lỗi."
+                break
+            app.state.stop.wait(3)
+        job.update(status="succeeded" if success else "failed", finished_at=now())
+        if not success:
+            job["error"] = message
+        job["events"].append({"time": now(), "message": message})
+        store.save("jobs", job, job["id"])
+        store.update_fields("vps-apps", check["app_id"], {"last_status": job["status"]},
+                            expected={"last_job_id": job["id"]})
+
+    def recover_vps_job(store, ws_id, job):
+        if not app.state.slots.owns_recovery(store, job):
+            return
+        if job.get("restart_check") and job["action"] == "vps_deploy-run":
+            try:
+                machine = store.get("machines", job["machine_id"])
+                app.state.slots.reserve(job["id"], set(), machine_keys(machine), job_id=job["id"], store=store)
+            except (KeyError, Busy):
+                pass
+            else:
+                def resume():
+                    try:
+                        with use_store(store, ws_id):
+                            job.update(app.state.slots.identity())
+                            store.save("jobs", job, job["id"])
+                            verify_restart(store, job, machine)
+                    finally:
+                        app.state.slots.release(job["id"])
+                app.state.pool.submit(resume)
+                return
+        job.update(status="interrupted", finished_at=now(), error="Tiến trình trên máy thực thi đã dừng. Kiểm tra VPS trước khi chạy lại.")
+        store.save("jobs", job, job["id"])
+
+    app.state.recover_vps_job = recover_vps_job
+
     def record(kind, ident):
         try:
             return app.state.store.get(kind, ident)
@@ -1557,6 +1610,7 @@ def register(app):
             created_at=now(),
             events=[],
         )
+        job.update(app.state.slots.identity())
         if action in {"install","uninstall","native-install","maintain","git-install","git-update"}:
             job["resource"] = "packages"
         if actor:
@@ -1741,7 +1795,7 @@ def register(app):
                             app_id,
                             {
                                 "last_deploy_at": now(),
-                                "last_status": "succeeded",
+                                "last_status": "running" if res.get("deferred_runtime") else "succeeded",
                                 "last_commit": res.get("commit", ""),
                                 "last_commit_message": res.get("commit_message", ""),
                                 "last_job_id": key,
@@ -1750,9 +1804,11 @@ def register(app):
                         if local_archive is not None:
                             local_archive.unlink(missing_ok=True)
                         if res.pop("deferred_runtime", False):
-                            deferred_step = ("deploy-runtime", dict(app_cfg))
+                            deferred_step = ("deploy-runtime", dict(app_cfg, _restart_token=key))
+                            job["restart_check"] = {"port": int(app_cfg.get("port") or 8765),
+                                                    "deadline": time.time() + 120, "app_id": app_id}
                             res["manager_restart"] = True
-                            emit("Hoàn tất. ZM Manager sẽ tự khởi động lại sau vài giây để áp dụng thay đổi.")
+                            emit("Đang chờ ZM Manager khởi động lại và kiểm tra HTTP…")
                         result = res
                     except Exception:
                         store.update_fields("vps-apps", app_id, {"last_status": "failed", "last_job_id": key})
@@ -1807,9 +1863,13 @@ def register(app):
                     if action in {"install","uninstall","native-install","maintain","git-install","git-update","deploy-run"}:
                         with overview_lock(ident):
                             store.delete("vps-overviews",ident)
-                    job["finished_at"] = now()
+                    schedule = deferred_step and job["status"] == "succeeded"
+                    if schedule and job.get("restart_check"):
+                        job["status"] = "running"
+                    else:
+                        job["finished_at"] = now()
                     store.save("jobs", job, key)
-                    if deferred_step and job["status"] == "succeeded":
+                    if schedule:
                         # The job is persisted first: the deferred step may restart this Manager.
                         try:
                             worker(machine, "deploy-detach", {
@@ -1819,9 +1879,14 @@ def register(app):
                                 "delay": 3,
                             }, lambda _: None)
                         except Exception as exc:
-                            job.update(status="failed", error=f"Không lên lịch được bước khởi động lại: {exc}")
+                            job.update(status="failed", finished_at=now(), error=f"Không lên lịch được bước khởi động lại: {exc}")
                             job.pop("result", None)
                             store.save("jobs", job, key)
+                            if job.get("restart_check"):
+                                store.update_fields("vps-apps", app_id, {"last_status": "failed"}, expected={"last_job_id": key})
+                        else:
+                            if job.get("restart_check"):
+                                verify_restart(store, job, machine)
                 finally:
                     app.state.slots.release(key)
 
@@ -2107,15 +2172,16 @@ def create_app(data_dir=None):
         ws_stores = init_app_state(app, data_dir, app_name="vps")
         with ThreadPoolExecutor(max_workers=16) as app_pool:
             app.state.pool = app_pool
-            for _, ws_store in ws_stores:
+            app.state.stop = threading.Event()
+            for ws_id, ws_store in ws_stores:
                 for job in ws_store.all("jobs"):
-                    if job["action"].startswith("vps_") and job["status"] in {
-                        "queued",
-                        "running",
-                    }:
-                        job.update(status="interrupted", finished_at=now())
-                        ws_store.save("jobs", job, job["id"])
-            yield
+                    if job["action"].startswith("vps_") and job["status"] in {"queued", "running"}:
+                        app.state.recover_vps_job(ws_store, ws_id, job)
+            try:
+                yield
+            finally:
+                app.state.stop.set()
+        app.state.slots.close()
 
     app = FastAPI(
         title="ZM VPS Manager", lifespan=lifespan, docs_url=None, redoc_url=None

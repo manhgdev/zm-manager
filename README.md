@@ -8,6 +8,14 @@ A unified, self-hosted web control plane combining **MongoDB Manager** (`http://
 
 ---
 
+## Development on Mac and primary VPS
+
+When both installations share a MongoDB workspace, use the VPS for production. macOS skips automatic backup dispatch for MongoDB-backed workspaces by default. Manual actions still run on the machine where you submit them and can affect real VPS resources. Set `ZM_MANAGER_ROLE=dev` to disable scheduling explicitly, or `ZM_MANAGER_ROLE=primary` to enable it. Choose one primary scheduler.
+
+Each installation keeps a unique `runner-id` in its data directory. Do not copy this file to another machine. Job history shows the hostname or `ZM_RUNNER_NAME`. Startup recovery skips other installations and older shared jobs whose owner is unknown. Shared resource reservations renew every 10 seconds and expire after 90 seconds without renewal. A lost reservation cannot stop an already running remote command. Check the target before retrying after a network outage.
+
+Update both installations while idle before using them together. Older versions can still change shared jobs on startup. Manager self-deployments wait up to 120 seconds for the detached runtime and a local Manager HTTP response. A restart resumes verification only, without redeploying.
+
 ## MongoDB member job status
 
 After startup, Manager waits up to 60 seconds for MongoDB to answer on the target endpoint and reports progress every five seconds. A failed systemd unit ends the wait early with a diagnostic from the journal. This deadline does not apply to replica synchronization. The job list and detail dialog show the endpoint and final status. If the worker exits unexpectedly, Manager marks the unfinished member job as failed without replaying it.

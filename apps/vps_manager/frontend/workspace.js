@@ -419,7 +419,7 @@ function openJobDetail(job){
   const prog=typeof computeJobProgress==='function'?computeJobProgress(job):null;
   const progHtml='<div id="live-job-progress" class="job-progress" data-job-progress="'+escapeHTML(job.id)+'"'+(prog?'':' hidden')+'>'+(prog&&typeof renderJobProgressHtml==='function'?renderJobProgressHtml(prog):'')+'</div>';
   modal(escapeHTML(job.label||'Tác vụ')+' · '+(labels[job.status]||job.status),
-    '<p><strong>'+escapeHTML(job.target||'')+'</strong> · '+escapeHTML(fmtDate(job.created_at))+'</p>'
+    '<p><strong>'+escapeHTML(job.target||'')+'</strong> · '+escapeHTML(fmtDate(job.created_at))+(job.runner_name?' · '+vt('Thực thi từ','Runner')+' · '+escapeHTML(job.runner_name):'')+'</p>'
     +progHtml
     +'<pre id="live-job-log" data-job-modal="'+escapeHTML(job.id)+'" style="max-height:280px;overflow:auto">'+escapeHTML(logs)+'</pre>'+errHtml+resHtml,
     async()=>{});
@@ -440,8 +440,8 @@ function jobsPage(view,jobs,id){
     view.innerHTML='<section class="panel"><div class="panel-head"><div><h2>'+vt('Tác vụ','Jobs')+'</h2></div></div><div class="panel-body"><p style="color:var(--muted);margin:0">'+vt('Chưa có tác vụ nào cho máy này.','No jobs recorded for this server.')+'</p></div></section>';
     return;
   }
-  const rows=jobs.map(j=>'<tr class="job-row" data-id="'+escapeHTML(j.id)+'" style="cursor:pointer"><td><strong>'+escapeHTML(j.label)+'</strong></td><td>'+escapeHTML(j.target||'—')+'</td><td>'+escapeHTML(fmtDate(j.created_at))+'</td><td><span class="badge '+(badgeCls[j.status]||'')+'">'+escapeHTML(labels[j.status]||j.status)+'</span></td><td><button type="button" class="button small job-open-btn" data-tone="info" data-id="'+escapeHTML(j.id)+'">'+vt('Chi tiết','Details')+'</button></td></tr>').join('');
-  view.innerHTML='<section class="panel"><div class="panel-head"><div><h2>'+vt('Tác vụ','Jobs')+'</h2></div></div><div class="table-wrap"><table><thead><tr><th>'+vt('TÁC VỤ','JOB')+'</th><th>'+vt('ĐÍCH','TARGET')+'</th><th>'+vt('THỜI GIAN','TIME')+'</th><th>'+vt('TRẠNG THÁI','STATUS')+'</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></section>';
+  const rows=jobs.map(j=>'<tr class="job-row" data-id="'+escapeHTML(j.id)+'" style="cursor:pointer"><td><strong>'+escapeHTML(j.label)+'</strong></td><td>'+escapeHTML(j.target||'—')+'</td><td>'+escapeHTML(j.runner_name||'—')+'</td><td>'+escapeHTML(fmtDate(j.created_at))+'</td><td><span class="badge '+(badgeCls[j.status]||'')+'">'+escapeHTML(labels[j.status]||j.status)+'</span></td><td><button type="button" class="button small job-open-btn" data-tone="info" data-id="'+escapeHTML(j.id)+'">'+vt('Chi tiết','Details')+'</button></td></tr>').join('');
+  view.innerHTML='<section class="panel"><div class="panel-head"><div><h2>'+vt('Tác vụ','Jobs')+'</h2></div></div><div class="table-wrap"><table><thead><tr><th>'+vt('TÁC VỤ','JOB')+'</th><th>'+vt('ĐÍCH','TARGET')+'</th><th>'+vt('THỰC THI TỪ','RUNNER')+'</th><th>'+vt('THỜI GIAN','TIME')+'</th><th>'+vt('TRẠNG THÁI','STATUS')+'</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></section>';
   for(const row of view.querySelectorAll('.job-row')){
     row.onclick=()=>{const j=jobs.find(x=>x.id===row.dataset.id);if(j)openDetail(j);};
   }

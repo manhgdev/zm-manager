@@ -249,7 +249,7 @@ async function trackJobBanner(jobId,{prefix='',onDone}={}){
         _forgetActiveJob(jobId);
         banner.dataset.state='ok';if(spin)spin.hidden=true;
         msg.textContent='✓ '+prefix+(j.label||vt('Hoàn tất','Done'));
-        if(j.result&&j.result.manager_restart){
+        if(j.result&&j.result.manager_restart&&!j.restart_check){
           // The Manager restarts itself a few seconds after a self-deploy; wait until it answers again.
           if(spin)spin.hidden=false;
           msg.textContent='✓ '+prefix+(j.label||vt('Hoàn tất','Done'))+' · '+vt('Manager đang khởi động lại…','Manager restarting…');

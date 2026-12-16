@@ -2405,6 +2405,8 @@ def test_self_deploy_and_control_defers_runtime_and_schedules_detach(tmp_path, m
             return {"ok": True, "deferred_control": True}
         if action == "inventory":
             return {"sites": [{"domain": "vm.zivofly.com", "primary": "vm.zivofly.com", "source": "/etc/nginx/sites-enabled/vm", "managed": True, "https": False, "port": 8765}], "php_sockets": [], "capabilities": {"http2": True}, "ssl_renewal": {}}
+        if action == "deploy-verify-restart":
+            return {"state": "ready"}
         if action == "deploy-detach":
             return {"scheduled": True, "pid": 99124}
         return {"ok": True}
@@ -2513,3 +2515,54 @@ def test_external_certificate_without_source_reuses_matching_cert(tmp_path, monk
     updated = site_conf.read_text()
     assert "listen 443 ssl;" in updated
     assert f"ssl_certificate {cert_dir}/fullchain.pem;" in updated
+
+
+def test_manager_restart_requires_runtime_marker_and_manager_http(tmp_path, monkeypatch):
+    import http.client
+    from unittest.mock import MagicMock
+    marker = tmp_path / "restart"
+    monkeypatch.setattr(deploy_worker, "restart_marker", lambda token: marker)
+    conn = MagicMock()
+    monkeypatch.setattr(http.client, "HTTPConnection", lambda *args, **kwargs: conn)
+    check = {"token": "job", "port": 8765}
+    assert deploy_worker.check_manager_restart(check)["state"] == "waiting"
+    marker.write_text("failed")
+    assert deploy_worker.check_manager_restart(check)["state"] == "failed"
+    conn.request.assert_not_called()
+    marker.write_text("started")
+    response = conn.getresponse.return_value
+    response.status = 200
+    response.read.return_value = b'{"other": true}'
+    assert deploy_worker.check_manager_restart(check)["state"] == "waiting"
+    response.read.return_value = b'{"authenticated": false}'
+    assert deploy_worker.check_manager_restart(check)["state"] == "ready"
+
+
+def test_gateway_leaves_foreign_jobs_untouched_and_resumes_only_local_check(tmp_path, monkeypatch):
+    from gateway.app import create_app as gateway_app
+    from apps.vps_manager.backend import app as module
+    from shared.manager_core.job_slots import JobSlots
+    from shared.manager_core.store import Store
+    store = Store(tmp_path)
+    old = JobSlots(directory=tmp_path)
+    for action in ("vps_deploy-run", "add_member", "ubuntu_upgrade"):
+        store.save("jobs", dict(action=action, status="running", runner_id="other", events=[]), action)
+    store.save("machines", {"mode":"local", "name":"local"}, "host")
+    store.save("vps-apps", {"last_job_id":"local-job"}, "app")
+    store.save("jobs", dict(action="vps_deploy-run", status="running", machine_id="host", events=[],
+                            restart_check={"app_id":"app", "deadline":time.time()+10, "port":8765},
+                            **old.identity()), "local-job")
+    calls = []
+    def verify(machine, action, params, emit):
+        calls.append(action)
+        return {"state":"ready"}
+    monkeypatch.setattr(module, "worker", verify)
+    with TestClient(gateway_app(tmp_path)):
+        for _ in range(100):
+            if store.get("jobs", "local-job")["status"] == "succeeded":
+                break
+            time.sleep(.01)
+        assert store.get("jobs", "local-job")["status"] == "succeeded"
+        for action in ("vps_deploy-run", "add_member", "ubuntu_upgrade"):
+            assert store.get("jobs", action)["status"] == "running"
+    assert calls == ["deploy-verify-restart"]
