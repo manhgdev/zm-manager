@@ -1015,18 +1015,22 @@ async function deployPage(view, path, rev) {
         item.runtime_mode !== 'none' ? (Number(item.port) > 0 ? `<code>:${escapeHTML(String(item.port))}</code>` : `<span>${vt('Không mở port', 'No port')}</span>`) : '',
         item.nginx_domain ? `<span>${escapeHTML(item.nginx_domain)}</span>` : '',
       ].filter(Boolean).join(' · ') || '—';
+      const netPlain = [
+        item.runtime_mode !== 'none' ? (Number(item.port) > 0 ? `:${item.port}` : vt('Không mở port', 'No port')) : '',
+        item.nginx_domain || '',
+      ].filter(Boolean).join(' · ') || '—';
       const detailText = (item.live?.detail || '').replace(/\s*·\s*Port\s*:?\d+\b/gi, '').trim();
       tr.innerHTML = `
         <td class="row-number">${idx + 1}</td>
         <td>
           <div class="deploy-app-title">
             <span class="site-tag" data-tone="info">${escapeHTML(srcLabels[item.discovery_source] || item.discovery_source || 'VPS')}</span>
-            <strong>${escapeHTML(item.name)}</strong>
+            <strong title="${escapeHTML(item.name)}">${escapeHTML(item.name)}</strong>
           </div>
-          ${detailText ? `<small class="deploy-detail-line">${escapeHTML(detailText)}</small>` : ''}
+          ${detailText ? `<small class="deploy-detail-line" title="${escapeHTML(detailText)}">${escapeHTML(detailText)}</small>` : ''}
         </td>
-        <td class="deploy-discover-dir"><code title="${escapeHTML(item.target_dir)}">${escapeHTML(item.target_dir)}</code>${item.run_user ? `<small class="deploy-detail-line">${escapeHTML(item.run_user)}</small>` : ''}</td>
-        <td>${netParts}</td>
+        <td class="deploy-discover-dir"><code title="${escapeHTML(item.target_dir)}">${escapeHTML(item.target_dir)}</code>${item.run_user ? `<small class="deploy-detail-line" title="${escapeHTML(item.run_user)}">${escapeHTML(item.run_user)}</small>` : ''}</td>
+        <td class="deploy-discover-net" title="${escapeHTML(netPlain)}">${netParts}</td>
         <td><span class="site-tag" data-tone="${badge.tone}">${escapeHTML(badge.label)}</span></td>
         <td>
           <div class="deploy-app-actions button-row">
