@@ -1,9 +1,32 @@
 // All VPS API calls in preview mode terminate here, including unsupported operations.
-let sampleCatalog;
+let sampleCatalog, demoExpenses;
+const demoServers=[
+  {id:'demo',name:'Ubuntu VPS · Demo',mode:'ssh',host:'203.0.113.10',port:22,user:'root',ssh_auth:'password',has_ssh_password:true,mongo_endpoint:'203.0.113.10:27017'},
+  {id:'demo-oracle',name:'Oracle A1 · Demo',mode:'ssh',host:'203.0.113.20',port:22,user:'ubuntu',ssh_auth:'key',os:'Ubuntu 24.04 LTS'}
+];
+function demoOracleReport(){
+  const now=new Date(),elapsed=now.getUTCDate();
+  return {detected_plan:'paid',month:now.toISOString().slice(0,7),
+    cpu:47*elapsed,ram:282*elapsed,services:{USD:{Compute:0,'Block Storage':1.25,'Virtual Cloud Network':0,Telemetry:0}},errors:[]};
+}
 const demoClearedLogs=new Set();
 async function previewVps(path,data,method='GET'){
-  const machine='vps/machines/demo';
+  const oracle=/^vps\/machines\/demo-oracle(?:[/?]|$)/.test(path);
+  const machine=oracle?'vps/machines/demo-oracle':'vps/machines/demo';
   const route=path.split('?')[0];
+  if(route==='vps/oci/accounts/demo-oracle/expenses'&&method==='PUT')return demoExpenses=data;
+  if(route===machine+'/oci-cost'){
+    if(!oracle)return {linked:false};
+    const sample=demoOracleReport();
+    const cacheKey='demo-oci-loaded-at';
+    if(method==='POST')sessionStorage.setItem(cacheKey,new Date().toISOString());
+    const stamp=sessionStorage.getItem(cacheKey);
+    if(stamp?.startsWith(sample.month))sample.loaded_at=stamp;
+    if(method==='POST')return sample;
+    demoExpenses??={plan:'unknown',rate:26300,cpu:3000,ram:18000,items:[{name:'Backup',amount:24,currency:'USD',months:12,
+      due:new Date(Date.now()+8*86400000).toISOString().slice(0,10)}]};
+    return {linked:true,key:'demo-oracle',account:'Oracle A1 · Demo',settings:demoExpenses,sample:sample.loaded_at?sample:null};
+  }
   const domain='web.example.test';
   const source='/etc/nginx/sites-available/'+domain;
   const site={domain,primary:domain,source,file_id:'web',kind:'proxy',target:'127.0.0.1:3000',listeners:['443'],https:true,enabled:true,managed:false,expires:64,renewal_names:[domain]};
@@ -25,23 +48,31 @@ async function previewVps(path,data,method='GET'){
         dependencies:{},
         hidden:[]
       };
-      case 'vps/machines':return [{id:'demo',name:'Ubuntu VPS · Demo'}];
+      case 'vps/machines':return demoServers.map(({id,name})=>({id,name}));
       case machine:{
         sampleCatalog ||= await previewVps('vps/catalog');
         const catalogMap=sampleCatalog?.catalog||{git:{name:'Git'},nginx:{name:'Nginx'},curl:{name:'cURL'},'docker-engine':{name:'Docker'},'docker-compose':{name:'Docker Compose'}};
-        return {catalog:catalogMap,kits:sampleCatalog?.kits||[],bundles:sampleCatalog?.bundles||[],host:'web-demo',os:'Ubuntu 24.04 LTS',arch:'amd64',cpu:4,memory:'8 GiB',disk_total:80*2**30,disk_used:32*2**30,memory_total:8*2**30,memory_available:5*2**30,load_average:[0.38,0.46,0.42],kernel:'6.8.0-generic',uptime_seconds:896400,disk_free:48*2**30,nginx:'active',manager:'apt',
+        return {catalog:catalogMap,kits:sampleCatalog?.kits||[],bundles:sampleCatalog?.bundles||[],host:oracle?'oracle-a1-demo':'web-demo',os:'Ubuntu 24.04 LTS',arch:oracle?'aarch64':'amd64',cpu:oracle?2:4,memory:oracle?'12 GiB':'8 GiB',disk_total:80*2**30,disk_used:32*2**30,memory_total:(oracle?12:8)*2**30,memory_available:5*2**30,load_average:[0.38,0.46,0.42],kernel:'6.8.0-generic',uptime_seconds:896400,disk_free:48*2**30,nginx:'active',manager:'apt',
         top_processes:[{pid:1220,user:'root',name:'node',cmd:'node /home/api_express/src/index.js',cpu:3.4,mem:1.8,rss:148*1048576,time:'02:40.66'},{pid:842,user:'mongodb',name:'mongod',cmd:'/usr/bin/mongod --config /etc/mongod.conf',cpu:1.9,mem:4.2,rss:340*1048576,time:'01:12.30'},{pid:510,user:'www-data',name:'nginx',cmd:'nginx: worker process',cpu:0.4,mem:0.3,rss:24*1048576,time:'00:05.12'},{pid:1089,user:'root',name:'PM2',cmd:'PM2 v7.1.2: God Daemon (/root/.pm2)',cpu:0.2,mem:1.1,rss:88*1048576,time:'00:09.67'}],
         packages:{...Object.fromEntries(Object.keys(catalogMap).map(id=>[id,''])),git:'2.43.0',nginx:'1.24.0',curl:'8.5.0','docker-engine':'Docker 28 (demo)','docker-service':'active','docker-compose':'2.40 (demo)'}};}
       case machine+'/git/status':return {git:'git version 2.43',ssh:'OpenSSH 9.6',username:'Demo',email:'demo@example.test',keys:[],aliases:{}};
       case machine+'/docker/status':return {engine:true,active:true,compose:'2.40 (demo)',containers:[{ID:'a'.repeat(64),Names:'web-demo',State:'running',Status:'Up · demo',Image:'nginx:alpine',Ports:'127.0.0.1:8080 → 80'}]};
       case machine+'/firewall':return {ufw:{installed:true,active:true,error:'',rules:[]},ssh_ports:[22],listening:[],oracle:{detected:true,region:'ap-singapore-1',shape:'VM.Standard.A1.Flex',instance_id:'ocid1.instance.oc1..demo'},accounts:[{id:'demo',name:'Demo',auth:'api_key',region:'ap-singapore-1'}],link:{account_id:'demo',account:'Demo',region:''},oci_error:'',
-        oci:{instance:{id:'ocid1.instance.oc1..demo',name:'web-demo',state:'RUNNING'},vnics:[{id:'ocid1.vnic.oc1..demo',private_ip:'10.0.0.12',public_ip:'203.0.113.10',vcn:{name:'vcn-demo',cidr:'10.0.0.0/16'},subnet:{name:'public',cidr:'10.0.0.0/24'},security_lists:[{id:'sl',name:'Default',rules:[]}],nsgs:[]}]},
+        oci:{instance:{id:'ocid1.instance.oc1..demo',name:oracle?'oracle-a1-demo':'web-demo',state:'RUNNING'},vnics:[{id:'ocid1.vnic.oc1..demo',private_ip:'10.0.0.12',public_ip:oracle?'203.0.113.20':'203.0.113.10',vcn:{name:'vcn-demo',cidr:'10.0.0.0/16'},subnet:{name:'public',cidr:'10.0.0.0/24'},security_lists:[{id:'sl',name:'Default',rules:[]}],nsgs:[]}]},
         rows:[{proto:'tcp',min:22,max:22,listening:[{port:22,process:'sshd',local_only:false}],internal:true,external:'open',ufw:'open',oci:'open',warnings:[]},{proto:'tcp',min:80,max:80,listening:[{port:80,process:'nginx',local_only:false}],internal:true,external:'closed',ufw:'open',oci:'closed',warnings:['oci_blocked']},{proto:'tcp',min:443,max:443,listening:[{port:443,process:'nginx',local_only:false}],internal:true,external:'open',ufw:'open',oci:'open',warnings:[]}]};
-      case 'vps/servers':return [{id:'demo',name:'Ubuntu VPS · Demo',mode:'ssh',host:'203.0.113.10',port:22,user:'root',ssh_auth:'password',has_ssh_password:true,mongo_endpoint:'203.0.113.10:27017'}];
+      case 'vps/servers':return demoServers.map(server=>({...server}));
       case machine+'/docker/logs':return {text:'web-demo · GET / 200'};
       case machine+'/docker/plan':return {project:'web-demo',services:[{name:'web',image:'nginx:alpine'}],revision:'demo'};
+      case machine+'/traffic':{
+        const key='demo-traffic:'+machine;
+        const saved=sessionStorage.getItem(key);
+        if(saved&&!path.includes('reload=true'))return JSON.parse(saved);
+        const snapshot={...demoTraffic(oracle),checked:new Date().toISOString()};
+        sessionStorage.setItem(key,JSON.stringify(snapshot));
+        return snapshot;
+      }
       case machine+'/metrics':{
-        return {cpu:4,disk_free:82*2**30,disk_total:120*2**30,disk_used:38*2**30,memory_total:8*2**30,memory_available:3.9*2**30,uptime_seconds:984200,load_average:[0.28,0.25,0.18],top_processes:[{pid:1220,user:'root',name:'node',cmd:'node /home/api_express/src/index.js',cpu:3.4,mem:1.8,rss:148*1048576,time:'02:40.66'},{pid:842,user:'mongodb',name:'mongod',cmd:'/usr/bin/mongod --config /etc/mongod.conf',cpu:1.9,mem:4.2,rss:340*1048576,time:'01:12.30'},{pid:510,user:'www-data',name:'nginx',cmd:'nginx: worker process',cpu:0.4,mem:0.3,rss:24*1048576,time:'00:05.12'},{pid:1089,user:'root',name:'PM2',cmd:'PM2 v7.1.2: God Daemon (/root/.pm2)',cpu:0.2,mem:1.1,rss:88*1048576,time:'00:09.67'}]};
+        return {cpu:oracle?2:4,disk_free:82*2**30,disk_total:120*2**30,disk_used:38*2**30,memory_total:(oracle?12:8)*2**30,memory_available:3.9*2**30,uptime_seconds:984200,load_average:[0.28,0.25,0.18],top_processes:[{pid:1220,user:'root',name:'node',cmd:'node /home/api_express/src/index.js',cpu:3.4,mem:1.8,rss:148*1048576,time:'02:40.66'},{pid:842,user:'mongodb',name:'mongod',cmd:'/usr/bin/mongod --config /etc/mongod.conf',cpu:1.9,mem:4.2,rss:340*1048576,time:'01:12.30'},{pid:510,user:'www-data',name:'nginx',cmd:'nginx: worker process',cpu:0.4,mem:0.3,rss:24*1048576,time:'00:05.12'},{pid:1089,user:'root',name:'PM2',cmd:'PM2 v7.1.2: God Daemon (/root/.pm2)',cpu:0.2,mem:1.1,rss:88*1048576,time:'00:09.67'}]};
       }
       case machine+'/packages':{
         const params=new URL(path,location.origin).searchParams;
@@ -165,4 +196,26 @@ async function previewVps(path,data,method='GET'){
     }
   }
   throw new Error(vpsEnglish?'Preview mode uses sample data. Switch to live data to run this action.':'Đang xem dữ liệu minh họa. Chuyển sang dữ liệu thật để thực hiện thao tác.');
+}
+
+function demoTraffic(oracle){
+  const now=new Date();
+  now.setUTCMinutes(Math.floor(now.getUTCMinutes()/5)*5,0,0);
+  const current={},series={};
+  const tx=oracle?1240e9:72e9;
+  for(const [unit,size,factor] of [['fiveminute',16,1/8640],['hour',16,1/720],['day',10,1/30],['month',7,1],['year',4,8]]){
+    series[unit]=Array.from({length:unit==='year'?3:12},(_,i)=>{
+      const d=new Date(now);
+      if(unit==='year')d.setUTCFullYear(d.getUTCFullYear()-i);
+      else if(unit==='month')d.setUTCMonth(d.getUTCMonth()-i,1);
+      else if(unit==='day')d.setUTCDate(d.getUTCDate()-i);
+      else if(unit==='hour')d.setUTCHours(d.getUTCHours()-i,0);
+      else d.setUTCMinutes(d.getUTCMinutes()-5*i);
+      const period=d.toISOString().slice(0,size).replace('T',' ');
+      return {period,rx:186.4e9*factor*(1+i%4/10),tx:tx*factor*(1-i%5/10)};
+    });
+    current[unit]=series[unit][0].period;
+  }
+  series.total=[{period:'total',rx:186.4e9*26.4,tx:tx*21.6}];
+  return {state:'ok',current,interfaces:[{name:oracle?'ens3':'eth0',series}],sampleLimit:oracle?10000:1000};
 }

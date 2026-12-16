@@ -1840,7 +1840,89 @@ def service_control(unit, operation):
     return {"unit": unit, "operation": operation}
 
 
+def gpu_metrics(pci_root=Path("/sys/bus/pci/devices")):
+    """Read available GPU counters without installing drivers or querying cloud metadata."""
+    cards = []
+    if shutil.which("nvidia-smi"):
+        try:
+            output = subprocess.check_output([
+                "nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total",
+                "--format=csv,noheader,nounits"
+            ], text=True, timeout=2, stderr=subprocess.DEVNULL)
+            for line in output.splitlines():
+                parts = [v.strip() for v in line.rsplit(",", 3)]
+                if len(parts) != 4 or not parts[0]:
+                    continue
+                name, busy, used, total = parts
+                cards.append(dict(name=name[:120], busy=int(busy) if busy.isdecimal() else None,
+                                  used=int(used)*2**20 if used.isdecimal() else None,
+                                  total=int(total)*2**20 if total.isdecimal() else None))
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+    has_nvidia = bool(cards)
+
+    def read(path):
+        try:
+            return path.read_text().strip()
+        except (OSError, UnicodeError):
+            return ""
+
+    def counter(path):
+        value = read(path)
+        return int(value) if value.isdecimal() else None
+
+    vendors = {"0x1002": "AMD", "0x8086": "Intel", "0x10de": "NVIDIA"}
+    for device in sorted(pci_root.glob("*")):
+        if not read(device / "class").startswith(("0x0300", "0x0302", "0x0380")):
+            continue
+        vendor = vendors.get(read(device / "vendor"))
+        if not vendor or (vendor == "NVIDIA" and has_nvidia):
+            continue
+        model = read(device / "product_name") or read(device / "device")
+        cards.append(dict(name=f"{vendor} {model}".strip(), busy=counter(device / "gpu_busy_percent"),
+                          used=counter(device / "mem_info_vram_used"), total=counter(device / "mem_info_vram_total")))
+    return cards
+
+
+def traffic_history():
+    if not shutil.which("vnstat"):
+        return {"state": "missing"}
+    try:
+        raw = subprocess.check_output(["vnstat", "--json"], timeout=4, stderr=subprocess.DEVNULL)
+        data = json.loads(raw)
+        if str(data.get("jsonversion")) != "2":
+            return {"state": "unsupported"}
+        now = time.localtime()
+        current = {unit: time.strftime(fmt, now) for unit, fmt in (
+            ("hour", "%Y-%m-%d %H:00"), ("day", "%Y-%m-%d"),
+            ("month", "%Y-%m"), ("year", "%Y"))}
+        current["fiveminute"] = time.strftime("%Y-%m-%d %H:", now) + "%02d" % (now.tm_min // 5 * 5)
+        rows = []
+        for nic in data["interfaces"]:
+            traffic = nic["traffic"]
+            series = {}
+            for unit in current:
+                points = []
+                for entry in traffic.get(unit) or []:
+                    date = entry["date"]
+                    stamp = f"{date['year']:04d}-{date.get('month', 1):02d}-{date.get('day', 1):02d}"
+                    if unit in ("hour", "fiveminute"):
+                        clock = entry["time"]
+                        stamp += f" {clock['hour']:02d}:{clock.get('minute', 0):02d}"
+                    points.append(dict(period=stamp[:len(current[unit])], rx=int(entry["rx"]), tx=int(entry["tx"])))
+                series[unit] = sorted(points, key=lambda point: point["period"], reverse=True)
+            total = traffic.get("total")
+            series["total"] = [dict(period="total", rx=int(total["rx"]), tx=int(total["tx"]))] if total else []
+            if any(series.values()):
+                rows.append(dict(name=nic["name"], series=series))
+        return {"state": "ok" if rows else "empty", "current": current, "interfaces": rows}
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
+        return {"state": "error"}
+
+
 def execute(action, p):
+    if action == "traffic":
+        return traffic_history()
     apt = shutil.which("apt-get")
     dnf = shutil.which("dnf")
     packages = p["catalog"]
@@ -1929,6 +2011,7 @@ def execute(action, p):
                         break
         return {
             "cpu": os.cpu_count(),
+            "gpus": gpu_metrics(),
             "disk_free": disk.free,
             "disk_total": disk.total,
             "disk_used": disk.used,

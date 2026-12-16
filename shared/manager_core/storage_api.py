@@ -164,12 +164,12 @@ def register_storage_routes(app):
         else:
             if body.auto_sync and store._backend_name == "mongodb":
                 try:
-                    mb = store.get_mongo_backend("", body.database)
+                    mb = store.get_mongo_backend()
                     try:
                         migrate_store(mb, store.sqlite_backend())
                     finally:
                         mb.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    raise HTTPException(422, "Đồng bộ sang SQLite thất bại. Vẫn dùng MongoDB.") from exc
             store.save_storage_config("sqlite", "", body.database, scope=body.scope)
         return get_storage_config(request)

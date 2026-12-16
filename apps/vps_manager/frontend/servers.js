@@ -11,7 +11,7 @@ function getServersScroller(){
 async function serversPage(view,path,rev){
   const byHost=(a,b)=>String(a.name||a.host||'').localeCompare(String(b.name||b.host||''),undefined,{numeric:true,sensitivity:'base'});
   const [rawList,clusters]=await Promise.all([api('vps/servers'),api('vps/clusters').catch(()=>[])]);
-  const list=rawList.sort((a,b)=>(Number(Boolean(a.profile_id))-Number(Boolean(b.profile_id)))||byHost(a,b));
+  const list=previewMode?rawList:rawList.sort((a,b)=>(Number(Boolean(a.profile_id))-Number(Boolean(b.profile_id)))||byHost(a,b));
   const clusterNames=new Map((clusters||[]).map(c=>[c.id,c.name]));
   if(rev!==revision)return;
   const svgIcon=d=>'<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+d+'"/></svg>';

@@ -7,12 +7,12 @@ import posixpath
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 from typing import Literal
 from .hostname_worker import valid_hostname
-from . import db_service, deploy_service, deploy_transfer, deploy_worker, firewall_service, oci_firewall, sftp_service, stack_transfer
+from . import db_service, deploy_service, deploy_transfer, deploy_worker, firewall_service, oci_cost, oci_firewall, sftp_service, stack_transfer
 from .terminal import run_terminal_session
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
@@ -185,6 +185,22 @@ class OciAccount(BaseModel):
     fingerprint: str = Field(default="", max_length=128)
     private_key: SecretStr = Field(default=SecretStr(""), max_length=16384)
     passphrase: SecretStr = Field(default=SecretStr(""), max_length=1024)
+
+
+class RecurringExpense(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    amount: float = Field(gt=0, le=1e15)
+    currency: Literal["USD", "VND"]
+    months: int = Field(ge=1, le=120)
+    due: date
+
+
+class CostSettings(BaseModel):
+    plan: Literal["unknown", "free", "paid", "custom"] = "unknown"
+    rate: float = Field(default=26300, gt=0, le=1e7)
+    cpu: int = Field(default=1500, gt=0, le=10000000)
+    ram: int = Field(default=9000, gt=0, le=100000000)
+    items: list[RecurringExpense] = Field(default_factory=list, max_length=100)
 
 
 class OciLink(BaseModel):
@@ -457,6 +473,7 @@ def register(app):
             raise HTTPException(422, "Máy này thuộc một cụm MongoDB. Xóa trong MongoDB Manager để kiểm tra dịch vụ trước.")
         app.state.store.delete("machines", ident)
         app.state.store.delete("vps-overviews", ident)
+        app.state.store.delete("vps-traffic", ident)
         app.state.store.delete("oci-links", ident)
         return {"ok": True}
 
@@ -702,6 +719,68 @@ def register(app):
                 raise HTTPException(422, str(exc)) from None
         return queue_job(ident, "firewall", body, machine)
 
+    def cost_settings(key):
+        try:
+            stored = app.state.store.get("oci-cost-settings", key)
+            if "plan" not in stored and (stored.get("cpu"), stored.get("ram")) != (1500, 9000):
+                stored["plan"] = "custom"
+            settings = CostSettings.model_validate(stored)
+        except KeyError:
+            settings = CostSettings()
+        return settings
+
+    def cached_cost(key):
+        try:
+            report = app.state.store.get("oci-cost-reports", key)["report"]
+        except KeyError:
+            return None
+        return report if report["month"] == now()[:7] else None
+
+    @app.get("/api/vps/machines/{ident}/oci-cost")
+    def machine_cost(ident: str):
+        record("machines", ident)
+        link, account = firewall_service.link_for(app.state.store, ident)
+        if not account:
+            return {"linked": False}
+        key = link["account_id"]
+        settings = cost_settings(key)
+        return dict(linked=True, account=account["name"], key=key, settings=settings, report=cached_cost(key))
+
+    @app.post("/api/vps/machines/{ident}/oci-cost")
+    def fetch_cost(ident: str, account_id: str, initial: bool = False):
+        with overview_lock(("oci-cost", account_id)):
+            return load_cost(ident, account_id, initial)
+
+    def load_cost(ident, account_id, initial):
+        record("machines", ident)
+        link, account = firewall_service.link_for(app.state.store, ident)
+        if not account or link["account_id"] != account_id:
+            raise HTTPException(409, "Liên kết OCI đã thay đổi.")
+        previous = cached_cost(account_id)
+        if initial and previous:
+            return previous
+        if not oci_cost.allow_request(account_id):
+            raise HTTPException(429, "Vui lòng chờ 60 giây giữa hai lần tải chi phí OCI.")
+        auto_plan = cost_settings(account_id).plan == "unknown"
+        report = oci_cost.summary(account)
+        if auto_plan and not report["errors"]:
+            report["detected_plan"] = oci_cost.detect_plan(account)
+        if firewall_service.link_for(app.state.store, ident) != (link, account):
+            raise HTTPException(409, "Liên kết OCI đã thay đổi.")
+        if previous and previous.get("loaded_at") and (report["errors"] or not report["services"] and previous["services"]):
+            return dict(previous, refresh_failed=True, errors=report["errors"])
+        # Remember empty or failed initial attempts too, so reloads never loop against OCI.
+        if not report["errors"] or report["services"] or report["cpu"] is not None or report["ram"] is not None:
+            report["loaded_at"] = now()
+        app.state.store.save("oci-cost-reports", {"report": report}, account_id)
+        return report
+
+    @app.put("/api/vps/oci/accounts/{ident}/expenses")
+    def save_expenses(ident: str, body: CostSettings):
+        record("oci-accounts", ident)
+        app.state.store.save("oci-cost-settings", body.model_dump(mode="json"), ident)
+        return body
+
     @app.put("/api/vps/machines/{ident}/oci-link")
     def oci_link(ident: str, body: OciLink):
         record("machines", ident)
@@ -746,7 +825,9 @@ def register(app):
 
     @app.put("/api/vps/oci/accounts/{ident}")
     def oci_edit(ident: str, body: OciAccount):
-        return save_oci(body, ident)
+        saved = save_oci(body, ident)
+        app.state.store.delete("oci-cost-reports", ident)
+        return saved
 
     @app.delete("/api/vps/oci/accounts/{ident}")
     def oci_delete(ident: str):
@@ -757,6 +838,8 @@ def register(app):
                     app.state.store.delete("oci-links", machine["id"])
             except KeyError:
                 pass
+        app.state.store.delete("oci-cost-reports", ident)
+        app.state.store.delete("oci-cost-settings", ident)
         app.state.store.delete("oci-accounts", ident)
         return {"ok": True}
 
@@ -794,6 +877,29 @@ def register(app):
             return worker(record("machines", ident), "nginx-test", {}, lambda _: None)
         except (RuntimeError, OSError) as exc:
             raise HTTPException(422, str(exc)) from None
+
+    @app.get("/api/vps/machines/{ident}/traffic")
+    def machine_traffic(ident: str, reload: bool = False):
+        store = app.state.store
+        with overview_lock(("traffic", ident)):
+            machine = record("machines", ident)
+            target = [machine.get(k) for k in ("mode", "host", "port", "user", "identity")]
+            try:
+                snapshot = store.get("vps-traffic", ident)
+                cached = snapshot["data"] if snapshot["target"] == target else None
+            except KeyError:
+                cached = None
+            if cached and not reload:
+                return cached
+            try:
+                data = worker(machine, "traffic", {}, lambda _: None)
+            except (RuntimeError, ValueError, OSError):
+                data = {"state": "error"}
+            if cached and cached["state"] == "ok" and data["state"] != "ok":
+                return dict(cached, refresh_failed=True)
+            data = dict(data, checked=now())
+            store.save("vps-traffic", dict(target=target, data=data), ident)
+            return data
 
     @app.get("/api/vps/machines/{ident}/metrics")
     def machine_metrics(ident: str):

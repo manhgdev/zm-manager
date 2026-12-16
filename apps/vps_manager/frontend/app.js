@@ -31,7 +31,7 @@ async function api(path,data,method){
     if(path.startsWith('vps/'))return previewVps(path,data,verb);
   }
   const base=path.split('?')[0],refresh=path.includes('refresh=true');
-  const cacheable=verb==='GET'&&path.startsWith('vps/')&&!refresh&&!path.startsWith('vps/jobs/')&&!path.startsWith('vps/sftp/')&&!path.includes('/sftp/')&&!path.includes('/deploy/inspect')&&!path.includes('/deploy/discover')&&!path.endsWith('/metrics')&&path!=='vps/machines'&&path!=='vps/servers';
+  const cacheable=!base.endsWith('/traffic')&&!base.endsWith('/oci-cost')&&verb==='GET'&&path.startsWith('vps/')&&!refresh&&!path.startsWith('vps/jobs/')&&!path.startsWith('vps/sftp/')&&!path.includes('/sftp/')&&!path.includes('/deploy/inspect')&&!path.includes('/deploy/discover')&&!path.endsWith('/metrics')&&path!=='vps/machines'&&path!=='vps/servers';
   if(cacheable&&vpsGetCache.has(path))return vpsGetCache.get(path);
   const lsEntry=cacheable?window.zmUiCache?.getEntry('vps:'+path):null;
   const wsHeaders=window.zmWorkspaceHelper?window.zmWorkspaceHelper.headers():{};
@@ -579,6 +579,7 @@ async function goVpsBack(){
 function viewSectionFromDom(){return $('#view')?.closest('main')?.dataset.section||'overview';}
 if($('#page-back'))$('#page-back').onclick=()=>{goVpsBack();};
 async function render(){
+  stopOverview();
   const rev=++revision,view=$('#view'),hashBase=location.hash.slice(1).split('?')[0],savedTab=localStorage.getItem('vps-active-tab');
   const section=Object.hasOwn(titles,hashBase)?hashBase:(Object.hasOwn(titles,savedTab)?savedTab:'overview');
   if(!hashBase&&section!=='overview')history.replaceState(null,'','#'+section);
@@ -1145,7 +1146,7 @@ async function render(){
       const fresh=await api(path);
       localStorage.setItem(snapKey,JSON.stringify(fresh));
       if(rev!==revision)return;
-      if(info&&JSON.stringify(info)===JSON.stringify(fresh))return;
+      if(section!=='overview'&&info&&JSON.stringify(info)===JSON.stringify(fresh))return;
       info=fresh;
     }catch(err){
       if(section!=='software')throw err;
@@ -1195,7 +1196,7 @@ async function render(){
 $('#view').onclick=e=>{if(e.target.closest('[data-job]')){selectedJob=e.target.closest('[data-job]').dataset.job;sessionStorage.setItem('vps-selected-job',selectedJob);location.hash='jobs';render();}};
 async function loadHosts(id){
  const applyHosts=list=>{
-  const hosts=list.slice().sort((a,b)=>String(a.name||a.host||'').localeCompare(String(b.name||b.host||''),undefined,{numeric:true,sensitivity:'base'}));
+  const hosts=previewMode?list.slice():list.slice().sort((a,b)=>String(a.name||a.host||'').localeCompare(String(b.name||b.host||''),undefined,{numeric:true,sensitivity:'base'}));
   window.vpsHostsById=new Map(hosts.map(m=>[m.id,m]));
   $('#hosts').replaceChildren(...hosts.map(m=>new Option(m.name,m.id)));
   const savedId=id||localStorage.getItem('vps-selected-machine');

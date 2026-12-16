@@ -40,15 +40,33 @@ def main():
         if not re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', args.username):
             parser.error('Username chỉ gồm chữ, số, dấu chấm, gạch ngang hoặc gạch dưới.')
         path = directory / 'admin.json'
-        if path.exists() and not args.replace:
+        store = Store(directory, app_name='mongo')
+        users = store.all('users')
+        existing = next((u for u in users if u.get('workspace_id') == 'default' and u.get('role') == 'admin'), None)
+        if (path.exists() or existing) and not args.replace:
             parser.error('Tài khoản đã tồn tại. Dùng --replace khi chủ động đặt lại.')
         password = getpass.getpass('Mật khẩu quản trị: ')
         if len(password) < 6 or len(password) > 1000:
             parser.error('Mật khẩu cần từ 6 đến 1000 ký tự.')
         if getpass.getpass('Nhập lại mật khẩu: ') != password:
             parser.error('Hai lần nhập chưa khớp.')
-        private_json(path, {'username': args.username, 'password_hash': password_hash(password)})
-        Auth(Store(directory, app_name='mongo'))
+        if any(u['username'].lower() == args.username.lower() and u != existing for u in users):
+            parser.error('Tên đăng nhập đã được sử dụng.')
+        if existing:
+            # Explicit local reset, never inferred from a changed admin.json file.
+            updated = store.update_fields('users', existing['id'], {
+                'username': args.username, 'username_key': args.username.lower(),
+                'password_hash': password_hash(password), 'recovery_hash': '',
+                'email_reset_hash': '', 'email_reset_expires': 0, 'active': True,
+            })
+            if not updated:
+                parser.error('Không cập nhật được tài khoản quản trị.')
+            Auth(store)._sync_admin_json(updated)
+        elif users:
+            Auth(store).create_user(args.username, password, role='admin', workspace_id='default')
+        else:
+            private_json(path, {'username': args.username, 'password_hash': password_hash(password)})
+            Auth(store)
         print('Đã tạo tài khoản quản trị. Khởi động lại ứng dụng để áp dụng.')
     else:
         origin = '' if args.url == 'local' else public_origin(args.url)

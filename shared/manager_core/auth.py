@@ -121,41 +121,23 @@ class Auth:
 
     def _sync_legacy_admin(self):
         path = self.store.directory / 'admin.json'
-        if not path.exists():
+        # A local bootstrap file can be older than a shared or migrated database.
+        if not path.exists() or self.store.all('users'):
             return
         raw = path.read_bytes()
-        digest = hashlib.sha256(raw).hexdigest()
         legacy = json.loads(raw)
-        users = self.store.all('users')
-        default_admin = next((u for u in users if u.get('workspace_id') == 'default' and u.get('role') == 'admin'), None)
-        if default_admin is None and not users:
-            uid = uuid4().hex
-            self.store.save('users', {
-                'username': legacy['username'],
-                'username_key': legacy['username'].strip().lower(),
-                'password_hash': legacy['password_hash'],
-                'recovery_hash': legacy.get('recovery_hash', ''),
-                'role': 'admin',
-                'active': True,
-                'workspace_id': 'default',
-                'created_at': _now_iso(),
-                'created_by': 'system',
-                'legacy_digest': digest,
-            }, uid)
-        elif default_admin is not None and not default_admin.get('password_hash') and legacy.get('password_hash'):
-            default_admin['password_hash'] = legacy['password_hash']
-            if not default_admin.get('recovery_hash') and legacy.get('recovery_hash'):
-                default_admin['recovery_hash'] = legacy['recovery_hash']
-            self.store.save('users', default_admin, default_admin['id'])
-        elif default_admin is not None and default_admin.get('legacy_digest') != digest:
-            self.store.update_fields('users', default_admin['id'], {
-                'username': legacy['username'],
-                'username_key': legacy['username'].strip().lower(),
-                'password_hash': legacy['password_hash'],
-                'recovery_hash': legacy.get('recovery_hash', ''),
-                'active': True,
-                'legacy_digest': digest,
-            })
+        self.store.save('users', {
+            'username': legacy['username'],
+            'username_key': legacy['username'].strip().lower(),
+            'password_hash': legacy['password_hash'],
+            'recovery_hash': legacy.get('recovery_hash', ''),
+            'role': 'admin',
+            'active': True,
+            'workspace_id': 'default',
+            'created_at': _now_iso(),
+            'created_by': 'system',
+            'legacy_digest': hashlib.sha256(raw).hexdigest(),
+        }, uuid4().hex)
 
     def _prune_sessions(self):
         now = time.time()
@@ -451,6 +433,8 @@ class Auth:
             user['email_reset_hash'] = ''
             user['email_reset_expires'] = 0
             self.store.save('users', user, user['id'])
+            if user.get('workspace_id') == 'default' and user.get('role') == 'admin':
+                self._sync_admin_json(user)
             self._prune_sessions()
             return self._issue_session(user, now, persistent=persistent)
 

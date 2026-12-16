@@ -64,10 +64,15 @@ def test_expired_and_rotated_sessions(directory):
         assert api.get('/api/state').status_code == 401
         login(api)
         cookie = api.cookies.get('mongo_manager_session')
-    private_json(directory / 'admin.json', {'username': 'testadmin', 'password_hash': password_hash('another-password')})
+        user = api.app.state.auth.admin
+        api.app.state.auth.update_own_account(user['id'], 'testadmin', 'another-password', 'test-only-password')
+    # A second installation still has the old bootstrap file.
+    private_json(directory / 'admin.json', {'username': 'testadmin', 'password_hash': password_hash('test-only-password')})
     with client_for(directory) as api:
         api.cookies.set('mongo_manager_session', cookie, domain='127.0.0.1', path='/')
         assert api.get('/api/state').status_code == 401
+        assert api.post('/api/auth/login', json={'username':'testadmin','password':'test-only-password'}).status_code == 401
+        assert api.post('/api/auth/login', json={'username':'testadmin','password':'another-password'}).status_code == 200
 
 
 def test_public_domain_https_origin_secure_cookie(directory):
@@ -304,3 +309,17 @@ def test_privacy_policy_public_route(tmp_path):
         assert res.status_code == 200
         assert 'Chính sách bảo mật' in res.text
         assert 'Privacy Policy' in res.text
+
+
+def test_explicit_admin_reset_updates_database(directory, monkeypatch):
+    import sys
+    from apps.mongodb_manager.backend import manage
+    with client_for(directory) as api:
+        login(api)
+    monkeypatch.setattr(sys, 'argv', ['manage', '--data-dir', str(directory), 'create-admin',
+                                      '--username', 'renamed', '--replace'])
+    monkeypatch.setattr(manage.getpass, 'getpass', lambda _: 'replacement-password')
+    manage.main()
+    with client_for(directory) as api:
+        assert api.post('/api/auth/login', json={'username':'renamed','password':'replacement-password'}).is_success
+        assert len(api.app.state.auth.users()) == 1

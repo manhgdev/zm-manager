@@ -258,7 +258,7 @@ class _MongoBackend:
         now = time.monotonic()
         with self._cache_lock:
             cached = self._all_cache.get(kind)
-            if cached and cached[0] > now:
+            if kind != "users" and cached and cached[0] > now:
                 return [dict(item) for item in cached[1]]
         docs = [self._decode_doc(d) for d in self._col(kind).find(self._ws_filter())]
         with self._cache_lock:
@@ -288,7 +288,7 @@ class _MongoBackend:
         now = time.monotonic()
         with self._cache_lock:
             cached = self._item_cache.get((kind, record_id))
-            if cached and cached[0] > now:
+            if kind != "users" and cached and cached[0] > now:
                 return dict(cached[1])
         doc = self._col(kind).find_one(self._ws_filter({"_id": self._doc_id(record_id)}))
         if not doc:
@@ -555,7 +555,7 @@ class Store:
         real_db = (database or "").strip() or cfg.get("database") or "zm_manager"
         if not real_uri:
             raise ValueError("Chưa nhập chuỗi kết nối MongoDB (URI).")
-        return _MongoBackend(real_uri, real_db, self.cipher, local_key_bytes=self.key_bytes)
+        return _MongoBackend(real_uri, real_db, self.cipher, local_key_bytes=self.key_bytes, workspace_id=self.workspace_id)
 
     def sqlite_backend(self) -> _SqliteBackend:
         return self._sqlite

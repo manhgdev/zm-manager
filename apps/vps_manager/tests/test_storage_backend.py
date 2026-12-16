@@ -10,7 +10,7 @@ class _FakeCollection:
         self.docs = {}
 
     def find_one(self, flt, proj=None):
-        doc = self.docs.get(flt.get("_id"))
+        doc = self.docs.get(flt["_id"]) if "_id" in flt else next(iter(self.docs.values()), None)
         if not doc:
             return None
         if proj:
@@ -123,3 +123,59 @@ def test_identity_file_resolves_db_ssh_key_across_multiple_stores(tmp_path):
     with pytest.raises(RuntimeError, match="Không tìm thấy SSH key"):
         with identity_file({"identity": "db://ssh-keys/key_missing000"}):
             pass
+
+
+def test_admin_password_survives_sync_and_stale_desktop_file(tmp_path, monkeypatch):
+    from shared.manager_core.auth import Auth, password_matches, private_json
+    import pymongo
+
+    client = _FakeClient()
+    monkeypatch.setattr(pymongo, 'MongoClient', lambda *a, **kw: client)
+    web = Store(tmp_path / 'web')
+    desktop = Store(tmp_path / 'desktop')
+    admin, _ = Auth(web).create_user('admin', 'initial-password', role='admin')
+    private_json(desktop.directory / 'admin.json', {'username':'admin', 'password_hash':admin['password_hash']})
+    uri = 'mongodb://localhost:27017'
+    migrate_store(web.sqlite_backend(), web.get_mongo_backend(uri))
+    for store in (web, desktop):
+        store.save_storage_config('mongodb', uri)
+    desktop_auth = Auth(desktop)
+    assert desktop_auth.admin['id'] == admin['id']
+    Auth(web).update_own_account(admin['id'], 'admin', 'changed-on-web', 'initial-password')
+    assert password_matches('changed-on-web', desktop_auth.admin['password_hash'])
+    assert password_matches('changed-on-web', Auth(desktop).admin['password_hash'])
+    migrate_store(desktop.get_mongo_backend(), desktop.sqlite_backend())
+    desktop.save_storage_config('sqlite')
+    local = Auth(desktop)
+    assert password_matches('changed-on-web', local.admin['password_hash'])
+    local.update_own_account(admin['id'], 'admin', 'changed-in-sqlite', 'changed-on-web')
+    migrate_store(desktop.sqlite_backend(), desktop.get_mongo_backend())
+    desktop.save_storage_config('mongodb', uri)
+    assert password_matches('changed-in-sqlite', Auth(web).admin['password_hash'])
+
+
+def test_failed_sync_keeps_active_mongo(tmp_path, monkeypatch):
+    import pymongo
+    from fastapi.testclient import TestClient
+    from apps.mongodb_manager.backend.app import create_app
+    from shared.manager_core import storage_api
+
+    fake = _FakeClient()
+    monkeypatch.setattr(pymongo, "MongoClient", lambda *a, **kw: fake)
+    Store(tmp_path).save_storage_config("mongodb", "mongodb://localhost:27017", "custom_db")
+    app = create_app(tmp_path)
+    with TestClient(app, base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"})
+        client.headers["X-CSRF-Token"] = auth.json()["csrf"]
+        sources = []
+
+        def fail(source, target):
+            sources.append(source.database_name)
+            raise OSError("simulated sync failure")
+
+        monkeypatch.setattr(storage_api, "migrate_store", fail)
+        result = client.post("/api/storage/switch", json={"backend": "sqlite"})
+        assert result.status_code == 422
+        assert sources == ["custom_db"]
+        assert app.state.system_store._backend_name == "mongodb"
+        assert client.get("/api/auth/status").json()["authenticated"]

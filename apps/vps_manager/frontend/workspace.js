@@ -243,7 +243,38 @@ async function openVpsUpgradeModal(info){
   if(sub)sub.textContent=vt('Kiểm tra trước khi nâng','Check before upgrade');
 }
 
+let overviewObserver;
+function stopOverview(){
+  overviewObserver?.disconnect();
+  overviewObserver=null;
+  clearInterval(window._vpsMetricsTimer);
+  window._vpsMetricsTimer=null;
+}
+
 function overviewPage(view,info,path,{live=true}={}){
+  stopOverview();
+  const pending=new Map(),visibleMetrics=new Set();
+  const observer=live?new IntersectionObserver(entries=>{
+    if(observer!==overviewObserver)return;
+    for(const entry of entries){
+      const el=entry.target;
+      const visible=entry.isIntersecting&&entry.intersectionRatio>0;
+      if(el.id==='ov-meters'||el.id==='ov-processes'){
+        if(visible)visibleMetrics.add(el);else visibleMetrics.delete(el);
+      }
+      if(!visible||!el.isConnected||!pending.has(el))continue;
+      const start=pending.get(el);
+      pending.delete(el);
+      if(el.id!=='ov-processes')observer.unobserve(el);
+      start();
+    }
+  },{threshold:[0,0.001]}):null;
+  overviewObserver=observer;
+  function whenVisible(el,start){
+    if(!observer)return;
+    pending.set(el,start);
+    observer.observe(el);
+  }
   const gib=n=>(n/2**30).toFixed(1)+' GiB';
   const resource=(label,value,caption,ratio)=>`<section><small>${label}</small><strong>${escapeHTML(value)}</strong>
     ${Number.isFinite(ratio)?'<progress max="1" value="'+Math.max(0,Math.min(1,ratio))+'" aria-label="'+label+'"></progress>':''}
@@ -253,7 +284,16 @@ function overviewPage(view,info,path,{live=true}={}){
     return [
       resource(vt('Tải CPU · 1 phút','CPU load · 1 min'),loads?loads[0].toFixed(2):'—',m.cpu+' vCPU'+(loads?' · 5 min '+loads[1].toFixed(2)+' / 15 min '+loads[2].toFixed(2):''),loads?.[0]/m.cpu),
       resource(vt('RAM đang dùng','Memory used'),Number.isFinite(available)?gib(memory-available):'—',memory?vt('Tổng ','Total ')+gib(memory):m.memory,Number.isFinite(available)?1-available/memory:NaN),
-      resource(vt('Dung lượng đã dùng · /','Disk used · /'),m.disk_total?gib(m.disk_used):'—',vt('Còn trống ','Free ')+gib(m.disk_free),m.disk_used/m.disk_total)
+      resource(vt('Dung lượng đã dùng · /','Disk used · /'),m.disk_total?gib(m.disk_used):'—',vt('Còn trống ','Free ')+gib(m.disk_free),m.disk_used/m.disk_total),
+      ...(m.gpus||[]).map((gpu,index)=>{
+        const label='GPU'+(m.gpus.length>1?' '+(index+1):'');
+        const busy=Number.isFinite(gpu.busy);
+        const memory=gpu.total>0&&Number.isFinite(gpu.used);
+        const vram=memory?'VRAM '+(gpu.used/2**30).toFixed(1)+' / '+gib(gpu.total):'';
+        if(!busy&&!memory)return `<section class="gpu-model"><small>${label}</small><strong>${escapeHTML(gpu.name)}</strong></section>`;
+        return resource(label+(busy?'':' · VRAM'),busy?gpu.busy+'%':gib(gpu.used),
+          [gpu.name,vram].filter(Boolean).join(' · '),busy?gpu.busy/100:gpu.used/gpu.total);
+      })
     ].join('');
   };
   const renderUptime=m=>{
@@ -273,11 +313,20 @@ function overviewPage(view,info,path,{live=true}={}){
   view.innerHTML=`<article class="vps-box"><header class="vps-machine"><div class="ov-host-box">${typeof hostOsBadge==='function'?hostOsBadge({id:$('#hosts')?.value,name:info.host,host:info.ssh_host,os:info.os,mode:info.mode}):''}<div><h2><span class="vps-hostname">${escapeHTML(info.host)}</span>${ipText?` <small style="font-weight:500;font-size:13px;color:var(--muted)">(${escapeHTML(ipText)})</small>`:''}</h2><a class="ov-host-link" href="#${$('#hosts')?.value?('servers?machine='+encodeURIComponent($('#hosts').value)):'servers'}" title="${escapeHTML(vt('Mở trong danh sách Máy chủ','Open in Servers list'))}">${escapeHTML([info.os,info.arch,info.manager].filter(Boolean).join(' · '))}</a></div></div><div class="actions"><button type="button" class="button small" data-tone="warning" id="ov-upgrade-vps"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m12 16V8"/><path d="m8 12 4-4 4 4"/></svg> ${vt('Nâng cấp máy chủ','Upgrade server')}</button><button class="button small" data-tone="configure" id="account"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> ${vt('Tài khoản & SSH','Account & SSH')}</button></div></header>
     <form class="hostname-form"><label>${vt('Hostname mới','New hostname')}<input name="hostname" required maxlength="63" placeholder="web-01" autocomplete="off" autocapitalize="none" spellcheck="false"></label><button type="submit" class="button small" data-tone="configure">${vt('Đổi hostname','Change hostname')}</button><output class="hostname-status" aria-live="polite"></output></form>
     <div class="overview-meters" id="ov-meters">${renderMeters(info)}</div><div class="overview-system" id="ov-system">${renderUptime(info)}</div></article>
+    <section class="oci-cost-placeholder"></section>
+    <section class="vps-box ov-traffic"><h2>vnStat</h2></section>
     <div class="overview-panels">${panel('ov-processes',vt('Tác vụ đang chạy · CPU & RAM','Running processes · CPU & RAM'),'terminal','SSH Terminal','<span class="ov-live"><i></i>Live · 10s</span>')}
     ${panel('ov-sites',vt('Website & chứng chỉ','Websites & certificates'),'domains','Nginx')}
     <section class="vps-box overview-panel"><header><h2>${vt('Lưu trữ dữ liệu ứng dụng (SQLite / MongoDB)','App Data Storage (SQLite / MongoDB)')}</h2><a href="#settings" id="ov-storage-cfg">${vt('Cấu hình','Configure')} →</a></header><div id="ov-storage"></div></section>
     <section class="vps-box overview-panel" style="grid-column:1/-1"><header><h2>${vt('Công cụ & dịch vụ trên VPS','VPS tools & services')}</h2><a href="#software">${vt('Mở Software Center','Open Software Center')} →</a></header><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;padding:12px 16px">${quickSummary}</div></section></div>`;
   if(!hostnameChanges.get(path)?.running && hostnameChanges.get(path)?.name!==info.host)hostnameChanges.delete(path);
+  if(live){
+    const cost=view.querySelector('.oci-cost-placeholder'),traffic=view.querySelector('.ov-traffic');
+    whenVisible(cost,()=>mountCost(cost,path));
+    whenVisible(traffic,()=>mountTraffic(traffic,path));
+    observer.observe(view.querySelector('#ov-meters'));
+    observer.observe(view.querySelector('#ov-processes'));
+  }
   hostnameControls(view,path);
   if($('#ov-upgrade-vps'))$('#ov-upgrade-vps').onclick=()=>openVpsUpgradeModal(info);
   if($('#account'))$('#account').onclick=()=>accountDialog().catch(err=>modal(vt('Tài khoản & SSH','Account & SSH'),'<p>'+escapeHTML(err.message)+'</p>',async()=>{}));
@@ -301,19 +350,20 @@ function overviewPage(view,info,path,{live=true}={}){
   if(window._vpsMetricsTimer){clearInterval(window._vpsMetricsTimer);window._vpsMetricsTimer=null;}
   if(live){
     if(info.top_processes===undefined){
-      populate($('#ov-processes'),path+'/metrics',fresh=>renderProcs(fresh.top_processes||[]));
+      const processes=$('#ov-processes');
+      whenVisible(processes,()=>populate(processes,path+'/metrics',fresh=>renderProcs(fresh.top_processes||[])));
     }else{
       $('#ov-processes').innerHTML=renderProcs(info.top_processes);
     }
     let polling=false,failures=0;
     window._vpsMetricsTimer=setInterval(async()=>{
       if(!view.isConnected||endpoint()!==path||(location.hash&&location.hash!=='#overview')){clearInterval(window._vpsMetricsTimer);window._vpsMetricsTimer=null;return;}
-      if(document.hidden||polling||failures>=2)return;
+      if(document.hidden||!visibleMetrics.size||polling||failures>=2)return;
       polling=true;
       try{
         const m=await api(path+'/metrics');
         failures=0;
-        if(view.isConnected&&endpoint()===path)applyMetrics(m);
+        if(observer===overviewObserver&&view.isConnected&&endpoint()===path)applyMetrics(m);
       }catch{failures++;}
       finally{polling=false;}
     },10000);
@@ -336,19 +386,25 @@ function overviewPage(view,info,path,{live=true}={}){
   if(previewMode){
     storageEl.innerHTML=renderStorage({backend:'sqlite',database:'zm_manager',sqlite_count:12,mongo_count:null,uri_masked:''});
   }else{
-    populate(storageEl,'storage/config',renderStorage);
+    whenVisible(storageEl.closest('section'),()=>populate(storageEl,'storage/config',renderStorage));
   }
   const cfgLink=$('#ov-storage-cfg');
   if(cfgLink && !previewMode && window.zmStorageModal){
     cfgLink.onclick=e=>{e.preventDefault();window.zmStorageModal({csrfToken:csrf,en:vpsEnglish,openModal:modal,closeModal:()=>$('dialog').close(),onSwitched:()=>location.reload()}).catch(err=>modal('Storage',escapeHTML(err.message),async()=>{}));};
   }
   const sites=$('#ov-sites');
-  if(info.nginx!=='active'){sites.textContent='Nginx · '+(info.nginx||'—');return;}
-  populate(sites,path+'/nginx',inventory=>{
+  const panels=sites.closest('.overview-panels');
+  if(info.nginx!=='active'){
+    panels.classList.add('stack-overview');
+    sites.textContent='Nginx · '+(info.nginx||'—');
+    return;
+  }
+  whenVisible(sites.closest('section'),()=>populate(sites,path+'/nginx',inventory=>{
+    panels.classList.toggle('stack-overview',!inventory.sites.length);
     const items=[...inventory.sites].sort((a,b)=>(a.expires??Infinity)-(b.expires??Infinity));
     return (inventory.diagnostics||[]).map(m=>'<p class="overview-warning">'+escapeHTML(m)+'</p>').join('')+
-      (items.slice(0,5).map(s=>row(s.domain==='_'?vt('Website mặc định','Default website'):s.domain,!s.enabled?vt('Đã tắt','Disabled'):!s.https?'HTTP':s.expires==null?'HTTPS · —':(certificateWarning(s.expires)||('HTTPS · '+s.expires+vt(' ngày',' days'))))).join('')||vt('Chưa tìm thấy website.','No websites found.'));
-  });
+      (items.map(s=>row(s.domain==='_'?vt('Website mặc định','Default website'):s.domain,!s.enabled?vt('Đã tắt','Disabled'):!s.https?'HTTP':s.expires==null?'HTTPS · —':(certificateWarning(s.expires)||('HTTPS · '+s.expires+vt(' ngày',' days'))))).join('')||vt('Chưa tìm thấy website.','No websites found.'));
+  }));
 }
 
 function openJobDetail(job){
@@ -390,4 +446,232 @@ function jobsPage(view,jobs,id){
     row.onclick=()=>{const j=jobs.find(x=>x.id===row.dataset.id);if(j)openDetail(j);};
   }
   if(id){const reqJob=jobs.find(x=>x.id===id);if(reqJob){selectedJob='';sessionStorage.removeItem('vps-selected-job');openDetail(reqJob);}}
+}
+
+// Published monthly allowances. Keep manual values separate from plan selection.
+function a1Plans(){
+  return {
+    unknown:{label:vt('Tự nhận diện khi tải chi phí','Detect when loading costs')},
+    free:{label:'Always Free',cpu:1500,ram:9000},
+    paid:{label:vt('Trả phí (PAYG)','Paid (PAYG)'),cpu:3000,ram:18000},
+    custom:{label:vt('Tùy chỉnh','Custom')}
+  };
+}
+
+async function mountCost(box,path){
+  let data;
+  try{data=await api(path+'/oci-cost');}
+  catch{box.remove();return;}
+  if(!box.isConnected)return;
+  if(!data.linked){box.remove();return;}
+  box.className='vps-box oci-cost';
+  let report=previewMode?data.sample:data.report;
+  const num=n=>n.toLocaleString(vt('vi-VN','en-US'),{maximumFractionDigits:2});
+  const cash=(n,c)=>n.toLocaleString(vt('vi-VN','en-US'),{style:'currency',currency:c});
+  function draw(){
+    const s=data.settings, groups=Object.entries(report?.services||{});
+    const monthly=s.items.reduce((sum,x)=>sum+x.amount*(x.currency==='USD'?s.rate:1)/x.months,0);
+    const today=new Date();
+    const midnight=Date.UTC(today.getFullYear(),today.getMonth(),today.getDate());
+    const due=s.items.filter(x=>Date.parse(x.due)>=midnight&&Date.parse(x.due)<=midnight+30*86400000)
+      .sort((a,b)=>a.due.localeCompare(b.due));
+    const plans=a1Plans(),auto=s.plan==='unknown';
+    const plan=plans[auto?report?.detected_plan:s.plan]||plans.unknown;
+    const planLabel=!auto?plan.label:plan.cpu?plan.label+vt(' · Tự nhận diện',' · Auto'):vt('Chưa xác định','Unknown');
+    const limits=s.plan==='custom'?s:plan;
+    const icon=path=>`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
+    const meter=(key,title)=>{
+      const used=report[key],limit=limits[key],pct=limit&&used!=null?used/limit*100:null;
+      const color=pct>=95?'#b53835':pct>=80?'#ab660d':key==='cpu'?'#157859':'#276bb1';
+      return `<div class="a1-meter" style="--meter:${color}">
+        <div class="cost-line"><span>${title}</span>${pct!=null?`<b>${num(pct)}%</b>`:''}</div>
+        <strong>${used==null?'—':num(used)}</strong>${limit?` <span>/ ${num(limit)}</span>`:''}
+        ${pct!=null?`<div class="cost-track"><i style="width:${Math.min(100,Math.max(0,pct))}%"></i></div>
+        <small>${used>limit?vt('Vượt hạn mức','Over allowance'):vt('Còn lại','Remaining')} <b>${num(Math.abs(limit-used))}</b></small>`:
+        `<small>${used==null?vt('Chưa có số liệu','No data'):vt('Đã dùng','Used')}</small>`}</div>`;
+    };
+    const services=groups.map(([c,rows])=>Object.entries(rows).sort((a,b)=>b[1]-a[1]).map(([name,n])=>
+      `<div class="cost-service"><span>${escapeHTML(name)}</span><b>${cash(n,c)}</b></div>`).join('')).join('');
+    const stamp=report?.loaded_at?new Date(report.loaded_at).toLocaleString(vt('vi-VN','en-US'),{dateStyle:'short',timeStyle:'short'}):'';
+    box.innerHTML=`<div class="cost-line bill-head"><div><h2>${vt('Chi phí tháng này','Monthly costs')}</h2>
+      ${stamp?`<small data-loaded-at>${vt('Đã tải','Loaded')} ${stamp}</small>`:''}</div>
+      <div class="actions"><button class="button small" data-tone="configure" data-edit>${icon('M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z')}${vt('Cài đặt','Settings')}</button>
+      <button class="button small" data-tone="info" data-load>${icon('M20 10a8 8 0 0 0-14-3L3 10m0-6v6h6M4 14a8 8 0 0 0 14 3l3-3m0 6v-6h-6')}<span>${vt('Tải chi phí','Load costs')}</span></button></div></div>
+      <div role="status"></div>
+      <div class="bill-summary">
+        <div><span>${icon('M6 18a4 4 0 0 1 0-8 6 6 0 0 1 12 0 4 4 0 0 1 0 8Z')}Oracle Cloud</span>
+        <strong>${groups.map(([c,rows])=>cash(Object.values(rows).reduce((a,b)=>a+b,0),c)).join(' · ')||'—'}</strong>
+        <small>${report?(groups.length?vt('Số liệu có thể trễ vài giờ','Reporting may lag by hours'):vt('Chưa có dữ liệu chi phí','No cost data')):vt('Chưa có báo cáo','No report yet')}</small></div>
+        <div><span>${icon('M3 8h17l-4-4m5 12H4l4 4')}${vt('Định kỳ mỗi tháng','Monthly recurring')}</span><strong>${cash(monthly,'VND')}</strong>
+        <small>${s.items.length} ${vt('khoản','items')} · 1 USD = ${cash(s.rate,'VND')}</small></div>
+        <div><span>${icon('M4 5h16v16H4zM8 3v4m8-4v4M4 10h16')}${vt('Gia hạn trong 30 ngày','Renewals in 30 days')}</span>
+        <strong>${due.length}</strong>${due.length?'':'<small>'+vt('Không có khoản sắp hạn','No renewals due')+'</small>'}
+        ${due.map(x=>`<div class="cost-line"><b>${escapeHTML(x.name)}</b>${new Date(x.due+'T00:00:00').toLocaleDateString(vt('vi-VN','en-US'))}</div>`).join('')}</div>
+      </div>
+      ${report?`<div class="bill-detail"><div><div class="cost-line"><h3>${vt('Hạn mức Ampere A1','Ampere A1 allowance')}</h3>
+        ${limits.cpu?`<span class="bill-plan">${planLabel}</span>`:`<button class="button small" data-tone="configure" data-plan>${vt('Chọn gói OCI','Select OCI plan')}</button>`}</div>
+        <div class="cost-meters">${meter('cpu',vt('OCPU-giờ','OCPU hours'))}${meter('ram',vt('RAM · GB-giờ','RAM · GB hours'))}</div>
+        <small>${limits.cpu?vt('Hạn mức dùng chung từ ngày 1 hằng tháng (UTC).','Shared allowance from the first of each month (UTC).'):vt('Chưa nhận diện được gói. Chọn gói để xem hạn mức còn lại.','Plan unknown. Select a plan to see the remaining allowance.')}</small></div>
+        ${services?`<div class="bill-services"><h3>${vt('Chi phí theo dịch vụ','Cost by service')}</h3>${services}</div>`:''}</div>`:''}`;
+    const status=box.querySelector('[role=status]');
+    if(report?.refresh_failed)status.textContent=vt('Không cập nhật được. Đang hiển thị bản đã lưu. ','Refresh failed. Showing saved data. ')+report.errors.join(', ');
+    else if(report?.errors.length)status.textContent=vt('Không tải được dữ liệu OCI. Kiểm tra quyền đọc hoặc thử lại sau. ','OCI data unavailable. Check read permissions or try later. ')+report.errors.join(', ');
+    const btn=box.querySelector('[data-load]');
+    async function loadReport(initial){
+      const edit=box.querySelector('[data-edit]');
+      edit.disabled=true;
+      btn.disabled=true;
+      btn.setAttribute('aria-busy','true');
+      btn.querySelector('span').textContent=vt('Đang tải…','Loading…');
+      status.textContent='';
+      try{report=await api(path+'/oci-cost?account_id='+encodeURIComponent(data.key)+(initial?'&initial=true':''),{});draw();}
+      catch(err){
+        status.textContent=err.message;
+        btn.disabled=false;
+        edit.disabled=false;
+        btn.removeAttribute('aria-busy');
+        btn.querySelector('span').textContent=vt('Tải chi phí','Load costs');
+      }
+    }
+    btn.onclick=()=>loadReport(false);
+    if(!report)loadReport(true);
+    const choose=box.querySelector('[data-plan]');
+    if(choose)choose.onclick=()=>{box.querySelector('[data-edit]').click();$('#fields [name=plan]').focus();};
+    box.querySelector('[data-edit]').onclick=()=>editCostSettings(s,async next=>{
+      data.settings=await api('vps/oci/accounts/'+encodeURIComponent(data.key)+'/expenses',next,'PUT');
+      draw();
+    });
+  }
+  draw();
+}
+
+function editCostSettings(settings,save){
+  const field=(key,label)=>`<label class="field">${label}<input type="number" min="1" required name="${key}" value="${settings[key]}"></label>`;
+  const plans=a1Plans();
+  const options=Object.entries(plans).map(([id,p])=>`<option value="${id}" ${settings.plan===id?'selected':''}>${p.label}</option>`).join('');
+  modal(vt('Chi phí định kỳ và hạn mức','Recurring costs and limits'),
+    field('rate',vt('Tỷ giá thủ công · VND/USD','Manual rate · VND/USD'))+
+    `<label class="field">${vt('Loại tài khoản Oracle Cloud','Oracle Cloud account type')}<select name="plan">${options}</select></label>
+    <p id="a1-summary"></p><div id="a1-custom">${field('cpu','A1 · OCPU-h')}${field('ram','A1 · GB-h')}</div>`+
+    '<div id="cost-items"></div><button type="button" class="button" data-tone="create" id="cost-add">+ '+vt('Thêm khoản định kỳ','Add expense')+'</button>',
+    async form=>{
+      const items=Array.from($('#cost-items').children,row=>{
+        const get=k=>row.querySelector('[data-'+k+']').value;
+        return {name:get('name').trim(),amount:+get('amount'),currency:get('currency'),months:+get('months'),due:get('due')};
+      });
+      const plan=form.get('plan');
+      await save({plan,rate:+form.get('rate'),cpu:+form.get('cpu'),ram:+form.get('ram'),items});
+    });
+  const select=$('#fields [name=plan]');
+  select.onchange=()=>{
+    const p=plans[select.value];
+    $('#a1-custom').hidden=select.value!=='custom';
+    $('#a1-summary').textContent=p.cpu?`${p.cpu} OCPU-h · ${p.ram} GB-h / ${vt('tháng','month')}`:'';
+  };
+  select.onchange();
+  function add(x={}){
+    const row=document.createElement('fieldset');
+    row.className='cost-item';
+    row.innerHTML=`<label class="field">${vt('Tên khoản','Name')}<input data-name required maxlength="100"></label>
+      <label class="field">${vt('Số tiền mỗi kỳ','Amount per cycle')}<input data-amount required type="number" min="0.01" step="0.01"></label>
+      <label class="field">${vt('Tiền tệ','Currency')}<select data-currency><option>VND</option><option>USD</option></select></label>
+      <label class="field">${vt('Chu kỳ (tháng)','Cycle (months)')}<input data-months type="number" min="1" max="120" required value="1"></label>
+      <label class="field">${vt('Ngày gia hạn','Next renewal')}<input data-due required type="date"></label>
+      <button type="button" class="button small" data-tone="remove">${vt('Xóa','Remove')}</button>`;
+    for(const k of ['name','amount','currency','months','due'])if(x[k]!=null)row.querySelector('[data-'+k+']').value=x[k];
+    row.querySelector('button').onclick=()=>row.remove();
+    $('#cost-items').append(row);
+  }
+  settings.items.forEach(add);
+  $('#cost-add').onclick=()=>add();
+}
+
+async function mountTraffic(box,path,unit='month',reload=false){
+  const title=vt('Lưu lượng mạng · vnStat','Network traffic · vnStat');
+  box.innerHTML=`<div class="cost-line"><div class="traffic-title"><h2>${title}</h2></div><button class="button small" data-tone="info" disabled>${vt('Làm mới','Refresh')}</button></div><div role="status">${vt('Đang đọc…','Loading…')}</div>`;
+  const refresh=box.querySelector('button'),body=box.querySelector('[role=status]');
+  refresh.onclick=()=>mountTraffic(box,path,unit,true);
+  let data;
+  try{data=await api(path+'/traffic'+(reload?'?reload=true':''));}
+  catch{data={state:'error'};}
+  refresh.disabled=false;
+  if(data.checked){
+    const stamp=document.createElement('small');
+    stamp.textContent=(data.refresh_failed?vt('Làm mới thất bại. Đang dùng bản lưu lúc ','Refresh failed. Showing snapshot from '):vt('Đã đọc lúc ','Last read '))+new Date(data.checked).toLocaleString(vt('vi-VN','en-US'));
+    box.querySelector('.traffic-title').append(stamp);
+  }
+  if(data.state!=='ok'){
+    const messages={
+      missing:vt('Chưa cài vnStat.','vnStat is not installed.'),
+      unsupported:vt('Cần vnStat 2.x.','Requires vnStat 2.x.'),
+      empty:vt('Chưa có dữ liệu. Kiểm tra dịch vụ vnStat.','No data yet. Check the vnStat service.'),
+      error:vt('Không đọc được dữ liệu vnStat.','Could not read vnStat data.')
+    };
+    body.innerHTML=`${messages[data.state]||messages.error} <a href="#software">Software Center</a>`;
+    return;
+  }
+  const labels={fiveminute:vt('5 phút','5 min'),hour:vt('Giờ','Hour'),day:vt('Ngày','Day'),month:vt('Tháng','Month'),year:vt('Năm','Year'),total:vt('Tất cả','All time')};
+  const fmt=n=>n.toLocaleString(vt('vi-VN','en-US'),{maximumFractionDigits:3});
+  const bytes=n=>n==null?'—':n>=1e12?fmt(n/1e12)+' TB':n>=1e9?fmt(n/1e9)+' GB':n>=1e6?fmt(n/1e6)+' MB':n>=1e3?fmt(n/1e3)+' KB':fmt(n)+' B';
+  const gb=n=>bytes(n*1e9);
+  body.removeAttribute('role');
+  body.className='traffic-body';
+  const tabs=document.createElement('div');
+  tabs.className='traffic-tabs';
+  tabs.setAttribute('role','group');
+  tabs.setAttribute('aria-label',vt('Khoảng thời gian','Time period'));
+  refresh.before(tabs);
+  body.innerHTML='';
+  tabs.innerHTML=Object.entries(labels).map(([key,label])=>
+    `<button type="button" data-unit="${key}" aria-pressed="${key===unit}">${label}</button>`).join('');
+  const renders=[];
+  for(const tab of tabs.querySelectorAll('[data-unit]'))tab.onclick=()=>{
+    unit=tab.dataset.unit;
+    for(const btn of tabs.querySelectorAll('[data-unit]'))btn.setAttribute('aria-pressed',String(btn===tab));
+    renders.forEach(fn=>fn());
+  };
+  for(const nic of data.interfaces){
+    const key='vps-tx-limit:'+path+':'+nic.name;
+    const historyKey='vps-traffic-history:'+path+':'+nic.name;
+    const row=document.createElement('div');
+    body.append(row);
+    renders.push(draw);
+    function draw(){
+      const points=nic.series[unit],stamp=data.current[unit]||'total';
+      const point=points.find(x=>x.period===stamp);
+      const limit=Number(localStorage.getItem(key)??data.sampleLimit??0),tx=point?.tx/1e9;
+      const pct=limit?100*tx/limit:0;
+      const monthly=unit==='month';
+      const quota=monthly&&limit&&point;
+      const peak=points.reduce((max,x)=>Math.max(max,x.rx+x.tx),1);
+      const period=value=>escapeHTML(vt(value.replace(/^(\d{4})-(\d{2})(?:-(\d{2}))?/,(_,y,m,d)=>d?d+'/'+m+'/'+y:m+'/'+y),value));
+      const bar=x=>`<span class="net-bar" aria-hidden="true"><i style="width:${100*x.rx/peak}%"></i><i style="width:${100*x.tx/peak}%"></i></span>`;
+      const stat=(label,value,kind)=>`<div class="net-stat ${kind}"><span>${label}</span><strong>${bytes(value)}</strong></div>`;
+      row.className='net-interface';
+      row.innerHTML=`<div class="net-summary"><div class="cost-line"><b>${escapeHTML(nic.name)}</b><span>${unit==='total'?labels.total:period(stamp)}</span></div>
+        <div class="cost-grid net-values">
+        ${stat(vt('Tổng lưu lượng','Total traffic'),point&&point.rx+point.tx,'net-total')}
+        ${stat(vt('Nhận','Received')+' · RX',point?.rx,'net-rx')}
+        ${stat(vt('Gửi','Sent')+' · TX',point?.tx,'net-tx')}</div>
+        ${!point?'<p>'+vt('Chưa có dữ liệu kỳ này.','No data for this period.')+'</p>':''}
+        ${monthly?`<div class="net-quota"><div class="cost-line"><span>${vt('Hạn mức gửi','TX limit')}${limit?' · '+gb(limit):''}</span>
+        <button class="button small" data-tone="configure" data-limit>${limit?vt('Điều chỉnh','Edit'):vt('Đặt hạn mức','Set limit')}</button></div>
+        ${quota?`<div class="cost-track"><i style="width:${Math.min(100,pct)}%;background:${pct>=90?'#cb4141':'#167653'}"></i></div>
+        <div class="cost-line"><b>${fmt(Math.round(pct*10)/10)}%</b><span>${tx>limit?vt('Vượt','Over'):vt('Còn lại','Remaining')} ${gb(Math.abs(limit-tx))}</span></div>`:''}</div>`:''}</div>
+        ${unit!=='total'&&points.length?`<details class="traffic-history" ${localStorage.getItem(historyKey)==='closed'?'':'open'}><summary>${vt('Lịch sử','History')} · ${points.length}</summary>
+        <div><table><thead><tr><th>${labels[unit]}</th><th class="net-plot">${vt('Lưu lượng','Traffic')}</th><th class="net-rx">RX</th><th class="net-tx">TX</th><th>${vt('Tổng','Total')}</th></tr></thead>
+        <tbody>${points.map(x=>`<tr><td>${period(x.period)}</td><td class="net-plot">${bar(x)}</td><td>${bytes(x.rx)}</td><td>${bytes(x.tx)}</td><td>${bytes(x.rx+x.tx)}</td></tr>`).join('')}</tbody></table></div></details>`:''}`;
+      const history=row.querySelector('.traffic-history');
+      if(history)history.ontoggle=()=>{
+        if(history.isConnected)localStorage.setItem(historyKey,history.open?'open':'closed');
+      };
+      if(!monthly)return;
+      row.querySelector('button').onclick=()=>modal(vt('Hạn mức gửi mỗi tháng','Monthly TX limit'),
+        `<label class="field">${escapeHTML(nic.name)} · GB<input name="limit" type="number" min="0" step="any" required value="${limit}"></label>
+        <small>${vt('Lưu trên trình duyệt này. Nhập 0 để bỏ hạn mức.','Saved in this browser. Enter 0 to clear.')}</small>`,
+        form=>{localStorage.setItem(key,form.get('limit'));draw();});
+    }
+    draw();
+  }
+  body.insertAdjacentHTML('beforeend','<small>'+vt('vnStat gồm cả lưu lượng nội bộ. Hạn mức gửi do bạn đặt cho từng giao diện mạng.','vnStat includes private traffic since monitoring began. Per-interface limits are estimates. OCI bills the entire tenancy.')+'</small>');
 }

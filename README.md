@@ -8,6 +8,12 @@ A unified, self-hosted web control plane combining **MongoDB Manager** (`http://
 
 ---
 
+## Administrator credentials and storage sync
+
+The active SQLite or MongoDB database owns account credentials. Manager imports `admin.json` only when the users table or collection is empty. An older copy on Web or Desktop cannot reset an existing account on startup. For an intentional local reset, use `python -m web.manage create-admin --username NAME --replace` with the correct data directory.
+
+With automatic sync enabled, switching storage copies the current accounts and password hashes to the destination. If copying fails, Manager keeps the current backend active. Separate SQLite installations do not sync continuously. Update both Web and Desktop before using a shared MongoDB database.
+
 ## Key Features
 
 ### ZM VPS Manager
@@ -64,6 +70,46 @@ pm2 status mongodb-manager
 ## Screenshots
 
 ![VPS Server Health](previews/vps-manager/server-health-en.webp)
+
+### GPU monitoring
+
+Overview adds one meter per detected GPU and keeps the three original meters on hosts without a supported GPU. The existing metrics worker reads NVIDIA SMI when available and checks Linux PCI sysfs for NVIDIA, AMD and Intel graphics devices. Utilization and VRAM appear only when the driver exposes them. No driver installation or separate SSH request is required.
+
+![Overview with simulated NVIDIA GPU metrics](previews/vps-manager/gpu.png)
+
+### Oracle Cloud monthly costs
+
+In Preview mode, the server picker lists **Ubuntu VPS · Demo** first and **Oracle A1 · Demo** second. Select Oracle and open **Overview** to see sample costs immediately. The demo uses local data only. Expense edits reset on reload.
+
+The cost panel stays hidden on unlinked servers. For a VPS linked in Firewall, the first view of the cost panel each UTC month automatically loads a report. Use **Load costs** to refresh or retry a failed initial attempt. Manager saves the latest report per linked OCI account for the current UTC month. Reloading the page restores its timestamp and figures without contacting Oracle. Failed refreshes preserve the saved report. The initial load and manual refresh request [OCI Usage API](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm) reports. The linked identity needs `USAGE_REPORT_READ` for billing data. Manager does not change IAM or the VPS. Each Manager process allows one load per linked account per minute. A load queries cost and usage separately and follows any additional pages.
+
+Totals cover the entire tenancy for the current UTC month. The panel header shows the last load time and omits account details already shown in Overview. By default, **Load costs** also reads the home region and [subscription plan](https://docs.oracle.com/en-us/iaas/tools/python/latest/api/osp_gateway/models/oci.osp_gateway.models.SubscriptionSummary.html) after a successful report. Manager caches only the detected plan alongside the report. If access is unavailable or results are ambiguous, select a plan manually in **Settings**. Manual selections skip detection. [Always Free](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) provides 1,500 OCPU-hours and 9,000 GB-hours per month. The [paid tenancy price list](https://www.oracle.com/cloud/price-list/) specifies 3,000 OCPU-hours and 18,000 GB-hours shared across A1 bare metal, VMs and container instances. Unknown plans show measured usage and a Select OCI plan button. On wide screens, service charges appear alongside A1 usage. Custom limits remain editable. The balance subtracts reported usage from the selected allowance. Delayed reports can overstate the remaining allowance. Missing measurements display as unavailable. Under **Settings**, verify the manual USD/VND rate, recurring expenses and next renewal dates. These are stored in Manager per linked account. Update dates manually after each renewal.
+
+![Monthly Oracle Cloud costs with sample data](previews/vps-manager/oci-cost.png)
+
+When Nginx is inactive or no websites are found, the website and storage panels stack in full-width rows. With websites available, they share the same height side by side on wide screens. Scroll inside the website list to see all domains while the header and Nginx link stay visible.
+
+![Scrollable website list](previews/vps-manager/overview-websites.png)
+
+![Stacked panels with inactive Nginx](previews/vps-manager/overview-stacked.png)
+ The vnStat heading uses the same size as the other overview panels.
+
+![Website and storage panels](previews/vps-manager/overview-panels.png)
+
+### Network traffic history
+
+Blue buttons load or refresh data. Purple buttons edit settings and limits. The selected traffic period is dark green.
+
+Overview loads cost settings, vnStat, website inventory and storage details only when each panel enters the viewport. Scrolling back reuses the loaded panels. Live metrics pause while both the resource and process panels are off screen. An empty or failed first attempt is remembered to prevent automatic retries on reload.
+
+**Overview → Network traffic** reads `vnstat --json` on first view and when you click **Refresh**. Manager stores a timestamped snapshot per VPS. Reloading the page uses that snapshot without running vnStat again. The displayed periods are relative to the last read. A failed refresh retains the previous successful report. Install vnStat 2.x and enable its service in Software Center if needed. Switch between five-minute, hourly, daily, monthly, yearly and all-time totals without another SSH request. Each interface shows RX and TX using the server’s calendar and decimal units. Traffic, totals and limits switch to TB at 1,000 GB. Enter limits in GB. History lists retained periods newest first. On wide screens, stacked bars compare received (green) and sent (blue) traffic against the busiest period on each interface. Missing periods show a dash. The monthly view opens by default. **Set TX limit** stores a manual monthly limit per interface in this browser. Zero clears it. The estimate includes private traffic and excludes time before monitoring began. Use OCI billing reports for tenancy-wide charges.
+
+![vnStat example with a simulated outbound limit](previews/vps-manager/vnstat.png)
+
+Collapse **History** to show a compact traffic summary. The browser remembers this choice per VPS and network interface across period changes and reloads.
+
+![Compact vnStat summary](previews/vps-manager/vnstat-compact.png)
+
 
 ![MongoDB Overview](previews/mongodb-manager/guide-overview-en.webp)
 
