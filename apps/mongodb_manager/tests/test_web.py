@@ -659,13 +659,13 @@ def test_remove_member_retires_node_and_preserves_machine_profile(api):
     })
     m = api.post("/api/machines", json={
         "name": "old-node", "host": "example.test", "mongo_endpoint": host,
-        "profile_id": p["id"], "service": "mongod-manager-old-node",
+        "profile_id": p["id"], "service": "mongod",
     }).json()
     api.app.state.store.save("backup-schedules", {"machine_id": m["id"], "enabled": False}, p["id"])
     plan = api.post("/api/plans", json={
         "action": "remove_member", "profile_id": p["id"], "params": {"host": host},
     }).json()
-    with patch("apps.mongodb_manager.backend.app.execute", return_value={"seeds": p["seeds"], "service_cleanup": {"state": "inactive"}}) as execute:
+    with patch("apps.mongodb_manager.backend.app.execute", return_value={"seeds": p["seeds"], "service_cleanup": {"state": "inactive", "service": "mongod-manager-old-node"}}) as execute:
         task = api.post("/api/jobs", json={"plan_id": plan["id"], "confirmation": plan["confirmation"]}).json()
         job = wait_job(api, task["id"])
     assert job["status"] == "succeeded", job
@@ -677,6 +677,7 @@ def test_remove_member_retires_node_and_preserves_machine_profile(api):
     saved = store.get("machines", m["id"])
     assert saved["profile_id"] == p["id"]
     assert saved["mongo_endpoint"] == host
+    assert saved["service"] == "mongod-manager-old-node"
 
 
 def test_remove_member_without_ssh_profile_succeeds(api):
@@ -856,7 +857,8 @@ def test_add_member_autostarts_stopped_service_via_ssh(monkeypatch):
     assert result["host"] == new_host
 
 
-def test_add_member_falls_back_to_join_fresh_when_start_fails(monkeypatch):
+@pytest.mark.parametrize("installed", [True, False])
+def test_add_member_only_installs_when_missing(monkeypatch, installed):
     from unittest.mock import MagicMock
     from pymongo.errors import AutoReconnect
     from apps.mongodb_manager.backend import operations
@@ -878,6 +880,8 @@ def test_add_member_falls_back_to_join_fresh_when_start_fails(monkeypatch):
         return cm
 
     def failing_host_run(machine, action, params, emit):
+        if action == "preflight":
+            return {"mongodb_detected": installed}
         raise RuntimeError("systemctl thất bại (exit 1).")
 
     def spy_execute(action, p, profile, machine, emit):
@@ -892,6 +896,13 @@ def test_add_member_falls_back_to_join_fresh_when_start_fails(monkeypatch):
     monkeypatch.setattr(operations, "execute", spy_execute)
     machine = {"id": "m2", "mode": "ssh", "service": "mongod", "mongo_endpoint": new_host}
     source = {"id": "m1", "mode": "ssh", "service": "mongod", "mongo_endpoint": hosts[0]}
+    if installed:
+        with pytest.raises(RuntimeError, match="Không khởi động được"):
+            orig_execute("add_member", {"host": new_host, "arbiter": True, "votes": 1, "priority": 0,
+                         "source_endpoint": hosts[0], "_source_machine": source},
+                         {"replica_set": "rs0"}, machine, lambda _: None)
+        assert not delegated
+        return
     result = orig_execute("add_member", {
         "host": new_host, "arbiter": True, "votes": 1, "priority": 0,
         "source_endpoint": hosts[0], "_source_machine": source,
@@ -1044,3 +1055,117 @@ def test_role_storage_ignores_wiredtiger_spill_database(tmp_path):
     for path in files:
         path.touch()
     assert wiredtiger_directory(files) == database
+
+
+@pytest.mark.parametrize("identity", ["member-id", "different-id"])
+def test_remove_member_detects_managed_arbiter_with_failed_default(monkeypatch, tmp_path, identity):
+    from apps.mongodb_manager.backend import host_worker
+
+    group = tmp_path / "42" / "cgroup"
+    group.parent.mkdir()
+    group.write_text("0::/system.slice/mongod-manager-arbiter.service\n")
+    monkeypatch.setattr(host_worker, "Path", lambda _: tmp_path)
+    stopped = []
+
+    def run(args, **kwargs):
+        if args[0] == "ss":
+            return '' if stopped else 'LISTEN 0 4096 0.0.0.0:27017 0.0.0.0:* users:(("mongod",pid=42,fd=9))'
+        if args[0] == "mongosh":
+            return json.dumps({"primary": False, "process_id": identity})
+        if args[-1] == "mongod":
+            return {"show": "0", "is-active": "failed"}[args[1]]
+        assert args[-1] == "mongod-manager-arbiter"
+        if args[1] == "disable":
+            stopped.append(args[-1])
+        return {"show": "42", "is-active": "inactive" if stopped else "active", "is-enabled": "disabled"}.get(args[1], "")
+
+    monkeypatch.setattr(host_worker, "run", run)
+    params = {"service": "mongod", "port": 27017, "process_id": "member-id", "member_present": True}
+    if identity == "member-id":
+        assert host_worker.retire_member(params)["service"] == "mongod-manager-arbiter"
+        assert stopped == ["mongod-manager-arbiter"]
+    else:
+        with pytest.raises(ValueError, match="không khớp"):
+            host_worker.retire_member(params)
+        assert not stopped
+
+
+def test_join_fresh_keeps_service_when_network_check_fails(api, monkeypatch):
+    from unittest.mock import MagicMock
+    from apps.mongodb_manager.backend import operations
+
+    p = profile(api)
+    source = api.post('/api/machines', json={'name': 'Primary VPS', 'host': '8.8.4.10',
+        'mongo_endpoint': '8.8.4.10:27017', 'profile_id': p['id']}).json()
+    target = api.post('/api/machines', json={'name': 'New VPS', 'host': '8.8.4.11'}).json()
+    params = {'instance': 'secondary', 'port': 27017, 'advertise': '8.8.4.11:27017', 'bind_ip': '0.0.0.0'}
+    hello = {'me': source['mongo_endpoint'], 'isWritablePrimary': True, 'setName': p['replica_set']}
+    with patch('apps.mongodb_manager.backend.app.client') as connect:
+        connect.return_value.__enter__.return_value.admin.command.return_value = hello
+        plan = api.post('/api/plans', json={'action': 'join_fresh', 'profile_id': p['id'],
+            'machine_id': target['id'], 'params': params}).json()
+    client = MagicMock()
+    client.return_value.__enter__.return_value.admin.command.side_effect = {
+        'hello': hello, 'buildInfo': {'version': '8.0.1'},
+        'getCmdLineOpts': {'parsed': {'security': {'keyFile': '/etc/key'}}},
+    }.__getitem__
+    monkeypatch.setattr(operations, 'client', client)
+    monkeypatch.setattr(operations, 'catalog', lambda: {'supported': ['8.0']})
+    monkeypatch.setattr(operations, 'healthy_config', lambda db: (
+        {'_id': 'rs0', 'members': [{'_id': 0, 'host': hello['me']}]},
+        {0: {'name': hello['me'], 'state': 1, 'health': 1}}))
+    def worker(machine, action, params, emit):
+        if action == 'member_network':
+            raise RuntimeError('network interrupted')
+        return {'preflight': {'os': 'Ubuntu', 'tools': {'mongod': False}},
+                'read_keyfile': {'keyfile_b64': 'test'},
+                'prepare_member': {'service': 'mongod-manager-secondary'}}[action]
+    monkeypatch.setattr(operations, 'host_run', worker)
+    with patch('apps.vps_manager.backend.firewall_service.auto_open_ports'):
+        task = api.post('/api/jobs', json={'plan_id': plan['id'], 'confirmation': plan['confirmation']}).json()
+        job = wait_job(api, task['id'])
+    assert job['status'] == 'failed' and 'network interrupted' in job['error'], job
+    saved = api.app.state.store.get('machines', target['id'])
+    assert saved['service'] == 'mongod-manager-secondary'
+    assert not saved['profile_id']
+
+
+def test_lost_member_job_fails_on_restart(tmp_path, sign_in_new_manager):
+    store = Store(tmp_path)
+    job = store.save("jobs", {"action": "add_member", "status": "running", "events": []})
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as api:
+        sign_in_new_manager(api)
+        saved = api.get("/api/jobs/" + job["id"]).json()
+        assert saved["status"] == "failed" and saved["finished_at"]
+        assert saved["error"] == saved["events"][-1]["message"]
+        assert job["id"] not in api.app.state.slots.active
+
+
+def test_member_wait_deadline_and_progress(monkeypatch):
+    from types import SimpleNamespace
+    from pymongo.errors import AutoReconnect
+    from apps.mongodb_manager.backend import operations
+    clock = [0.0]
+    def advance(seconds):
+        clock[0] += seconds
+    monkeypatch.setattr(operations, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=advance))
+    def offline(*args, **kwargs):
+        raise AutoReconnect("offline")
+    monkeypatch.setattr(operations, "client", offline)
+    progress = []
+    with pytest.raises(RuntimeError, match="60 giây"):
+        operations.wait_member_endpoint({}, "node:27017", None, lambda msg: progress.append(clock[0]))
+    assert clock[0] == 60
+    assert progress == pytest.approx(list(range(5, 60, 5)), abs=0.21)
+
+
+def test_member_wait_aborts_on_service_failure(monkeypatch):
+    from pymongo.errors import AutoReconnect
+    from apps.mongodb_manager.backend import operations
+    def offline(*args, **kwargs):
+        raise AutoReconnect("offline")
+    monkeypatch.setattr(operations, "client", offline)
+    monkeypatch.setattr(operations, "host_run", lambda *args: {
+        "systemd": "ActiveState=failed\nMainPID=0", "findings": ["Kernel Linux không tương thích (SERVER-121912)"]})
+    with pytest.raises(RuntimeError, match="SERVER-121912"):
+        operations.wait_member_endpoint({}, "node:27017", {"mode": "ssh", "service": "mongod"}, pytest.fail)

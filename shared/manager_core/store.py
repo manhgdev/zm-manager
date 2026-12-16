@@ -313,7 +313,8 @@ class _MongoBackend:
 
     def update_fields(self, kind, record_id, changes, expected=None):
         col = self._col(kind)
-        doc = col.find_one({"_id": record_id})
+        selector = self._ws_filter({"_id": self._doc_id(record_id)})
+        doc = col.find_one(selector)
         if not doc:
             return None
         current = self._decode_doc(doc)
@@ -324,7 +325,8 @@ class _MongoBackend:
         for k in SECRET_FIELDS:
             if k not in changes and not current.get(k) and isinstance(doc.get(k), str) and doc[k].startswith(ENC_PREFIX):
                 updated_doc[k] = doc[k]
-        col.replace_one({"_id": record_id}, updated_doc, upsert=True)
+        if not col.replace_one(selector, updated_doc).matched_count:
+            return None
         self._invalidate(kind)
         return current
 

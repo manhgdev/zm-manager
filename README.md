@@ -8,6 +8,24 @@ A unified, self-hosted web control plane combining **MongoDB Manager** (`http://
 
 ---
 
+## MongoDB member job status
+
+After startup, Manager waits up to 60 seconds for MongoDB to answer on the target endpoint and reports progress every five seconds. A failed systemd unit ends the wait early with a diagnostic from the journal. This deadline does not apply to replica synchronization. The job list and detail dialog show the endpoint and final status. If the worker exits unexpectedly, Manager marks the unfinished member job as failed without replaying it.
+
+## MongoDB service names
+
+On a fresh Ubuntu VPS, the first Manager instance uses `mongod` for any replica set role. Manager adds a systemd override at `/etc/systemd/system/mongod.service.d/manager.conf` and keeps its configuration in `/etc/mongodb-manager/<instance>/mongod.conf`. The vendor unit and `/etc/mongod.conf` remain intact. Additional instances use `mongod-manager-<instance>`. Existing services keep their names. If Manager cannot verify that the package service is unused and unmodified, it chooses a separate unit.
+
+When preparing a new member over SSH, Manager saves the systemd service returned by the VPS before network checks and replica set synchronization. The **Service** column keeps that name even if joining the cluster is interrupted. Cluster membership is recorded separately after a successful join.
+
+## MongoDB member names
+
+When a member has no linked machine or custom label, the dashboard uses the saved VPS name if exactly one unassigned SSH profile matches its MongoDB host and port. This display lookup leaves SSH assignments unchanged.
+
+## MongoDB member removal
+
+If the saved default `mongod` service is inactive or failed, Manager checks whether a single MongoDB process on the target port belongs to an active `mongod-manager-*` systemd unit. It verifies the unit PID and MongoDB identity before stopping that instance. After successful removal, the VPS profile retains the verified service name for reuse. Unchecking the stop option leaves the service running.
+
 ## Administrator credentials and storage sync
 
 The active SQLite or MongoDB database owns account credentials. Manager imports `admin.json` only when the users table or collection is empty. An older copy on Web or Desktop cannot reset an existing account on startup. For an intentional local reset, use `python -m web.manage create-admin --username NAME --replace` with the correct data directory.

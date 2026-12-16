@@ -260,11 +260,16 @@ function nextMachineName(profileId, reserved=[]){
     if(!used.has(name))return name;
   }
 }
+function unlinkedVpsName(endpoint){
+  const matches=machines().filter(m=>!m.profile_id&&m.mode==='ssh'&&m.mongo_endpoint===endpoint);
+  return matches.length===1?matches[0].name:'';
+}
 function memberLabel(member, fallback){
   const key=JSON.stringify(['mongo-manager-member',demo,profile()?.id,member.id,member.host]);
   const cluster=profile();
   const saved=machines().find(m=>m.profile_id===cluster?.id&&m.mongo_endpoint===member.host);
-  if(saved)fallback=saved.name;
+  const vpsName=saved?.name||unlinkedVpsName(member.host);
+  if(vpsName)fallback=vpsName;
   else if(cluster?.member_hostnames?.[member.host])fallback=cluster.member_hostnames[member.host];
   else if(cluster){
     const reserved=[];
@@ -434,7 +439,7 @@ function machinePage(){
  html+=panel(uiText("Máy chủ của bạn"),rows.length?(table(headers,rows)+pagerHtml):(linked.length?`<div class="empty"><p>${esc(dataLabel('Không tìm thấy máy chủ phù hợp.','No matching servers.'))}</p></div>`:empty(uiText("Thêm máy chủ đầu tiên"),uiText("Kết nối bằng mật khẩu SSH hoặc key/agent."),'machine-new',uiText("Thêm máy chủ"),'server')), '', `<div class="actions">${searchAction}${clusterAction}${hostnameAction}</div>`);
  if(discovered.length)html+=panel(uiText("Thành viên chưa lưu hồ sơ máy"),table(headers,discovered));
 
- if(!profile())html+=`<div class="cards">${feature(uiText("Cài MongoDB Server"),uiText("Kiểm tra repository và cài package Community 8.0 hoặc 9.0 đúng phiên bản Ubuntu."),'server','install',uiText("Cài package"))}${feature(uiText("Tạo replica set"),uiText("Tạo instance mới với service riêng, keyfile và tài khoản quản trị."),'cluster','setup',uiText("Bắt đầu setup"))}${feature(uiText("Xem nhật ký dịch vụ"),uiText("Đọc 100 dòng journal gần nhất của service đã cấu hình."),'terminal','logs',uiText("Mở nhật ký"))}</div>`;
+ if(!profile())html+=`<div class="cards">${feature(uiText("Cài MongoDB Server"),uiText("Kiểm tra repository và cài package Community 8.0 hoặc 9.0 đúng phiên bản Ubuntu."),'server','install',uiText("Cài package"))}${feature(uiText("Tạo replica set"),uiText("Tạo instance mới với keyfile và tài khoản quản trị. VPS mới dùng service mongod."),'cluster','setup',uiText("Bắt đầu setup"))}${feature(uiText("Xem nhật ký dịch vụ"),uiText("Đọc 100 dòng journal gần nhất của service đã cấu hình."),'terminal','logs',uiText("Mở nhật ký"))}</div>`;
  return html;
 }
 
@@ -722,7 +727,10 @@ async function loadCompatibility(){
 }
 
 function upgradePage(){return heading(uiText("Phiên bản & nâng cấp"),uiText("Kiểm tra tương thích trước khi thay đổi phiên bản MongoDB."),button(uiText("Kiểm tra điều kiện"),'upgrade-check','pulse','primary'))+`${hostCompatibilityPanel()}<div class="layout-two">${panel(uiText("Quy trình nâng 8.0 → 9.0"),`<div class="panel-body"><ol class="step-list"><li><strong>${uiText("Kiểm tra và backup")}</strong>${uiText("Xác minh driver, FCV và sức khỏe tất cả member. Restore thử trước khi thay phiên bản.")}</li><li><strong>${uiText("Nâng secondary tuần tự")}</strong>${uiText("Đợi từng member quay lại SECONDARY rồi mới chuyển sang node tiếp theo.")}</li><li><strong>${uiText("Chuyển primary")}</strong>${uiText("Step down, chờ primary mới rồi nâng node còn lại.")}</li><li><strong>${uiText("Kiểm chứng ứng dụng")}</strong>${uiText("Giữ FCV cũ trong thời gian kiểm tra. Nâng FCV bằng bước riêng sau đó.")}</li></ol></div>`)}${panel(uiText("Phạm vi tự động hóa"),`<div class="panel-body"><div class="callout">${uiText("Arbiter 8.0 trên Ubuntu 26.04 có thể nâng binary ngay trong bảng trên. Với node chứa dữ liệu và bước nâng FCV, xem quy trình nâng cụm.")}</div><p class="help-links"><a href="https://www.mongodb.com/docs/manual/tutorial/install-mongodb-on-ubuntu/" target="_blank" rel="noopener noreferrer">${dataLabel('Cài MongoDB Community trên Ubuntu ↗','Install MongoDB Community on Ubuntu ↗')}</a></p><p class="help-links"><a href="https://www.mongodb.com/docs/manual/release-notes/9.0-upgrade-from-8.0-replica-set/" target="_blank" rel="noopener noreferrer">${uiText("Mở hướng dẫn MongoDB chính thức ↗")}</a></p>${button(uiText("Xem kết quả kiểm tra"),'upgrade-check','pulse')}</div>`)}</div>`;}
-function jobsPage(){return heading(uiText("Lịch sử tác vụ"),uiText("Theo dõi tiến độ, kết quả và những thao tác cần kiểm tra."),button(uiText("Làm mới"),'refresh','refresh'))+panel(uiText("Tác vụ"),jobs().length?table([uiText("TÁC VỤ"),uiText("ĐÍCH"),uiText("THỜI GIAN"),uiText("TRẠNG THÁI"),''],jobs().map(j=>`<tr data-act="job-open" data-id="${esc(j.id)}" style="cursor:pointer"><td><strong>${esc(j.label)}</strong></td><td>${esc(j.target)}</td><td>${formatDate(j.created_at)}</td><td>${jobBadge(j)}</td><td>${button(uiText("Chi tiết"),'job-open','','small',`data-id="${esc(j.id)}"`)}</td></tr>`)):empty(uiText("Chưa có tác vụ"),uiText("Các thao tác thực hiện từ web sẽ xuất hiện tại đây."),'','','clock'));}
+function jobTarget(job){
+  return esc(job.target)+(job.endpoint?(' · '+esc(job.endpoint)):'');
+}
+function jobsPage(){return heading(uiText("Lịch sử tác vụ"),uiText("Theo dõi tiến độ, kết quả và những thao tác cần kiểm tra."),button(uiText("Làm mới"),'refresh','refresh'))+panel(uiText("Tác vụ"),jobs().length?table([uiText("TÁC VỤ"),uiText("ĐÍCH"),uiText("THỜI GIAN"),uiText("TRẠNG THÁI"),''],jobs().map(j=>`<tr data-act="job-open" data-id="${esc(j.id)}" style="cursor:pointer"><td><strong>${esc(j.label)}</strong></td><td>${jobTarget(j)}</td><td>${formatDate(j.created_at)}</td><td>${jobBadge(j)}</td><td>${button(uiText("Chi tiết"),'job-open','','small',`data-id="${esc(j.id)}"`)}</td></tr>`)):empty(uiText("Chưa có tác vụ"),uiText("Các thao tác thực hiện từ web sẽ xuất hiện tại đây."),'','','clock'));}
 async function render(){
   documentTailObserver?.disconnect();
   const prevRoute=currentRoute,prevScroll=window.scrollY;
@@ -1357,7 +1365,7 @@ function showPreview(plan){
     for(const m of currentStatus?.members||[]){
       if(m.state==='SECONDARY'&&m.health===1&&m.votes===1&&m.priority>0){
         const key=JSON.stringify(['mongo-manager-member',demo,actionContext.profileId,m.id,m.host]);
-        const name=machines().find(v=>v.profile_id===actionContext.profileId&&v.mongo_endpoint===m.host)?.name||localStorage.getItem(key);
+        const name=machines().find(v=>v.profile_id===actionContext.profileId&&v.mongo_endpoint===m.host)?.name||localStorage.getItem(key)||unlinkedVpsName(m.host);
         options.push({value:m.host,label:name?name+' · '+m.host:m.host});
       }
     }
@@ -1400,6 +1408,12 @@ async function verifySSHKey(id){
 }
 let installSample=null;
 function showJob(job){
+  const index=demo?-1:state.jobs.findIndex(item=>item.id===job.id);
+  if(!demo&&index>=0&&JSON.stringify(state.jobs[index])!==JSON.stringify(job)){
+    state.jobs[index]=job;
+    window.zmUiCache?.set('mongo:state',state);
+    if(currentRoute==='jobs')$('#content').innerHTML=jobsPage();
+  }
   const terminal=$('#modal .terminal');
   const sameJob=jobId===job.id&&terminal&&$('#modal').open;
   const top=sameJob?terminal.scrollTop:0;
@@ -1420,6 +1434,9 @@ function showJob(job){
   }
   const running=['queued','running'].includes(job.status);
   let timing='';
+  if(running&&['add_member','join_fresh'].includes(job.action)&&job.events.length){
+    timing='<div class="callout neutral">'+esc(job.events.at(-1).message)+'</div>';
+  }
   if(['install','ubuntu_upgrade','mongo_upgrade','arbiter_upgrade'].includes(job.action)){
     const status=job.upgrade_progress||{};
     const duration=seconds=>Math.floor(seconds/60)+'m '+Math.floor(seconds%60)+'s';
@@ -1449,7 +1466,7 @@ function showJob(job){
     if(job.status==='succeeded'&&localStorage.getItem(combinedKey(job.machine_id))===job.id)footer+=nextMongoButton(job.machine_id);
     footer+=button(dataLabel('Kiểm tra lại Ubuntu','Check Ubuntu again'),action,'','',attrs);
   }
-  modal(esc(job.label),`${running?'<div class="progress-track"><i></i></div>':''}<div class="modal-body job-detail"><div class="actions">${jobBadge(job)}<span class="mono">${esc(job.target)}</span></div>${timing}${job.error?errorBox(job.error):''}<pre class="terminal">${job.events.map(e=>`<small>${esc(formatDate(e.time))}</small>  ${esc(e.message)}`).join('\n')||uiText("Đang chờ tác vụ…")}</pre>${job.result?`<div><div class="notice-label">${uiText("Kết quả")}</div><pre>${esc(typeof job.result==='string'?job.result:JSON.stringify(job.result,null,2))}</pre></div>`:''}</div>`,footer);
+  modal(esc(job.label),`${running?'<div class="progress-track"><i></i></div>':''}<div class="modal-body job-detail"><div class="actions">${jobBadge(job)}<span class="mono">${jobTarget(job)}</span></div>${timing}${job.error?errorBox(job.error):''}<pre class="terminal">${job.events.map(e=>`<small>${esc(formatDate(e.time))}</small>  ${esc(e.message)}`).join('\n')||uiText("Đang chờ tác vụ…")}</pre>${job.result?`<div><div class="notice-label">${uiText("Kết quả")}</div><pre>${esc(typeof job.result==='string'?job.result:JSON.stringify(job.result,null,2))}</pre></div>`:''}</div>`,footer);
   if(running&&!demo&&job.action==='install'&&!job.upgrade_progress?.apt_phase){
     const detail=document.createElement('div');
     detail.className='callout neutral';
@@ -2121,8 +2138,8 @@ async function enterWorkspace(auth){
   };
   const cachedState=!demo?window.zmUiCache?.get('mongo:state'):null;
   if(cachedState){
-    state=cachedState;updateChrome();render();restoreOpenJob();
-    refreshState().then(()=>{render();restoreOpenJob();}).catch(()=>{});
+    state=cachedState;updateChrome();render();
+    refreshState().then(()=>{render();restoreOpenJob();}).catch(error=>toast(error.message,true));
   }else{
     await refreshState();await render();restoreOpenJob();
   }

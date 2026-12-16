@@ -81,6 +81,15 @@ def rename_generated_machines(store):
             used.add(name)
 
 
+def fail_lost_member_job(store, job):
+    message = "Tiến trình thêm thành viên đã dừng. Kiểm tra trạng thái cụm trước khi thử lại."
+    finished = now()
+    store.update_fields("jobs", job["id"], {
+        "status": "failed", "finished_at": finished, "error": message,
+        "events": [*job.get("events", []), {"time": finished, "message": message}],
+    }, expected={"status": job["status"]})
+
+
 def create_app(data_dir=None):
     @asynccontextmanager
     async def lifespan(app):
@@ -91,6 +100,9 @@ def create_app(data_dir=None):
         for ws_id, ws_store in ws_stores:
             for job in ws_store.all("jobs"):
                 if job["status"] in {"queued", "running"}:
+                    if job.get("action") in {"add_member", "join_fresh"}:
+                        fail_lost_member_job(ws_store, job)
+                        continue
                     if job.get("action") == "ubuntu_upgrade":
                         ctx = ws_store.get("ubuntu-jobs", job["id"])
                         try:
@@ -897,6 +909,18 @@ def create_app(data_dir=None):
             if plan.get("source_machine"):
                 params["_source_machine"] = plan["source_machine"]
             if job["action"] in {"join_fresh", "add_member"}:
+                def remember_service(service):
+                    machine = plan["machine"]
+                    if service == machine["service"]:
+                        return
+                    saved = store.update_fields("machines", machine["id"], {"service": service},
+                                                expected={k: machine.get(k) for k in ("service", "host", "profile_id", "mongo_endpoint")})
+                    if not saved:
+                        raise ValueError("Hồ sơ VPS đã thay đổi. Kiểm tra service trước khi tiếp tục.")
+                    machine["service"] = service
+                    emit(f"Đã lưu service {service} vào hồ sơ VPS.")
+                params["_remember_service"] = remember_service
+
                 def _open_mongo_port(target_machine, port, log_emit):
                     if not target_machine or target_machine.get("mode") != "ssh":
                         return
@@ -978,6 +1002,10 @@ def create_app(data_dir=None):
                                         expected={"member_hostnames": names})
                 machine = plan.get("machine")
                 if machine:
+                    cleanup = result.get("service_cleanup") or {}
+                    if cleanup.get("state") == "inactive" and cleanup.get("service") and cleanup["service"] != machine["service"]:
+                        store.update_fields("machines", machine["id"], {"service": cleanup["service"]},
+                                            expected={"service": machine["service"], "profile_id": profile["id"], "mongo_endpoint": host})
                     store.update_fields(SCHEDULES, profile["id"], {"enabled": False, "next_run": None},
                                         expected={"machine_id": machine["id"]})
                     emit("Đã gỡ thành viên. Hồ sơ VPS vẫn ở trong danh sách Máy chủ.")
@@ -1011,6 +1039,8 @@ def create_app(data_dir=None):
         public = plan["public"]
         job = {"id": job_id, "machine_id": (plan["machine"] or {}).get("id", ""), "profile_id": (plan["profile"] or {}).get("id") or (plan["machine"] or {}).get("profile_id", ""), "action": public["action"], "label": public["label"], "target": public["target"],
                "status": "queued", "created_at": now(), "events": [], "result": None, "error": None}
+        if public["action"] in {"add_member", "join_fresh"}:
+            job["endpoint"] = plan["params"].get("host") or plan["params"].get("advertise")
         records = [("jobs", job, job["id"])]
         if public["action"] == "ubuntu_upgrade":
             records.append(("ubuntu-jobs", {"params": plan["params"], "info": plan["ubuntu_info"], "plan": plan}, job["id"]))
@@ -1020,7 +1050,19 @@ def create_app(data_dir=None):
             records.append((SCHEDULES, schedule, schedule["id"]))
         store.save_many(records)
         try:
-            app.state.pool.submit(run_job, plan, job, store, active_ws)
+            future = app.state.pool.submit(run_job, plan, job, store, active_ws)
+            if public["action"] in {"add_member", "join_fresh"}:
+                def reconcile(done):
+                    if not done.cancelled() and done.exception() is None:
+                        return
+                    try:
+                        current = store.get("jobs", job_id)
+                        if current["status"] in {"queued", "running"}:
+                            fail_lost_member_job(store, current)
+                    finally:
+                        with app.state.slots.guard:
+                            app.state.slots.active.pop(job_id, None)
+                future.add_done_callback(reconcile)
         except Exception:
             store.update_fields("jobs", job["id"], {"status": "failed", "finished_at": now(), "error": "Không khởi chạy được tác vụ."})
             raise

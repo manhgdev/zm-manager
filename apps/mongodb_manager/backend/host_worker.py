@@ -823,6 +823,55 @@ def provision(p):
     return setup(p)
 
 
+def new_instance_service(instance):
+    separate = f"mongod-manager-{instance}"
+    if any(Path("/etc/mongodb-manager").glob("*/mongod.conf")):
+        return separate
+    data = Path("/var/lib/mongodb")
+    if data.is_symlink() or (data.exists() and any(data.iterdir())):
+        return separate
+    if (os.path.lexists(Path("/etc/systemd/system/mongod.service"))
+            or any(Path("/etc/systemd/system/mongod.service.d").glob("*.conf"))):
+        return separate
+    state = run(["systemctl", "show", "--all", "mongod", "-p", "ActiveState", "-p", "UnitFileState",
+                 "-p", "FragmentPath", "-p", "DropInPaths"], check=False)
+    props = dict(line.split("=", 1) for line in state.splitlines() if "=" in line)
+    if (props.get("ActiveState") != "inactive" or props.get("UnitFileState") != "disabled"
+            or props.get("DropInPaths") != "" or props.get("FragmentPath") not in {
+                "/lib/systemd/system/mongod.service", "/usr/lib/systemd/system/mongod.service"}):
+        return separate
+    # Only shadow an unused package unit with its original configuration.
+    config = Path("/etc/mongod.conf")
+    if not config.is_file() or config.is_symlink():
+        return separate
+    files = run(["dpkg-query", "-W", "-f=${Conffiles}", "mongodb-org-server"], check=False)
+    checksum = hashlib.md5(config.read_bytes(), usedforsecurity=False).hexdigest()
+    if not any(line.split() == ["/etc/mongod.conf", checksum] for line in files.splitlines()):
+        return separate
+    return "mongod"
+
+
+def valid_unit_path(service, fragment):
+    if service == "mongod":
+        return fragment in {"/lib/systemd/system/mongod.service", "/usr/lib/systemd/system/mongod.service"}
+    return fragment == f"/etc/systemd/system/{service}.service"
+
+
+def managed_instance(service):
+    match = re.fullmatch(r"mongod-manager-([a-z][a-z0-9-]{0,30})", service)
+    if match:
+        return match[1]
+    if service == "mongod":
+        try:
+            unit = Path("/etc/systemd/system/mongod.service.d/manager.conf").read_text()
+        except OSError:
+            return None
+        match = re.search(r"^ExecStart=/usr/bin/mongod --config /etc/mongodb-manager/([a-z][a-z0-9-]{0,30})/mongod\.conf$", unit, re.M)
+        if match:
+            return match[1]
+    return None
+
+
 def setup(p, bootstrap=True):
     if linux_info().get("ID") != "ubuntu" or not shutil.which("systemctl"):
         raise RuntimeError("Setup service chỉ hỗ trợ Ubuntu dùng systemd.")
@@ -830,7 +879,7 @@ def setup(p, bootstrap=True):
         raise RuntimeError("Cần cài MongoDB Server và mongosh trước.")
     instance = p["instance"]
     port = p["port"]
-    service = f"mongod-manager-{instance}"
+    service = new_instance_service(instance)
     root = Path("/etc/mongodb-manager") / instance
     data = Path("/var/lib/mongodb-manager") / instance
     check_instance_target(p)
@@ -861,9 +910,16 @@ def setup(p, bootstrap=True):
     configpath.write_text(json.dumps(config, indent=2))
     os.chown(configpath, account.pw_uid, account.pw_gid)
     configpath.chmod(0o600)
-    unit = Path(f"/etc/systemd/system/{service}.service")
-    unit.write_text(f"[Unit]\nDescription=MongoDB Manager {instance}\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nUser=mongodb\nGroup=mongodb\nExecStart=/usr/bin/mongod --config {configpath}\nRestart=on-failure\nLimitNOFILE=64000\nTimeoutStopSec=120\n\n[Install]\nWantedBy=multi-user.target\n")
-    event("Đã tạo cấu hình và service riêng. Khởi động với keyfile và auth…")
+    if service == "mongod":
+        unit = Path("/etc/systemd/system/mongod.service.d/manager.conf")
+        unit.parent.mkdir(mode=0o755, exist_ok=True)
+        contents = f"[Service]\nExecStart=\nExecStart=/usr/bin/mongod --config {configpath}\nRestart=on-failure\nTimeoutStopSec=120\n"
+    else:
+        unit = Path(f"/etc/systemd/system/{service}.service")
+        contents = f"[Unit]\nDescription=MongoDB Manager {instance}\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nUser=mongodb\nGroup=mongodb\nExecStart=/usr/bin/mongod --config {configpath}\nRestart=on-failure\nLimitNOFILE=64000\nTimeoutStopSec=120\n\n[Install]\nWantedBy=multi-user.target\n"
+    with unit.open("x") as output:
+        output.write(contents)
+    event(f"Đã tạo cấu hình và service {service}. Khởi động với keyfile và auth…")
     run(["systemctl", "daemon-reload"])
     run(["systemctl", "enable", "--now", service])
     if not bootstrap:
@@ -959,6 +1015,22 @@ def retire_member(p):
     pid = run(["systemctl", "show", "-p", "MainPID", "--value", service])
     listeners = run(["ss", "-Hlnpt", f"sport = :{port}"]).splitlines()
     state = run(["systemctl", "is-active", service], check=False)
+    # A default profile can outlive a separately provisioned Manager instance.
+    if (service == "mongod" and pid == "0" and state in {"failed", "inactive"}
+            and p.get("member_present") and p.get("process_id") and not p.get("storage_pid")):
+        owners = {owner for row in listeners for owner in re.findall(r'"mongod",pid=(\d+),', row)}
+        if len(owners) == 1:
+            owner = owners.pop()
+            groups = (Path("/proc") / owner / "cgroup").read_text().splitlines()
+            units = {part for group in groups for part in group.split("/") if part.endswith(".service")}
+            if len(units) == 1:
+                unit = units.pop()
+                if re.fullmatch(r"mongod-manager-[a-z][a-z0-9-]{0,30}\.service", unit):
+                    candidate = unit[:-8]
+                    if (run(["systemctl", "show", "-p", "MainPID", "--value", candidate]) != owner
+                            or run(["systemctl", "is-active", candidate], check=False) != "active"):
+                        raise ValueError("Dịch vụ MongoDB đã đổi trạng thái hoặc PID. Kiểm tra lại trước khi gỡ.")
+                    service, pid, state = candidate, owner, "active"
     if p.get("storage_pid") and pid != str(p["storage_pid"]):
         raise ValueError("Tiến trình mongod đã đổi sau khi kiểm tra thư mục dữ liệu.")
     if pid == "0" and state == "inactive":
@@ -1062,9 +1134,9 @@ print(JSON.stringify({empty:!!(h.ok && h.isWritablePrimary && !h.setName && !h.i
 def prepare_instance(p):
     # A removed node can still own the port under its original service name.
     service = p.get('service', '')
-    match = re.fullmatch(r'mongod-manager-([a-z][a-z0-9-]{0,30})', service)
-    if match and run(['systemctl', 'is-active', service], check=False) == 'active':
-        live_root = Path('/etc/mongodb-manager') / match.group(1)
+    live_instance = managed_instance(service)
+    if live_instance and run(['systemctl', 'is-active', service], check=False) == 'active':
+        live_root = Path('/etc/mongodb-manager') / live_instance
         live_path = live_root / 'mongod.conf'
         pid = run(['systemctl', 'show', service, '-p', 'MainPID', '--value'])
         argv = (Path('/proc') / str(int(pid)) / 'cmdline').read_bytes().rstrip(b'\0').split(b'\0')
@@ -1132,10 +1204,10 @@ def prepare_instance(p):
         mismatches = [name for name, valid in checks.items() if not valid]
         if mismatches:
             raise RuntimeError('Instance có sẵn không khớp: ' + ', '.join(mismatches) + '. Không ghi đè cấu hình.')
-        service = 'mongod-manager-' + p['instance']
+        service = "mongod" if managed_instance("mongod") == p["instance"] else "mongod-manager-" + p["instance"]
         if run(['systemctl', 'is-active', service], check=False) != 'active':
             unit = run(['systemctl', 'show', '-p', 'FragmentPath', '--value', service])
-            if unit != f'/etc/systemd/system/{service}.service':
+            if not valid_unit_path(service, unit):
                 raise ValueError('Không tìm thấy unit systemd do Manager tạo cho instance cũ.')
             exec_start = run(['systemctl', 'show', '-p', 'ExecStart', '--value', service])
             if f'argv[]=/usr/bin/mongod --config /etc/mongodb-manager/{p["instance"]}/mongod.conf ;' not in exec_start:
@@ -1585,6 +1657,7 @@ def arbiter_packages(action, p):
 
 
 STARTUP_HINTS = (
+    (r"SERVER-121912|Linux kernel versions .*known incompatibility", "Kernel Linux không tương thích với MongoDB (SERVER-121912). Kiểm tra phiên bản kernel trước khi thử lại."),
     (r"address already in use|EADDRINUSE", "Cổng bị chiếm. Đối chiếu PID đang lắng nghe với MainPID của service."),
     (r"permissions on .*too open", "Keyfile cho phép nhóm hoặc người khác truy cập. Kiểm tra quyền keyfile."),
     (r"permission denied|operation not permitted", "Truy cập bị từ chối. Kiểm tra owner và quyền của dbPath, đường dẫn log và keyfile."),
@@ -1598,9 +1671,8 @@ def startup_diagnosis(service, port=None):
     state = run(["systemctl", "show", service, "-p", "ActiveState", "-p", "Result", "-p", "MainPID", "-p", "ExecMainStatus"], check=False)
     journal = run(["journalctl", "-b", "-u", service, "-n", "100", "--no-pager", "-o", "cat"], check=False)
     paths = {}
-    match = re.fullmatch(r"mongod-manager-([a-z][a-z0-9-]{0,30})", service)
-    if match:
-        instance = match[1]
+    instance = managed_instance(service)
+    if instance:
         config = Path("/etc/mongodb-manager") / instance / "mongod.conf"
         try:
             settings = json.loads(config.read_text())
@@ -1623,10 +1695,10 @@ def startup_diagnosis(service, port=None):
 def repair_keyfile(service):
     import pwd
     import stat
-    match = re.fullmatch(r"mongod-manager-([a-z][a-z0-9-]{0,30})", service)
-    if not match:
+    instance = managed_instance(service)
+    if not instance:
         raise ValueError("Chỉ sửa keyfile của instance do Manager tạo.")
-    root = Path("/etc/mongodb-manager") / match[1]
+    root = Path("/etc/mongodb-manager") / instance
     config = root / "mongod.conf"
     key = root / "keyfile"
 
@@ -1634,7 +1706,7 @@ def repair_keyfile(service):
         return run(["systemctl", "show", service, "-p", name, "--value"])
 
     if (prop("ActiveState") not in {"inactive", "failed"} or prop("User") != "mongodb"
-            or prop("FragmentPath") != f"/etc/systemd/system/{service}.service"
+            or not valid_unit_path(service, prop("FragmentPath"))
             or f"argv[]=/usr/bin/mongod --config {config} ;" not in prop("ExecStart")):
         raise ValueError("Cần instance Manager đã dừng và dùng đúng cấu hình.")
     if config.resolve() != config or json.loads(config.read_text()).get("security", {}).get("keyFile") != str(key):

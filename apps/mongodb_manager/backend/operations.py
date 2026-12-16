@@ -1,4 +1,6 @@
 import copy
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 import ipaddress
 import json
 import os
@@ -11,7 +13,7 @@ from urllib.parse import quote
 
 from bson import BSON, json_util
 from bson.errors import BSONError
-from pymongo import MongoClient
+from pymongo import MongoClient, timeout as mongo_timeout
 from pymongo.errors import AutoReconnect, OperationFailure, PyMongoError
 
 from shared.manager_core.transport import run_worker
@@ -611,6 +613,47 @@ def stop_member_service(profile, machine, host, member_present, storage_pid=None
                     "process_id": process_id, "member_present": member_present, "storage_pid": storage_pid, **identity}, lambda _: None)
 
 
+def wait_member_endpoint(profile, host, machine, emit):
+    """Bound only the post-start hello check, never replica synchronization."""
+    deadline = time.monotonic() + 60
+    next_progress = deadline - 55
+    probe = dict(profile, username="", password="")
+    diagnostic = None
+    next_check = 0
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        while (remaining := deadline - time.monotonic()) > 0:
+            if diagnostic is not None and diagnostic.done():
+                try:
+                    report = diagnostic.result()
+                except Exception:
+                    report = {}
+                if "ActiveState=failed" in report.get("systemd", "").splitlines():
+                    raise RuntimeError(f"{machine['service']} không khởi động được trên {host}. "
+                                       + " ".join(report.get("findings", [])))
+                diagnostic = None
+            if time.monotonic() >= next_progress:
+                emit(f"Đang chờ MongoDB tại {host} · {int(60 - remaining)}/60 giây.")
+                next_progress += 5
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                with mongo_timeout(min(1, remaining)):
+                    with client(probe, direct=host) as node:
+                        return node.admin.command("hello")
+            except PyMongoError:
+                if diagnostic is None and machine and machine.get("mode") == "ssh" and time.monotonic() >= next_check:
+                    next_check = time.monotonic() + 5
+                    diagnostic = pool.submit(copy_context().run, host_run, machine, "service",
+                                             {"operation": "diagnose", "mongo_port": int(host.rsplit(":", 1)[1])},
+                                             lambda _: None)
+                time.sleep(max(0, min(0.2, deadline - time.monotonic())))
+        raise RuntimeError(f"Hết 60 giây chờ MongoDB tại {host}. Kiểm tra dịch vụ và kết nối mạng trước khi thử lại.")
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
 def execute(action, p, profile, machine, emit):
     if action == "convert_role":
         host = p["host"]
@@ -716,18 +759,12 @@ def execute(action, p, profile, machine, emit):
             emit('Đã đối chiếu keyfile nguồn/đích. Giữ nguyên cấu hình và dữ liệu node đã chuẩn bị.')
         else:
             prepared = host_run(machine, "prepare_member", params, emit)
+            if callable(p.get("_remember_service")):
+                p["_remember_service"](prepared["service"])
         if callable(p.get("_open_port")):
             p["_open_port"](machine, p["port"], emit)
         emit("Service node đích: " + prepared["service"] + ". Kiểm tra endpoint từ máy quản trị…")
-        for attempt in range(30):
-            try:
-                with client(dict(profile, username="", password=""), direct=p["advertise"]) as node:
-                    node.admin.command("hello")
-                break
-            except PyMongoError:
-                if attempt == 29:
-                    raise RuntimeError("Node đã được chuẩn bị nhưng endpoint chưa truy cập được. Kiểm tra firewall/địa chỉ quảng bá; dùng Thêm node đã chuẩn bị sau khi sửa mạng.") from None
-                time.sleep(1)
+        wait_member_endpoint(profile, p["advertise"], dict(machine, service=prepared["service"]), emit)
         emit('Kiểm tra VPS đích kết nối tới các member và chính endpoint quảng bá…')
         host_run(machine, 'member_network', {'endpoints': [p['advertise']] + [m['host'] for m in cfg['members']]}, emit)
         emit('Bước 5/6: Thêm membership bằng reconfig thông thường…')
@@ -895,7 +932,7 @@ def execute(action, p, profile, machine, emit):
             emit('Kiểm tra node đã chuẩn bị tại ' + p['host'] + '…')
             hello = None
             try:
-                with client(dict(profile, username="", password=""), direct=p["host"]) as node:
+                with mongo_timeout(5), client(dict(profile, username="", password=""), direct=p["host"]) as node:
                     hello = node.admin.command("hello")
             except PyMongoError:
                 if machine and machine.get("mode") == "ssh":
@@ -908,13 +945,9 @@ def execute(action, p, profile, machine, emit):
                         started_ok = True
                     except Exception as exc:
                         emit(f'Khởi động {service} chưa thành công ({exc}).')
-                        if service.startswith("mongod-manager-"):
-                            try:
-                                emit(f'Đang thử sửa quyền keyfile cho {service}…')
-                                host_run(machine, "service", {"service": service, "operation": "repair_keyfile", "mongo_port": port}, emit)
-                                started_ok = True
-                            except Exception as repair_exc:
-                                emit(f'Sửa keyfile không khả dụng ({repair_exc}).')
+                        environment = host_run(machine, "preflight", {}, lambda _: None)
+                        if environment.get("mongodb_detected", True) or environment.get("service_state") == "failed":
+                            raise RuntimeError(f"Không khởi động được {service} trên {p['host']}: {exc}") from exc
                     if started_ok:
                         try:
                             host_run(machine, "service", {"service": service, "operation": "enable", "mongo_port": port}, emit)
@@ -922,16 +955,9 @@ def execute(action, p, profile, machine, emit):
                             pass
                         if callable(p.get("_open_port")):
                             p["_open_port"](machine, port, emit)
-                        for _ in range(5):
-                            time.sleep(2)
-                            try:
-                                with client(dict(profile, username="", password=""), direct=p["host"]) as node:
-                                    hello = node.admin.command("hello")
-                                    break
-                            except PyMongoError:
-                                pass
+                        hello = wait_member_endpoint(profile, p["host"], machine, emit)
                     if hello is None and p.get("_source_machine") and p.get("source_endpoint"):
-                        emit('Dịch vụ sẵn có chưa chạy/chưa cài đặt; tự động chuyển sang cài đặt và cấu hình VPS qua SSH (đồng bộ keyfile từ Primary)…')
+                        emit('Không tìm thấy MongoDB trên VPS; tự động chuyển sang cài đặt và cấu hình VPS qua SSH (đồng bộ keyfile từ Primary)…')
                         arbiter = bool(p.get("arbiter", False))
                         join_params = {
                             "instance": "arbiter" if arbiter else "secondary",
@@ -945,6 +971,7 @@ def execute(action, p, profile, machine, emit):
                             "source_endpoint": p["source_endpoint"],
                             "_source_machine": p["_source_machine"],
                             "_open_port": p.get("_open_port"),
+                            "_remember_service": p.get("_remember_service"),
                         }
                         return execute("join_fresh", join_params, profile, machine, emit)
                 if hello is None:

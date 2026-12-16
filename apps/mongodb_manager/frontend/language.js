@@ -152,7 +152,7 @@ const englishLabels = {
   "Kiểm tra repository và cài package Community 8.0 hoặc 9.0 đúng phiên bản Ubuntu.": "Check the repository and install Community 8.0 or 9.0 for your Ubuntu release.",
   "Cài package": "Install packages",
   "Tạo replica set": "Create replica set",
-  "Tạo instance mới với service riêng, keyfile và tài khoản quản trị.": "Create an instance with a dedicated service, keyfile and administrator account.",
+  "Tạo instance mới với keyfile và tài khoản quản trị. VPS mới dùng service mongod.": "Create an instance with a keyfile and administrator account. Fresh servers use the mongod service.",
   "Bắt đầu setup": "Start setup",
   "Xem nhật ký dịch vụ": "View service logs",
   "Đọc 100 dòng journal gần nhất của service đã cấu hình.": "Read the latest 100 journal entries for this service.",
