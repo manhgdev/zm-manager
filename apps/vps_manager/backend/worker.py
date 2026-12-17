@@ -187,9 +187,18 @@ def command(args, check=True, timeout=60):
     )
     if check and proc.returncode:
         if args[:2] == ["nginx","-t"] or args[0]=="unshare":
-            location = re.search(r" in (/[^\n]+?:\d+)",proc.stderr)
+            location = re.search(r" in (/[^\n]+?:\d+)", proc.stderr)
+            detail_match = re.search(r"nginx:\s*\[(?:emerg|alert|crit|error)\]\s*([^\n]+)", proc.stderr)
+            detail = ""
+            if detail_match:
+                detail = re.sub(r"\s+in\s+/[^\n]+?:\d+\s*$", "", detail_match[1]).strip()[:220]
             reason = "Cấu hình Nginx không hợp lệ" if "nginx:" in proc.stderr else "Không chạy được kiểm tra cô lập"
-            raise ValueError(reason + (" · "+location[1] if location else "")+".")
+            parts = [reason]
+            if location:
+                parts.append(location[1])
+            if detail:
+                parts.append(detail)
+            raise ValueError(" · ".join(parts) + ".")
         tail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()[-350:]
         show_tail = tail and (args[0] == "certbot" or "apt" in os.path.basename(args[0]))
         raise ValueError(f"{args[0]} thất bại (exit {proc.returncode})" + (f": {tail}" if show_tail else "."))
@@ -902,10 +911,11 @@ def issue_certificate(domain, params, cert_name=None):
     email = params["email"]
     if mode not in {"http", "cloudflare"} or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
         raise ValueError("Kiểm tra email và phương thức xác thực.")
-    if not shutil.which("certbot"):
+    certbot_bin = _certbot_bin()
+    if not certbot_bin:
         raise ValueError("Cài Certbot và plugin trong Software Center trước.")
     name = cert_name or ("zm-" + domain)
-    args = ["certbot", "certonly", "--non-interactive", "--agree-tos", "--email", email,
+    args = [certbot_bin, "certonly", "--non-interactive", "--agree-tos", "--email", email,
             "--cert-name", name, "-d", domain, "--keep-until-expiring",
             "--deploy-hook", "nginx -t && systemctl reload nginx"]
     for alias in dict.fromkeys(params.get("names", [])):
@@ -2125,44 +2135,232 @@ def execute(action, p):
     if action == "cloudflare-token":
         return save_cloudflare_token(p)
     if action == "ssl-renew-test":
-        if not shutil.which("certbot"):
+        certbot_bin = _certbot_bin()
+        if not certbot_bin:
             raise ValueError("Cần cài Certbot trong Software Center trước.")
         event("Certbot · Kiểm tra gia hạn toàn bộ chứng chỉ…")
-        command(["certbot", "renew", "--dry-run"], timeout=600)
+        command([certbot_bin, "renew", "--dry-run"], timeout=600)
         return {"renewal_test": "ok"}
     if action == "nginx-export":
-        root = Path("/etc/nginx")
-        inv = discover_sites(root)
-        wanted = set(p.get("file_ids") or [])
-        include_ssl = bool(p.get("include_ssl"))
-        seen = set()
-        exported = []
-        for site in inv["sites"]:
-            fid = site["file_id"]
-            if (wanted and fid not in wanted) or fid in seen:
-                continue
-            seen.add(fid)
-            src = Path(site["source"])
-            if not src.is_file():
-                continue
-            item = {"filename": src.name, "in_conf_d": "/conf.d/" in str(src), "content": src.read_text(errors="replace"), "enabled": site["enabled"], "ssl": []}
-            if include_ssl:
-                cert_names = set(re.findall(r"/etc/letsencrypt/live/([^/\s;]+)/", item["content"]))
-                for cname in cert_names:
-                    cert_dir = Path("/etc/letsencrypt/live") / cname
-                    fc, pk = cert_dir / "fullchain.pem", cert_dir / "privkey.pem"
-                    if fc.exists() and pk.exists():
-                        item["ssl"].append({"domain": cname, "fullchain": fc.read_text(), "privkey": pk.read_text()})
-            exported.append(item)
-        return {"sites": exported}
+        return _export_nginx_sites(
+            Path("/etc/nginx"),
+            LETSENCRYPT_DIR,
+            set(p.get("file_ids") or []),
+            bool(p.get("include_ssl")),
+        )
     if action == "nginx-import":
         if not shutil.which("nginx") and not Path("/etc/nginx").exists():
             raise ValueError("Nginx chưa được cài trên VPS đích. Cài Nginx trong Software Center trước.")
-        root = Path("/etc/nginx")
+        return _import_nginx_sites(Path("/etc/nginx"), LETSENCRYPT_DIR, p)
+    raise ValueError("Thao tác không hợp lệ.")
+
+
+_SKIP_NGINX_AUX_DIRS = {"conf.d", "sites-available", "sites-enabled", "zm-disabled", "zm-backups", "modules-enabled"}
+_SKIP_SSL_BUNDLES = {"ca-certificates.crt", "ca-bundle.crt"}
+
+
+def _classify_aux_path(candidate, root, le_dir, ssl_dir):
+    """Map an auxiliary config/cert path under root/le_dir/ssl_dir to (scope, rel_posix) or None."""
+    for scope, base in (("letsencrypt", le_dir), ("nginx", root), ("ssl", ssl_dir)):
+        try:
+            rel = candidate.relative_to(base)
+        except ValueError:
+            continue
+        parts = rel.parts
+        if not parts or ".." in parts:
+            return None
+        if scope == "nginx" and (parts[0] in _SKIP_NGINX_AUX_DIRS or parts == ("nginx.conf",) or parts == ("mime.types",)):
+            return None
+        if scope == "ssl" and parts[-1] in _SKIP_SSL_BUNDLES:
+            return None
+        return scope, "/".join(parts)
+    return None
+
+
+def _collect_nginx_aux_files(content, root, le_dir, include_ssl, out_map, ssl_dir=None, seen=None):
+    """Recursively collect included snippets, dhparams, auth files, and custom SSL files referenced by a site config."""
+    if ssl_dir is None:
+        ssl_dir = Path("/etc/ssl")
+    if seen is None:
+        seen = set()
+    ssl_directives = {"ssl_certificate", "ssl_certificate_key", "ssl_trusted_certificate", "ssl_client_certificate", "ssl_password_file"}
+    secret_directives = {"ssl_certificate_key", "ssl_password_file"}
+    for words, _ in walk_directives(nginx_blocks(content)):
+        if len(words) != 2:
+            continue
+        directive, raw_arg = words[0], words[1]
+        if "$" in raw_arg or raw_arg.startswith("data:"):
+            continue
+        if directive not in {"include", "ssl_dhparam", "auth_basic_user_file"} and not (include_ssl and directive in ssl_directives):
+            continue
+        pattern = Path(raw_arg) if Path(raw_arg).is_absolute() else (root / raw_arg)
+        matches = sorted(glob.glob(str(pattern))) if directive == "include" else ([str(pattern)] if pattern.exists() else [])
+        for matched in matches:
+            mpath = Path(matched)
+            classified = _classify_aux_path(mpath, root, le_dir, ssl_dir)
+            if not classified:
+                continue
+            scope, rel_posix = classified
+            if scope == "letsencrypt" and rel_posix.startswith("live/"):
+                rel_parts = Path(rel_posix).parts
+                if len(rel_parts) == 3 and rel_parts[2].endswith(".pem"):
+                    continue
+            try:
+                if not mpath.is_file() or mpath.stat().st_size > 512_000:
+                    continue
+                real_m = mpath.resolve()
+            except OSError:
+                continue
+            key = (scope, rel_posix)
+            if key not in out_map:
+                mode = mpath.stat().st_mode & 0o777
+                is_secret = directive in secret_directives or rel_posix.endswith((".key", "privkey.pem")) or (mode & 0o077) == 0
+                out_map[key] = {
+                    "scope": scope,
+                    "rel": rel_posix,
+                    "content": mpath.read_text(errors="replace"),
+                    "secret": is_secret,
+                }
+            if directive == "include" and real_m not in seen and len(seen) < 64:
+                seen.add(real_m)
+                _collect_nginx_aux_files(out_map[key]["content"], root, le_dir, include_ssl, out_map, ssl_dir, seen)
+
+
+def _live_cert_names(content, le_dir):
+    pattern = r"(?:" + re.escape(str(le_dir).rstrip("/")) + r"|/etc/letsencrypt)/live/([^/\s;]+)/"
+    return sorted(set(re.findall(pattern, content)))
+
+
+def _export_nginx_sites(root, le_dir, wanted, include_ssl, ssl_dir=None):
+    inv = discover_sites(root)
+    seen = set()
+    exported = []
+    aux_map = {}
+    for site in inv["sites"]:
+        fid = site["file_id"]
+        if (wanted and fid not in wanted) or fid in seen:
+            continue
+        seen.add(fid)
+        src = Path(site["source"])
+        if not src.is_file():
+            continue
+        content = src.read_text(errors="replace")
+        item = {
+            "filename": src.name,
+            "in_conf_d": "/conf.d/" in str(src),
+            "content": content,
+            "enabled": site["enabled"],
+            "ssl": [],
+            "extra_files": [],
+        }
+        site_aux = {}
+        _collect_nginx_aux_files(content, root, le_dir, include_ssl, site_aux, ssl_dir=ssl_dir)
+        for key, val in site_aux.items():
+            if key not in aux_map:
+                aux_map[key] = val
+                item["extra_files"].append(val)
+        if include_ssl:
+            for cname in _live_cert_names(content, le_dir):
+                cert_dir = le_dir / "live" / cname
+                fc, pk = cert_dir / "fullchain.pem", cert_dir / "privkey.pem"
+                if fc.exists() and pk.exists():
+                    pem_files = {ep.name: ep.read_text() for ep in sorted(cert_dir.glob("*.pem")) if ep.is_file()}
+                    item["ssl"].append({
+                        "domain": cname,
+                        "fullchain": pem_files["fullchain.pem"],
+                        "privkey": pem_files["privkey.pem"],
+                        "files": pem_files,
+                    })
+        exported.append(item)
+    return {"sites": exported}
+
+
+def _ensure_nginx_runtime_dirs(content, log_root=None, cache_root=None):
+    if log_root is None:
+        log_root = Path("/var/log/nginx")
+    if cache_root is None:
+        cache_root = Path("/var/cache/nginx")
+    for words, _ in walk_directives(nginx_blocks(content)):
+        if len(words) < 2 or "$" in words[1]:
+            continue
+        if words[0] in {"access_log", "error_log"} and words[1] != "off" and not words[1].startswith("syslog:"):
+            p = Path(words[1])
+            if p.is_absolute() and ".." not in p.parts and str(p).startswith(str(log_root) + "/") and p.parent != log_root:
+                p.parent.mkdir(parents=True, exist_ok=True)
+        elif words[0] in {"proxy_cache_path", "fastcgi_cache_path", "uwsgi_cache_path", "scgi_cache_path"}:
+            p = Path(words[1])
+            if p.is_absolute() and ".." not in p.parts and (p == cache_root or str(p).startswith(str(cache_root) + "/")):
+                p.mkdir(parents=True, exist_ok=True)
+
+
+def _cert_domains_for_reissue(cname, content, le_dir):
+    import ssl
+
+    cert_file = le_dir / "live" / cname / "fullchain.pem"
+    if cert_file.is_file():
+        try:
+            decoded = ssl._ssl._test_decode_cert(str(cert_file))
+            sans = [val.strip().lower() for kind, val in decoded.get("subjectAltName", ()) if kind == "DNS" and "." in val]
+            if sans:
+                uniq = list(dict.fromkeys(sans))
+                uniq.sort(key=lambda d: (1 if d.startswith("*.") else 0))
+                return uniq
+        except (ValueError, OSError, ssl.SSLError):
+            pass
+    block_domains = []
+    all_domains = []
+    needle = f"/live/{cname}/"
+    for w, children in walk_directives(nginx_blocks(content)):
+        if w != ["server"]:
+            continue
+        snames = [
+            d.lower()
+            for cw, _ in children if cw[0] == "server_name"
+            for d in cw[1:] if "." in d and d != "_"
+        ]
+        all_domains.extend(snames)
+        if any(cw[0] in {"ssl_certificate", "ssl_certificate_key"} and needle in " ".join(cw[1:]) for cw, _ in walk_directives(children)):
+            block_domains.extend(snames)
+    chosen = list(dict.fromkeys(block_domains or all_domains))
+    chosen.sort(key=lambda d: (1 if d.startswith("*.") else 0))
+    return chosen
+
+
+def _import_nginx_sites(root, le_dir, p, ssl_dir=None, log_root=None, cache_root=None):
+    if ssl_dir is None:
+        ssl_dir = Path("/etc/ssl")
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / ".zm-vps.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
         overwrite = bool(p.get("overwrite"))
         imported = []
         created_paths = []
+        overwritten_files = []
+        replaced_links = []
+        scope_roots = {"nginx": root, "letsencrypt": le_dir, "ssl": ssl_dir}
+        combined_texts = []
+
         for item in p.get("sites") or []:
+            for extra in item.get("extra_files") or []:
+                scope = extra.get("scope")
+                rel = (extra.get("rel") or "").strip().lstrip("/")
+                base = scope_roots.get(scope)
+                if not base or not rel:
+                    continue
+                rel_parts = Path(rel).parts
+                if not rel_parts or ".." in rel_parts:
+                    continue
+                if scope == "nginx" and (rel_parts[0] in _SKIP_NGINX_AUX_DIRS or rel_parts in {("nginx.conf",), ("mime.types",)}):
+                    continue
+                aux_dest = base / Path(*rel_parts)
+                if os.path.lexists(aux_dest):
+                    continue
+                event("Ghi " + str(aux_dest))
+                atomic_write(aux_dest, extra.get("content") or "")
+                os.chmod(aux_dest, 0o600 if extra.get("secret") else 0o644)
+                created_paths.append(aux_dest)
+                combined_texts.append(extra.get("content") or "")
+
             name = Path(item["filename"]).name
             if not name or "/" in name or ".." in name:
                 continue
@@ -2172,27 +2370,57 @@ def execute(action, p):
             if existed and not overwrite:
                 imported.append(name + " (bỏ qua: đã tồn tại)")
                 continue
-            needed_certs = set(re.findall(r"/etc/letsencrypt/live/([^/\s;]+)/", item["content"]))
+
+            content = item["content"]
+            combined_texts.append(content)
+            needed_certs = set(_live_cert_names(content, le_dir))
             for cert in item.get("ssl") or []:
-                cdir = Path("/etc/letsencrypt/live") / Path(cert["domain"]).name
+                cdir = le_dir / "live" / Path(cert["domain"]).name
                 cdir.mkdir(parents=True, exist_ok=True)
-                atomic_write(cdir / "fullchain.pem", cert["fullchain"])
-                atomic_write(cdir / "privkey.pem", cert["privkey"])
-                os.chmod(cdir / "privkey.pem", 0o600)
-            missing_certs = [c for c in needed_certs if not (Path("/etc/letsencrypt/live") / c / "fullchain.pem").exists()]
+                pem_map = dict(cert.get("files") or {})
+                if "fullchain" in cert:
+                    pem_map.setdefault("fullchain.pem", cert["fullchain"])
+                if "privkey" in cert:
+                    pem_map.setdefault("privkey.pem", cert["privkey"])
+                for pem_name, pem_body in pem_map.items():
+                    safe_pem = Path(pem_name).name
+                    if not safe_pem or "/" in pem_name or ".." in pem_name:
+                        continue
+                    pem_dest = cdir / safe_pem
+                    atomic_write(pem_dest, pem_body)
+                    if "key" in safe_pem.lower():
+                        os.chmod(pem_dest, 0o600)
+            missing_certs = [c for c in needed_certs if not (le_dir / "live" / c / "fullchain.pem").exists()]
             if missing_certs:
-                raise ValueError("Thiếu chứng chỉ SSL trên VPS nguồn/đích cho: " + ", ".join(missing_certs) + ". Hãy kiểm tra VPS nguồn hoặc bỏ tích SSL/cấp SSL lại.")
+                for cp in reversed(created_paths):
+                    cp.unlink(missing_ok=True)
+                raise ValueError(
+                    "Thiếu chứng chỉ SSL trên VPS nguồn/đích cho: "
+                    + ", ".join(sorted(missing_certs))
+                    + ". Hãy kiểm tra VPS nguồn hoặc bỏ tích SSL/cấp SSL lại."
+                )
+
+            _ensure_nginx_runtime_dirs(content, log_root=log_root, cache_root=cache_root)
+            if existed:
+                overwritten_files.append((dest, dest.read_text(errors="replace"), dest.stat().st_mode & 0o777))
             event("Ghi " + str(dest))
-            atomic_write(dest, item["content"])
+            atomic_write(dest, content)
             if not existed:
                 created_paths.append(dest)
             if not item.get("in_conf_d") and item.get("enabled", True):
                 link = root / "sites-enabled" / name
                 link.parent.mkdir(parents=True, exist_ok=True)
-                if not link.exists():
+                if os.path.lexists(link):
+                    if link.is_symlink() and (not link.exists() or link.resolve() != dest.resolve()):
+                        old_target = os.readlink(link)
+                        link.unlink()
+                        link.symlink_to(dest)
+                        replaced_links.append((link, old_target))
+                else:
                     link.symlink_to(dest)
                     created_paths.append(link)
             imported.append(name)
+
         event("nginx -t && systemctl reload nginx")
         try:
             command(["nginx", "-t"])
@@ -2200,31 +2428,38 @@ def execute(action, p):
         except Exception:
             for cp in reversed(created_paths):
                 cp.unlink(missing_ok=True)
+            for dest_file, old_text, old_mode in reversed(overwritten_files):
+                atomic_write(dest_file, old_text)
+                os.chmod(dest_file, old_mode)
+            for link_path, old_target in reversed(replaced_links):
+                link_path.unlink(missing_ok=True)
+                link_path.symlink_to(old_target)
+            command(["nginx", "-t"], False)
             raise
+
         if p.get("update_renewal") and p.get("token") and p.get("email") and _certbot_bin():
             save_cloudflare_token({"token": p["token"], "name": "default", "update_renewal": True})
             issued_any = False
             for item in p.get("sites") or []:
-                certs = sorted(set(re.findall(r"/etc/letsencrypt/live/([^/\s;]+)/", item.get("content", ""))))
-                domains = [
-                    d for w, children in walk_directives(nginx_blocks(item.get("content", "")))
-                    if w == ["server"]
-                    for cw, _ in children if cw[0] == "server_name"
-                    for d in cw[1:] if "." in d and not d.startswith("*")
-                ]
-                domains = list(dict.fromkeys(domains))
-                if not certs or not domains:
-                    continue
+                content = item.get("content", "")
+                certs = _live_cert_names(content, le_dir)
                 for cname in certs:
-                    if (LETSENCRYPT_DIR / "renewal" / f"{cname}.conf").is_file():
+                    if (le_dir / "renewal" / f"{cname}.conf").is_file():
                         continue
-                    live_dir = LETSENCRYPT_DIR / "live" / cname
+                    domains = _cert_domains_for_reissue(cname, content, le_dir)
+                    if not domains:
+                        continue
+                    live_dir = le_dir / "live" / cname
                     backup_live = None
                     if live_dir.exists():
-                        backup_live = LETSENCRYPT_DIR / "live" / f".{cname}.bak-{time.time_ns()}"
+                        backup_live = le_dir / "live" / f".{cname}.bak-{time.time_ns()}"
                         live_dir.rename(backup_live)
                     try:
-                        issue_certificate(domains[0], {"method": "cloudflare", "email": p["email"], "token": p["token"], "names": domains[1:]}, cert_name=cname)
+                        issue_certificate(
+                            domains[0],
+                            {"method": "cloudflare", "email": p["email"], "token": p["token"], "names": domains[1:]},
+                            cert_name=cname,
+                        )
                         issued_any = True
                         if backup_live and backup_live.exists():
                             shutil.rmtree(backup_live, ignore_errors=True)
@@ -2241,7 +2476,6 @@ def execute(action, p):
                 command(["nginx", "-t"])
                 command(["systemctl", "reload", "nginx"])
         return {"imported": imported}
-    raise ValueError("Thao tác không hợp lệ.")
 
 
 def serve(request):

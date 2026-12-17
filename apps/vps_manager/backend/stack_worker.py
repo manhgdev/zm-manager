@@ -1,4 +1,5 @@
 """Self-contained worker for scanning, exporting, and deploying Portable VPS Stacks."""
+import glob
 import json
 import os
 import pwd
@@ -13,6 +14,78 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 EXCLUDE_DIRS = {"node_modules", ".git", ".venv", "venv", "__pycache__", ".next", "dist"}
+_SKIP_NGINX_AUX_DIRS = {"conf.d", "sites-available", "sites-enabled", "zm-disabled", "zm-backups", "modules-enabled"}
+_SKIP_SSL_BUNDLES = {"ca-certificates.crt", "ca-bundle.crt"}
+
+
+def _nginx_tokens_and_directives(source):
+    tokens = re.finditer(r"""\#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\$\{\w+\}|[{};]|(?:\\.|[^\s{};\#"'\\])+""", source)
+    words = []
+    for tok in tokens:
+        val = tok.group()
+        if val.startswith("#"):
+            continue
+        if val in {";", "{", "}"}:
+            if words and val in {";", "{"}:
+                yield words
+            words = []
+        else:
+            words.append(val.strip("'\""))
+
+
+def _collect_stack_nginx_aux(content, nginx_root, le_root, ssl_root, include_ssl, out_map, seen=None):
+    if seen is None:
+        seen = set()
+    ssl_directives = {"ssl_certificate", "ssl_certificate_key", "ssl_trusted_certificate", "ssl_client_certificate", "ssl_password_file"}
+    secret_directives = {"ssl_certificate_key", "ssl_password_file"}
+    for words in _nginx_tokens_and_directives(content):
+        if len(words) != 2:
+            continue
+        directive, raw_arg = words[0], words[1]
+        if "$" in raw_arg or raw_arg.startswith("data:"):
+            continue
+        if directive not in {"include", "ssl_dhparam", "auth_basic_user_file"} and not (include_ssl and directive in ssl_directives):
+            continue
+        pattern = Path(raw_arg) if Path(raw_arg).is_absolute() else (nginx_root / raw_arg)
+        matches = sorted(glob.glob(str(pattern))) if directive == "include" else ([str(pattern)] if pattern.exists() else [])
+        for matched in matches:
+            mpath = Path(matched)
+            classified = None
+            for scope, base in (("letsencrypt", le_root), ("nginx", nginx_root), ("ssl", ssl_root)):
+                try:
+                    rel = mpath.relative_to(base)
+                except ValueError:
+                    continue
+                parts = rel.parts
+                if not parts or ".." in parts:
+                    break
+                if scope == "nginx" and (parts[0] in _SKIP_NGINX_AUX_DIRS or parts in {("nginx.conf",), ("mime.types",)}):
+                    break
+                if scope == "ssl" and parts[-1] in _SKIP_SSL_BUNDLES:
+                    break
+                classified = (scope, "/".join(parts))
+                break
+            if not classified:
+                continue
+            scope, rel_posix = classified
+            if scope == "letsencrypt" and rel_posix.startswith("live/"):
+                rel_parts = Path(rel_posix).parts
+                if len(rel_parts) == 3 and rel_parts[2].endswith(".pem"):
+                    continue
+            try:
+                if not mpath.is_file() or mpath.stat().st_size > 512_000:
+                    continue
+                real_m = mpath.resolve()
+            except OSError:
+                continue
+            key = (scope, rel_posix)
+            if key not in out_map:
+                mode = mpath.stat().st_mode & 0o777
+                is_secret = directive in secret_directives or rel_posix.endswith((".key", "privkey.pem")) or (mode & 0o077) == 0
+                out_map[key] = {"scope": scope, "rel": rel_posix, "path": mpath, "secret": is_secret}
+            if directive == "include" and real_m not in seen and len(seen) < 64:
+                seen.add(real_m)
+                _collect_stack_nginx_aux(mpath.read_text(errors="replace"), nginx_root, le_root, ssl_root, include_ssl, out_map, seen)
 
 
 def emit(message):
@@ -292,6 +365,11 @@ def do_export(p):
                 })
 
             ssl_seen = set()
+            aux_map = {}
+            nginx_root = Path("/etc/nginx")
+            le_root = Path("/etc/letsencrypt")
+            ssl_root = Path("/etc/ssl")
+            manifest["nginx_aux_files"] = []
             for site in sel_nginx:
                 emit(f"Đóng gói Nginx · {site['filename']}")
                 src = Path(site["source"])
@@ -303,16 +381,27 @@ def do_export(p):
                         "enabled": site["enabled"],
                         "domains": site["domains"],
                     })
+                    site_text = src.read_text(errors="replace")
+                    _collect_stack_nginx_aux(site_text, nginx_root, le_root, ssl_root, include_ssl, aux_map)
                     if include_ssl:
                         for cname in site["ssl_certs"]:
                             if cname in ssl_seen:
                                 continue
-                            cdir = Path("/etc/letsencrypt/live") / cname
+                            cdir = le_root / "live" / cname
                             if (cdir / "fullchain.pem").is_file() and (cdir / "privkey.pem").is_file():
                                 ssl_seen.add(cname)
-                                tar.add(cdir / "fullchain.pem", arcname=f"nginx/ssl/{cname}/fullchain.pem")
-                                tar.add(cdir / "privkey.pem", arcname=f"nginx/ssl/{cname}/privkey.pem")
+                                for pem_file in sorted(cdir.glob("*.pem")):
+                                    if pem_file.is_file():
+                                        tar.add(pem_file, arcname=f"nginx/ssl/{cname}/{pem_file.name}")
                                 manifest["ssl_certs"].append(cname)
+            for entry in aux_map.values():
+                arc_rel = f"nginx/aux/{entry['scope']}/{entry['rel']}"
+                tar.add(entry["path"], arcname=arc_rel)
+                manifest["nginx_aux_files"].append({
+                    "scope": entry["scope"],
+                    "rel": entry["rel"],
+                    "secret": entry["secret"],
+                })
 
             if include_mongo:
                 if not shutil.which("mongodump"):
@@ -488,15 +577,41 @@ def do_deploy(p):
         # 3. Restore Nginx & SSL
         if restore_nginx and (manifest.get("nginx_sites") or []):
             nginx_root = Path("/etc/nginx")
+            le_root = Path("/etc/letsencrypt")
+            ssl_root = Path("/etc/ssl")
+            scope_roots = {"nginx": nginx_root, "letsencrypt": le_root, "ssl": ssl_root}
             created = []
+            overwritten = []
             for cname in manifest.get("ssl_certs") or []:
                 src_cert = tmp / "nginx" / "ssl" / cname
                 if (src_cert / "fullchain.pem").is_file() and (src_cert / "privkey.pem").is_file():
-                    cdir = Path("/etc/letsencrypt/live") / Path(cname).name
+                    cdir = le_root / "live" / Path(cname).name
                     cdir.mkdir(parents=True, exist_ok=True)
-                    atomic_write(cdir / "fullchain.pem", (src_cert / "fullchain.pem").read_text())
-                    atomic_write(cdir / "privkey.pem", (src_cert / "privkey.pem").read_text())
-                    os.chmod(cdir / "privkey.pem", 0o600)
+                    for pem_file in sorted(src_cert.glob("*.pem")):
+                        if not pem_file.is_file():
+                            continue
+                        pem_dest = cdir / pem_file.name
+                        atomic_write(pem_dest, pem_file.read_text())
+                        if "key" in pem_file.name.lower():
+                            os.chmod(pem_dest, 0o600)
+
+            for aux in manifest.get("nginx_aux_files") or []:
+                scope = aux.get("scope")
+                rel = (aux.get("rel") or "").strip().lstrip("/")
+                base = scope_roots.get(scope)
+                if not base or not rel:
+                    continue
+                rel_parts = Path(rel).parts
+                if not rel_parts or ".." in rel_parts:
+                    continue
+                if scope == "nginx" and (rel_parts[0] in _SKIP_NGINX_AUX_DIRS or rel_parts in {("nginx.conf",), ("mime.types",)}):
+                    continue
+                src_aux = tmp / "nginx" / "aux" / scope / Path(*rel_parts)
+                dst_aux = base / Path(*rel_parts)
+                if src_aux.is_file() and not os.path.lexists(dst_aux):
+                    atomic_write(dst_aux, src_aux.read_text(errors="replace"))
+                    os.chmod(dst_aux, 0o600 if aux.get("secret") else 0o644)
+                    created.append(dst_aux)
 
             for site in manifest.get("nginx_sites") or []:
                 fname = Path(site["filename"]).name
@@ -508,12 +623,16 @@ def do_deploy(p):
                 if existed and not overwrite_nginx:
                     summary["nginx"].append(f"{fname} (bỏ qua: đã tồn tại)")
                     continue
-                atomic_write(dest, src_conf.read_text())
+                conf_text = src_conf.read_text()
+                if existed:
+                    overwritten.append((dest, dest.read_text(errors="replace")))
+                atomic_write(dest, conf_text)
                 if not existed:
                     created.append(dest)
                 if not site.get("in_conf_d") and site.get("enabled", True):
                     link = nginx_root / "sites-enabled" / fname
-                    if not link.exists():
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                    if not os.path.lexists(link):
                         link.symlink_to(dest)
                         created.append(link)
                 summary["nginx"].append(fname)
@@ -525,6 +644,8 @@ def do_deploy(p):
             except Exception:
                 for cp in reversed(created):
                     cp.unlink(missing_ok=True)
+                for dest_f, old_txt in reversed(overwritten):
+                    atomic_write(dest_f, old_txt)
                 raise
 
         # 4. Open HTTP/HTTPS on UFW if active

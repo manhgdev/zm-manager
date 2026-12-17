@@ -433,3 +433,215 @@ def test_rename_conf_d_appends_extension_and_rolls_back_on_failure(monkeypatch, 
     assert res["name"] == "api-custom.conf"
     assert (conf_dir / "api-custom.conf").is_file()
     assert not site.exists()
+
+
+def test_nginx_export_and_import_copies_certbot_aux_files_snippets_and_log_dirs(monkeypatch, tmp_path):
+    src_nginx = tmp_path / "src_nginx"
+    src_le = tmp_path / "src_le"
+    (src_nginx / "sites-available").mkdir(parents=True)
+    (src_nginx / "snippets").mkdir(parents=True)
+    (src_le / "live" / "j2download.com").mkdir(parents=True)
+
+    (src_le / "options-ssl-nginx.conf").write_text("ssl_protocols TLSv1.2 TLSv1.3;\n")
+    (src_le / "ssl-dhparams.pem").write_text("SOURCE_VPS_DHPARAMS_CONTENT\n")
+    (src_le / "live" / "j2download.com" / "fullchain.pem").write_text("FULLCHAIN")
+    (src_le / "live" / "j2download.com" / "privkey.pem").write_text("PRIVKEY")
+    (src_le / "live" / "j2download.com" / "chain.pem").write_text("CHAIN")
+    (src_nginx / "snippets" / "proxy-extra.conf").write_text("proxy_buffering on;\n")
+
+    dst_logs = tmp_path / "dst_logs"
+    site_file = src_nginx / "sites-available" / "j2download.com.conf"
+    site_file.write_text(
+        "server {\n"
+        "    server_name j2download.com;\n"
+        f"    error_log {dst_logs}/j2download/error.log crit;\n"
+        "    include snippets/proxy-extra.conf;\n"
+        "    listen 443 ssl;\n"
+        f"    ssl_certificate {src_le}/live/j2download.com/fullchain.pem;\n"
+        f"    ssl_certificate_key {src_le}/live/j2download.com/privkey.pem;\n"
+        f"    ssl_trusted_certificate {src_le}/live/j2download.com/chain.pem;\n"
+        f"    include {src_le}/options-ssl-nginx.conf;\n"
+        f"    ssl_dhparam {src_le}/ssl-dhparams.pem;\n"
+        "}\n"
+    )
+
+    monkeypatch.setattr(worker, "discover_sites", lambda root: {
+        "sites": [{
+            "file_id": "fid-j2",
+            "source": str(site_file),
+            "domain": "j2download.com",
+            "enabled": True,
+            "https": True,
+            "renewal_names": [],
+        }],
+        "diagnostics": [],
+        "broken": [],
+    })
+
+    exported = worker._export_nginx_sites(src_nginx, src_le, {"fid-j2"}, include_ssl=True)
+    assert len(exported["sites"]) == 1
+    aux_rels = {(e["scope"], e["rel"]) for e in exported["sites"][0]["extra_files"]}
+    assert ("letsencrypt", "options-ssl-nginx.conf") in aux_rels
+    assert ("letsencrypt", "ssl-dhparams.pem") in aux_rels
+    assert ("nginx", "snippets/proxy-extra.conf") in aux_rels
+    assert exported["sites"][0]["ssl"][0]["files"]["chain.pem"] == "CHAIN"
+
+    dst_nginx = tmp_path / "dst_nginx"
+    dst_le = tmp_path / "dst_le"
+    (dst_nginx / "sites-enabled").mkdir(parents=True)
+    # Dangling symlink at target should be replaced cleanly without FileExistsError
+    (dst_nginx / "sites-enabled" / "j2download.com.conf").symlink_to(dst_nginx / "sites-available" / "missing.conf")
+
+    monkeypatch.setattr(worker, "command", Mock(return_value=""))
+    imported = worker._import_nginx_sites(
+        dst_nginx,
+        dst_le,
+        {"sites": exported["sites"], "overwrite": False},
+        log_root=dst_logs,
+    )
+    assert imported == {"imported": ["j2download.com.conf"]}
+    assert (dst_le / "options-ssl-nginx.conf").read_text() == "ssl_protocols TLSv1.2 TLSv1.3;\n"
+    assert (dst_le / "ssl-dhparams.pem").read_text() == "SOURCE_VPS_DHPARAMS_CONTENT\n"
+    assert (dst_nginx / "snippets" / "proxy-extra.conf").read_text() == "proxy_buffering on;\n"
+    assert (dst_le / "live" / "j2download.com" / "chain.pem").read_text() == "CHAIN"
+    assert ((dst_le / "live" / "j2download.com" / "privkey.pem").stat().st_mode & 0o777) == 0o600
+    assert (dst_logs / "j2download").is_dir()
+    assert (dst_nginx / "sites-enabled" / "j2download.com.conf").resolve() == (dst_nginx / "sites-available" / "j2download.com.conf").resolve()
+
+
+def test_nginx_import_preserves_shared_aux_when_first_site_skipped_and_rolls_back_overwrite(monkeypatch, tmp_path):
+    dst_nginx = tmp_path / "dst_nginx"
+    dst_le = tmp_path / "dst_le"
+    (dst_nginx / "sites-available").mkdir(parents=True)
+    existing_first = dst_nginx / "sites-available" / "first.conf"
+    existing_first.write_text("server { listen 80; server_name first.test; }\n")
+
+    batch_payload = {
+        "overwrite": False,
+        "sites": [
+            {
+                "filename": "first.conf",
+                "in_conf_d": False,
+                "enabled": True,
+                "content": "server { listen 80; server_name first-new.test; }\n",
+                "ssl": [],
+                "extra_files": [{"scope": "letsencrypt", "rel": "custom-options.conf", "content": "ssl_session_tickets off;\n", "secret": False}],
+            },
+            {
+                "filename": "maildomain.io.vn.conf",
+                "in_conf_d": False,
+                "enabled": True,
+                "content": "server { listen 443 ssl; server_name maildomain.io.vn; }\n",
+                "ssl": [],
+                "extra_files": [],
+            },
+        ],
+    }
+
+    monkeypatch.setattr(worker, "command", Mock(return_value=""))
+    res = worker._import_nginx_sites(dst_nginx, dst_le, batch_payload)
+    assert res == {"imported": ["first.conf (bỏ qua: đã tồn tại)", "maildomain.io.vn.conf"]}
+    assert (dst_le / "custom-options.conf").read_text() == "ssl_session_tickets off;\n"
+
+    # Now verify overwrite rollback restores previous config if nginx -t fails
+    existing_mail = dst_nginx / "sites-available" / "maildomain.io.vn.conf"
+    good_before = existing_mail.read_text()
+    bad_payload = {
+        "overwrite": True,
+        "sites": [{
+            "filename": "maildomain.io.vn.conf",
+            "in_conf_d": False,
+            "enabled": True,
+            "content": "server { broken_directive; }\n",
+            "ssl": [],
+        }],
+    }
+    monkeypatch.setattr(worker, "command", Mock(side_effect=[ValueError("Cấu hình Nginx không hợp lệ"), ""]))
+    with pytest.raises(ValueError, match="Cấu hình Nginx không hợp lệ"):
+        worker._import_nginx_sites(dst_nginx, dst_le, bad_payload)
+    assert existing_mail.read_text() == good_before
+
+
+def test_nginx_t_error_includes_location_and_emerg_detail(monkeypatch):
+    class FakeProc:
+        returncode = 1
+        stdout = ""
+        stderr = (
+            'nginx: [emerg] open() "/etc/letsencrypt/options-ssl-nginx.conf" failed (2: No such file or directory) '
+            "in /etc/nginx/sites-enabled/j2download.com.conf:55\n"
+            "nginx: configuration file /etc/nginx/nginx.conf test failed\n"
+        )
+
+    monkeypatch.setattr(worker.subprocess, "run", lambda *a, **kw: FakeProc())
+    with pytest.raises(ValueError) as exc_info:
+        worker.command(["nginx", "-t"])
+    msg = str(exc_info.value)
+    assert "Cấu hình Nginx không hợp lệ" in msg
+    assert "/etc/nginx/sites-enabled/j2download.com.conf:55" in msg
+    assert "options-ssl-nginx.conf" in msg
+
+
+def test_cert_domains_for_reissue_isolates_https_block_and_orders_apex_before_wildcard(monkeypatch, tmp_path):
+    import ssl as py_ssl
+
+    content = (
+        "server {\n"
+        "    server_name j2download.com;\n"
+        "    listen 443 ssl;\n"
+        "    ssl_certificate /etc/letsencrypt/live/j2download.com/fullchain.pem;\n"
+        "}\n"
+        "server {\n"
+        "    listen 80;\n"
+        "    server_name www.j2download.com;\n"
+        "    return 301 http://j2download.com$request_uri;\n"
+        "}\n"
+    )
+    # Without decodable cert, picks only the HTTPS server block matching cname
+    assert worker._cert_domains_for_reissue("j2download.com", content, tmp_path) == ["j2download.com"]
+
+    # With decodable SANs including wildcard, orders non-wildcard apex first
+    cert_dir = tmp_path / "live" / "j2download.com"
+    cert_dir.mkdir(parents=True)
+    (cert_dir / "fullchain.pem").write_text("DUMMY")
+    monkeypatch.setattr(
+        py_ssl._ssl,
+        "_test_decode_cert",
+        lambda path: {"subjectAltName": (("DNS", "*.j2download.com"), ("DNS", "j2download.com"))},
+    )
+    assert worker._cert_domains_for_reissue("j2download.com", content, tmp_path) == ["j2download.com", "*.j2download.com"]
+
+
+def test_stack_worker_collects_real_aux_and_custom_ssl_files_dynamically(tmp_path):
+    from apps.vps_manager.backend import stack_worker
+
+    ng = tmp_path / "nginx"
+    le = tmp_path / "le"
+    ssl_root = tmp_path / "ssl"
+    (ng / "snippets").mkdir(parents=True)
+    (ssl_root / "custom").mkdir(parents=True)
+    le.mkdir(parents=True)
+
+    (ng / "snippets" / "custom-tls.conf").write_text(f"ssl_dhparam {le}/my-custom-dh.pem;\n")
+    (le / "my-custom-dh.pem").write_text("REAL_DH_FROM_VPS")
+    (ssl_root / "custom" / "origin.crt").write_text("REAL_ORIGIN_CERT")
+    key_file = ssl_root / "custom" / "origin.key"
+    key_file.write_text("REAL_ORIGIN_KEY")
+    key_file.chmod(0o600)
+
+    site_conf = (
+        "server {\n"
+        "    listen 443 ssl;\n"
+        "    include snippets/custom-tls.conf;\n"
+        f"    ssl_certificate {ssl_root}/custom/origin.crt;\n"
+        f"    ssl_certificate_key {ssl_root}/custom/origin.key;\n"
+        "}\n"
+    )
+    aux_map = {}
+    stack_worker._collect_stack_nginx_aux(site_conf, ng, le, ssl_root, include_ssl=True, out_map=aux_map)
+    assert ("nginx", "snippets/custom-tls.conf") in aux_map
+    assert ("letsencrypt", "my-custom-dh.pem") in aux_map
+    assert ("ssl", "custom/origin.crt") in aux_map
+    assert ("ssl", "custom/origin.key") in aux_map
+    assert aux_map[("ssl", "custom/origin.key")]["secret"] is True
+
+
