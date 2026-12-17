@@ -9,6 +9,30 @@ from uuid import uuid4
 from . import deploy_worker
 
 DOMAIN_RE = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
+SUBPATH_RE = re.compile(r"/[A-Za-z0-9_./-]{1,120}")
+
+
+def split_nginx_domain_target(raw: str) -> tuple[str, str]:
+    """Parse 'example.com' or 'example.com/subpath' (or full http(s):// URL) into (host, '/subpath' or '')."""
+    val = (raw or "").strip()
+    if not val:
+        return "", ""
+    val = re.sub(r"^https?://", "", val, flags=re.I)
+    val = val.split("?", 1)[0].split("#", 1)[0].strip()
+    if "/" in val:
+        host_part, path_part = val.split("/", 1)
+    else:
+        host_part, path_part = val, ""
+    host = host_part.strip().lower()
+    if not DOMAIN_RE.fullmatch(host):
+        raise ValueError("Tên miền Nginx không hợp lệ.")
+    clean_tail = path_part.strip("/")
+    if not clean_tail:
+        return host, ""
+    subpath = "/" + clean_tail
+    if not SUBPATH_RE.fullmatch(subpath) or ".." in subpath.split("/") or "//" in subpath:
+        raise ValueError("Đường dẫn subpath Nginx không hợp lệ (chỉ dùng chữ, số, /, _, -, .).")
+    return host, subpath
 
 
 def count_env_vars(env_content: str) -> int:
@@ -167,9 +191,9 @@ def normalize_app_fields(body_dict: dict, existing: dict | None, app_id: str, ma
         if not existing:
             raise ValueError("Hãy tải lên tệp nén hoặc thư mục mã nguồn trước khi deploy.")
 
-    raw_domain = (body_dict.get("nginx_domain") or "").strip().lower()
-    if raw_domain and not DOMAIN_RE.fullmatch(raw_domain):
-        raise ValueError("Tên miền Nginx không hợp lệ.")
+    raw_domain_input = (body_dict.get("nginx_domain") or "").strip()
+    host_domain, subpath = split_nginx_domain_target(raw_domain_input) if raw_domain_input else ("", "")
+    raw_domain = f"{host_domain}{subpath}" if host_domain else ""
     extra_names = []
     for item in body_dict.get("nginx_names") or []:
         clean = str(item or "").strip().lower()
@@ -177,7 +201,7 @@ def normalize_app_fields(body_dict: dict, existing: dict | None, app_id: str, ma
             continue
         if not DOMAIN_RE.fullmatch(clean.removeprefix("*.")):
             raise ValueError(f"Domain phụ không hợp lệ: {clean}")
-        if clean != raw_domain and clean not in extra_names:
+        if clean != host_domain and clean not in extra_names:
             extra_names.append(clean)
 
     run_user = (body_dict.get("run_user") or "").strip()
@@ -279,7 +303,9 @@ def normalize_app_fields(body_dict: dict, existing: dict | None, app_id: str, ma
 
 def build_nginx_site_spec(app_cfg: dict, deploy_result: dict, php_sockets: list[str] | None = None) -> dict:
     """Build a website spec compatible with worker.create_websites for a deployed app."""
-    domain = (app_cfg.get("nginx_domain") or "").strip().lower()
+    raw_target = (app_cfg.get("nginx_domain") or "").strip()
+    domain, subpath = split_nginx_domain_target(raw_target) if raw_target else ("", "")
+    location = subpath or "/"
     names = list(app_cfg.get("nginx_names") or [])
     ptype = app_cfg.get("project_type") or "node_ssr"
     rt = app_cfg.get("runtime_mode") or "none"
@@ -293,6 +319,7 @@ def build_nginx_site_spec(app_cfg: dict, deploy_result: dict, php_sockets: list[
             return {
                 "domain": domain,
                 "names": names,
+                "location": location,
                 "kind": "PHP",
                 "backend": f"unix:{sock}",
                 "directory": serve_dir,
@@ -303,6 +330,7 @@ def build_nginx_site_spec(app_cfg: dict, deploy_result: dict, php_sockets: list[
         return {
             "domain": domain,
             "names": names,
+            "location": location,
             "kind": "spa" if ptype == "spa" else "static",
             "directory": serve_dir,
             "port": 80,
@@ -314,6 +342,7 @@ def build_nginx_site_spec(app_cfg: dict, deploy_result: dict, php_sockets: list[
     return {
         "domain": domain,
         "names": names,
+        "location": location,
         "kind": "proxy",
         "backend": f"127.0.0.1:{port}",
         "port": port,

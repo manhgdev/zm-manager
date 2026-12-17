@@ -983,6 +983,222 @@ def issue_certificate(domain, params, cert_name=None):
     return "/etc/letsencrypt/live/" + name
 
 
+def subpath_location_block(subpath, kind, backend, directory, indent="    ", has_upstream=False):
+    sub = "/" + subpath.strip("/")
+    if not re.fullmatch(r"/[A-Za-z0-9_./-]+", sub) or ".." in sub.split("/") or "//" in sub:
+        raise ValueError("Location không hợp lệ.")
+    begin = f"{indent}# BEGIN ZM-SUBPATH {sub}\n"
+    end = f"{indent}# END ZM-SUBPATH {sub}"
+    if kind in {"static", "spa"}:
+        clean_dir = directory.rstrip("/") + "/"
+        fallback = f"{sub}/index.html" if kind == "spa" else "=404"
+        return (
+            f"{begin}"
+            f"{indent}location = {sub} {{ return 301 {sub}/$is_args$args; }}\n"
+            f"{indent}location ^~ {sub}/ {{\n"
+            f"{indent}    alias {clean_dir};\n"
+            f"{indent}    index index.html;\n"
+            f"{indent}    try_files $uri $uri/ {fallback};\n"
+            f"{indent}}}\n"
+            f"{end}"
+        )
+    options = {
+        "proxy": (
+            f'{indent}    proxy_set_header Upgrade $http_upgrade;\n'
+            f'{indent}    proxy_set_header Connection "upgrade";\n'
+            f'{indent}    proxy_connect_timeout 10s;\n'
+            f'{indent}    proxy_send_timeout 3600s;\n'
+            f'{indent}    proxy_read_timeout 3600s;'
+        ),
+        "WebSocket": (
+            f'{indent}    proxy_set_header Upgrade $http_upgrade;\n'
+            f'{indent}    proxy_set_header Connection "upgrade";\n'
+            f'{indent}    proxy_read_timeout 3600s;\n'
+            f'{indent}    proxy_buffering off;'
+        ),
+        "SSE": (
+            f"{indent}    proxy_buffering off;\n"
+            f"{indent}    proxy_cache off;\n"
+            f"{indent}    proxy_read_timeout 1h;"
+        ),
+    }[kind if kind in {"proxy", "WebSocket", "SSE"} else "proxy"]
+    next_up = (
+        f"\n{indent}    proxy_next_upstream error timeout invalid_header http_500 http_502 http_503 http_504;\n"
+        f"{indent}    proxy_next_upstream_tries 2;"
+    ) if has_upstream else ""
+    target_base = backend if backend.startswith(("http://", "https://")) else f"http://{backend}"
+    target_base = target_base.rstrip("/")
+    headers = (
+        f"{indent}    proxy_http_version 1.1;\n"
+        f"{indent}    proxy_set_header Host $host;\n"
+        f"{indent}    proxy_set_header X-Real-IP $remote_addr;\n"
+        f"{indent}    proxy_set_header X-Forwarded-Proto $scheme;\n"
+        f"{indent}    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
+        f"{indent}    proxy_set_header X-Forwarded-Prefix {sub};\n"
+        f"{options}{next_up}\n"
+    )
+    return (
+        f"{begin}"
+        f"{indent}location = {sub} {{\n"
+        f"{indent}    rewrite ^ / break;\n"
+        f"{indent}    proxy_pass {target_base};\n"
+        f"{headers}"
+        f"{indent}}}\n"
+        f"{indent}location ^~ {sub}/ {{\n"
+        f"{indent}    proxy_pass {target_base}/;\n"
+        f"{headers}"
+        f"{indent}}}\n"
+        f"{end}"
+    )
+
+
+def _find_server_block_spans(source):
+    """Return list of (open_brace_idx, close_brace_idx) for top-level `server { ... }` blocks."""
+    spans = []
+    pat = re.compile(r"(?<![A-Za-z0-9_.-])server\s*\{")
+    pos = 0
+    n = len(source)
+    while pos < n:
+        m = pat.search(source, pos)
+        if not m:
+            break
+        line_start = source.rfind("\n", 0, m.start()) + 1
+        if "#" in source[line_start : m.start()]:
+            pos = m.end()
+            continue
+        open_idx = m.end() - 1
+        depth = 1
+        i = m.end()
+        quote = ""
+        while i < n and depth > 0:
+            ch = source[i]
+            if quote:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = ""
+            else:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == "#":
+                    nl = source.find("\n", i)
+                    i = n if nl == -1 else nl
+                elif ch in ('"', "'"):
+                    quote = ch
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+            i += 1
+        if depth == 0:
+            spans.append((open_idx, i - 1))
+            pos = i
+        else:
+            break
+    return spans
+
+
+def upsert_subpath(params, root):
+    import hashlib
+    import stat
+
+    subpath = "/" + (params.get("subpath") or "").strip("/")
+    if subpath == "/" or not re.fullmatch(r"/[A-Za-z0-9_./-]+", subpath) or ".." in subpath.split("/") or "//" in subpath:
+        raise ValueError("Đường dẫn subpath không hợp lệ.")
+    domain = (params.get("domain") or "").strip().lower()
+    validate_domain(domain)
+    spec = params.get("spec") or {}
+    kind = spec.get("kind") or "proxy"
+    port = int(spec.get("port") or 3000)
+    backend = spec.get("backend") or f"127.0.0.1:{port}"
+    directory = spec.get("directory") or "/var/www/html"
+
+    with (root / ".zm-vps.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        inventory = discover_sites(root)
+        rows = [s for s in inventory["sites"] if s["file_id"] == params.get("file_id")]
+        if not rows:
+            rows = [s for s in inventory["sites"] if domain in (s.get("domain") or "").lower().split()]
+        if not rows:
+            raise ValueError("Không tìm thấy cấu hình Nginx của domain để chèn subpath.")
+        path = Path(rows[0]["source"])
+        old = path.read_text(errors="replace")
+        block_snippet = subpath_location_block(subpath, kind, backend, directory)
+
+        marker_re = re.compile(
+            r"(?ms)^[ \t]*# BEGIN ZM-SUBPATH " + re.escape(subpath) + r"\n.*?^[ \t]*# END ZM-SUBPATH " + re.escape(subpath) + r"[ \t]*$"
+        )
+        if marker_re.search(old):
+            candidate = marker_re.sub(lambda _: block_snippet, old, count=1)
+        else:
+            spans = _find_server_block_spans(old)
+            if not spans:
+                raise ValueError("File cấu hình Nginx không có khối server { ... } hợp lệ.")
+            matching = []
+            for o_idx, c_idx in spans:
+                sbody = old[o_idx + 1 : c_idx]
+                snames = [
+                    tok.strip().lower()
+                    for sm in re.findall(r"(?m)^\s*server_name\s+([^;]+);", sbody)
+                    for tok in sm.split()
+                ]
+                if not snames or domain in snames:
+                    matching.append((o_idx, c_idx, sbody))
+            candidates = matching or [(o, c, old[o + 1 : c]) for o, c in spans]
+
+            def _score_server_block(item):
+                _, _, sb = item
+                has_ssl = bool(re.search(r"(?m)^\s*(?:listen\s+[^;]*\b(?:443|ssl)\b|ssl_certificate\b)", sb))
+                is_redirect_only = "location " not in sb and bool(re.search(r"return\s+(?:301|302|307|308|404)\b", sb))
+                return (1 if not is_redirect_only else 0, 1 if has_ssl else 0)
+
+            chosen_open, chosen_close, chosen_body = max(candidates, key=_score_server_block)
+            dup_loc = re.search(
+                r"(?m)^\s*location\s+(?:=\s*|\^~\s*|~\*?\s*)?" + re.escape(subpath) + r"/?(?:\s|\{)",
+                chosen_body,
+            )
+            if dup_loc:
+                if f":{port}" in chosen_body:
+                    return {"file": str(path), "subpath": subpath, "updated": False}
+                raise ValueError(f"Route {subpath} đã được khai báo thủ công trong {path.name}; hãy sửa trực tiếp trong Nginx & tên miền.")
+            root_loc = re.search(r"(?m)^[ \t]*location\s+/\s*\{", chosen_body)
+            if root_loc:
+                insert_at = chosen_open + 1 + root_loc.start()
+                candidate = old[:insert_at] + block_snippet + "\n\n" + old[insert_at:]
+            else:
+                candidate = old[:chosen_close].rstrip() + "\n\n" + block_snippet + "\n" + old[chosen_close:]
+
+        if candidate == old:
+            return {"file": str(path), "subpath": subpath, "updated": False}
+
+        file_id = hashlib.sha256(str(path).encode()).hexdigest()
+        history = root / "zm-backups" / file_id
+        history.mkdir(parents=True, mode=0o700, exist_ok=True)
+        backup = history / f"{time.time_ns()}.conf"
+        atomic_write(backup, old)
+        orig_stat = path.stat()
+
+        def _write_preserve(text):
+            with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
+                tmp.write(text)
+                os.fchown(tmp.fileno(), orig_stat.st_uid, orig_stat.st_gid)
+                os.fchmod(tmp.fileno(), stat.S_IMODE(orig_stat.st_mode))
+            os.replace(tmp.name, path)
+
+        _write_preserve(candidate)
+        try:
+            command(["nginx", "-t"])
+            command(["systemctl", "reload", "nginx"])
+        except Exception:
+            _write_preserve(old)
+            command(["nginx", "-t"], False)
+            command(["systemctl", "reload", "nginx"], False)
+            raise
+        return {"file": str(path), "subpath": subpath, "updated": True, "backup": backup.name}
+
+
 def website_config(domain, port, params):
     kind = params.get("kind", "proxy")
     names = list(dict.fromkeys([domain, *params.get("names", [])]))
@@ -1011,7 +1227,11 @@ def website_config(domain, port, params):
             lines = ([] if algorithm == "round-robin" else [algorithm+";"]) + ["keepalive 32;"] + ["server "+item+";" for item in entries]
             prefix = "upstream "+pool+" {\n    "+"\n    ".join(lines)+"\n}\n"
             backend = pool
-    if kind == "static":
+    if location != "/" and kind in {"static", "spa", "proxy", "WebSocket", "SSE"}:
+        srv_extra = "client_max_body_size 0;\n    keepalive_timeout 75s;\n    tcp_nodelay on;\n" if kind == "proxy" else ""
+        sub_block = subpath_location_block(location, kind, backend, directory, has_upstream=bool(prefix)).lstrip()
+        body = (srv_extra + "    " + sub_block) if srv_extra else sub_block
+    elif kind == "static":
         body = f"root {directory};\n    location {location} {{ try_files $uri $uri/ =404; }}"
     elif kind == "spa":
         body = f"root {directory};\n    index index.html;\n    location / {{ try_files $uri $uri/ /index.html; }}"
@@ -1894,6 +2114,15 @@ def gpu_metrics(pci_root=Path("/sys/bus/pci/devices")):
     return cards
 
 
+VIRTUAL_NIC_RE = re.compile(
+    r"^(?:lo|veth[0-9a-fA-F_-]*|docker\d*|docker_gwbridge|br-[0-9a-fA-F]{6,}|virbr\d*(?:-nic)?|lxcbr\d*|podman\d*|cni\d*|flannel(?:\.\d+)?|cali[0-9a-fA-F]+|cilium_[a-z0-9_]+|kube-ipvs\d*)$"
+)
+
+
+def is_virtual_nic(name: str) -> bool:
+    return bool(VIRTUAL_NIC_RE.match((name or "").strip()))
+
+
 def traffic_history():
     if not shutil.which("vnstat"):
         return {"state": "missing"}
@@ -1925,6 +2154,17 @@ def traffic_history():
             series["total"] = [dict(period="total", rx=int(total["rx"]), tx=int(total["tx"]))] if total else []
             if any(series.values()):
                 rows.append(dict(name=nic["name"], series=series))
+        primary_rows = [row for row in rows if not is_virtual_nic(row["name"])]
+        if primary_rows:
+            rows = primary_rows
+        else:
+            rows = [row for row in rows if row["name"] != "lo"]
+        rows.sort(
+            key=lambda row: (
+                -sum((pt["rx"] + pt["tx"]) for pt in row["series"].get("total", ())),
+                row["name"],
+            )
+        )
         return {"state": "ok" if rows else "empty", "current": current, "interfaces": rows}
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
         return {"state": "error"}
@@ -2104,6 +2344,8 @@ def execute(action, p):
                 path.symlink_to(record["target"])
                 raise
             return {"removed":record["path"],"backup":str(backup/path.name)}
+    if action == "upsert-subpath":
+        return upsert_subpath(p, Path("/etc/nginx"))
     if action in {"detail","logs","apply","diff","check","lifecycle","rename-file","ssl-status","external-certificate","renew-ssl","renew-test"}:
         return website_file(action,p,Path("/etc/nginx"))
     if action == "inventory":

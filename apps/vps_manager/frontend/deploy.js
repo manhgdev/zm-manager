@@ -1477,7 +1477,7 @@ async function deployPage(view, path, rev) {
       <section class="deploy-step-panel" data-step="3" hidden>
         <div class="deploy-wiz-summary" id="dp-summary-card"></div>
         <div class="deploy-grid-2">
-          <label class="field">${vt('Tên miền Nginx (để trống nếu chưa gắn)', 'Nginx domain (optional)')}<input name="nginx_domain" value="${escapeHTML(initial.nginx_domain || '')}" placeholder="app.example.com"></label>
+          <label class="field">${vt('Tên miền / Subpath Nginx (để trống nếu chưa gắn)', 'Nginx domain or domain/subpath (optional)')}<input name="nginx_domain" value="${escapeHTML(initial.nginx_domain || '')}" placeholder="bot.example.com hoặc example.com/mxh_bot"></label>
           <label class="field">${vt('Domain phụ (tùy chọn)', 'Additional domains (optional)')}<input name="nginx_names" value="${escapeHTML((initial.nginx_names || []).join(', '))}" placeholder="www.example.com"></label>
           <div class="field wide" id="dp-linked-dbs-wrap">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
@@ -1564,7 +1564,14 @@ async function deployPage(view, path, rev) {
         healthcheck_path: (form.get('healthcheck_path') || '').toString().trim(),
         linked_dbs: [...formEl.querySelectorAll('input[name="linked_db"]:checked')].map(el => el.value),
         auto_install_tools: form.get('auto_install_tools') === 'on',
-        nginx_domain: (form.get('nginx_domain') || '').toString().trim().toLowerCase(),
+        nginx_domain: (() => {
+          const rawDom = (form.get('nginx_domain') || '').toString().trim().replace(/^https?:\/\//i, '').split(/[?#]/)[0];
+          const sl = rawDom.indexOf('/');
+          if (sl === -1) return rawDom.toLowerCase();
+          const h = rawDom.slice(0, sl).trim().toLowerCase();
+          const sub = rawDom.slice(sl + 1).replace(/^\/+|\/+$/g, '');
+          return sub ? `${h}/${sub}` : h;
+        })(),
         nginx_names: (form.get('nginx_names') || '').toString().split(/[\s,]+/).filter(Boolean),
         open_firewall: form.get('open_firewall') === 'on',
         deploy_now: form.get('deploy_now') === 'on',

@@ -2144,7 +2144,7 @@ def _select_primary_port(
     norm_saved = (saved_domain or "").strip().lower()
     if norm_saved and port_domains:
         for pnum in ports:
-            if norm_saved in port_domains.get(pnum, ()):
+            if norm_saved in [d.lower() for d in port_domains.get(pnum, ())]:
                 return pnum
     if port_domains:
         for pnum in ports:
@@ -2205,7 +2205,7 @@ def deploy_status(p: dict) -> dict:
     domain_to_ports: dict[str, set[int]] = {}
     for pnum, doms in port_domains.items():
         for d in doms:
-            domain_to_ports.setdefault(d, set()).add(int(pnum))
+            domain_to_ports.setdefault(d.lower(), set()).add(int(pnum))
     static_domain_set: set[str] = set()
     for site in static_sites:
         if site.get("domain"):
@@ -2311,7 +2311,8 @@ def deploy_status(p: dict) -> dict:
                 if gc.returncode == 0:
                     git_commit = gc.stdout.strip()
 
-        saved_domain = (app.get("nginx_domain") or "").strip().lower()
+        raw_saved_domain = (app.get("nginx_domain") or "").strip()
+        saved_domain = raw_saved_domain.lower()
         name_hint = sname or str(app.get("name") or "")
         live_port: int | None = None
         live_port_verified = False
@@ -2418,8 +2419,12 @@ def deploy_status(p: dict) -> dict:
                     nginx_domain_sync = True
                 elif saved_valid:
                     matched_p = next((ap for ap in ([effective_port, *desc_ports]) if ap and ap in saved_ports), effective_port)
-                    detected_domain = saved_domain
-                    detected_names = [d for d in port_domains.get(matched_p, []) if d != saved_domain]
+                    exact_match = next(
+                        (d for d in port_domains.get(matched_p, []) if d.lower() == saved_domain),
+                        raw_saved_domain,
+                    )
+                    detected_domain = exact_match
+                    detected_names = [d for d in port_domains.get(matched_p, []) if d.lower() != saved_domain]
             elif saved_domain:
                 detected_domain = ""
                 detected_names = []
@@ -2781,20 +2786,43 @@ def _scan_nginx_vhosts() -> tuple[dict[int, list[str]], list[dict]]:
             domains = [d.strip().lower() for d in sm.group(1).split() if d.strip() and d.strip() not in {"_", "localhost"}]
             if not domains:
                 continue
-            matched_ports: list[int] = []
-            pm = re.search(r"proxy_pass\s+https?://(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):(\d+)", block)
-            if pm:
-                matched_ports = [int(pm.group(1))]
-            else:
-                um = re.search(r"proxy_pass\s+https?://([A-Za-z0-9_.-]+)(?:/[^\s;]*)?\s*;", block)
-                if um and um.group(1) in upstreams:
-                    matched_ports = upstreams[um.group(1)]
-            if matched_ports:
-                for pnum in matched_ports:
+            def _extract_proxy_ports(snippet: str) -> list[int]:
+                pm_loc = re.search(r"proxy_pass\s+https?://(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):(\d+)", snippet)
+                if pm_loc:
+                    return [int(pm_loc.group(1))]
+                um_loc = re.search(r"proxy_pass\s+https?://([A-Za-z0-9_.-]+)(?:/[^\s;]*)?\s*;", snippet)
+                if um_loc and um_loc.group(1) in upstreams:
+                    return upstreams[um_loc.group(1)]
+                return []
+
+            found_proxy_in_server = False
+            for loc_hdr, loc_body in _iter_nginx_blocks(block, "location"):
+                loc_ports = _extract_proxy_ports(loc_body)
+                if not loc_ports:
+                    continue
+                found_proxy_in_server = True
+                hdr_tokens = [t for t in (loc_hdr or "").split() if t not in {"=", "^~", "~", "~*"}]
+                loc_path = hdr_tokens[0] if hdr_tokens else "/"
+                clean_sub = ""
+                if loc_path.startswith("/") and loc_path != "/" and re.fullmatch(r"/[A-Za-z0-9_./-]+", loc_path):
+                    clean_sub = "/" + loc_path.strip("/")
+                route_labels = [f"{d}{clean_sub}" for d in domains] if clean_sub else domains
+                for pnum in loc_ports:
                     bucket = port_domains.setdefault(pnum, [])
-                    for d in domains:
-                        if d not in bucket:
-                            bucket.append(d)
+                    for lbl in route_labels:
+                        if lbl.lower() not in [b.lower() for b in bucket]:
+                            bucket.append(lbl)
+
+            if not found_proxy_in_server:
+                matched_ports = _extract_proxy_ports(block)
+                if matched_ports:
+                    for pnum in matched_ports:
+                        bucket = port_domains.setdefault(pnum, [])
+                        for d in domains:
+                            if d.lower() not in [b.lower() for b in bucket]:
+                                bucket.append(d)
+                    continue
+            else:
                 continue
             rm = re.search(r"(?m)^\s*root\s+([^;]+);", block)
             if rm:

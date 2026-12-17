@@ -2644,3 +2644,147 @@ def test_multi_port_process_preserves_and_detects_nginx_domain_over_smtp_port(tm
     assert deploy_worker._extract_port_from_text("DATABASE_URL=postgresql://u:p@localhost:5432/db\nREDIS_URL=redis://127.0.0.1:6379\n") is None
     assert deploy_worker._extract_port_from_text("DATABASE_URL=postgresql://u:p@localhost:5432/db\nHTTP_PORT=9001\n") == 9001
 
+
+def test_subpath_nginx_domain_auto_creates_upserts_and_issues_https(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from apps.vps_manager.backend import app as module, deploy_service, worker as vps_worker
+
+    # 1. URL / subpath parsing & validation
+    assert deploy_service.split_nginx_domain_target("https://ZMAITOOL.com/mxh_checker_bot/") == ("zmaitool.com", "/mxh_checker_bot")
+    assert deploy_service.split_nginx_domain_target("mxh.zmaitool.com") == ("mxh.zmaitool.com", "")
+    with pytest.raises(ValueError):
+        deploy_service.split_nginx_domain_target("zmaitool.com/../etc")
+
+    # 2. Fresh website_config for subpath generates exact-match + ^~ prefix proxy blocks without 301 breaking POST webhooks
+    fresh_cfg = vps_worker.website_config("zmaitool.com", 9999, {"kind": "proxy", "location": "/mxh_checker_bot"})
+    assert "# BEGIN ZM-SUBPATH /mxh_checker_bot" in fresh_cfg
+    assert "location = /mxh_checker_bot {" in fresh_cfg
+    assert "rewrite ^ / break;" in fresh_cfg
+    assert "location ^~ /mxh_checker_bot/ {" in fresh_cfg
+    assert "proxy_pass http://127.0.0.1:9999/;" in fresh_cfg
+    assert "proxy_set_header X-Forwarded-Prefix /mxh_checker_bot;" in fresh_cfg
+
+    # 3. Upserting subpath into an existing Certbot split HTTPS+HTTP config inserts into HTTPS block before `location /`
+    nginx_root = tmp_path / "nginx"
+    (nginx_root / "sites-available").mkdir(parents=True)
+    site_file = nginx_root / "sites-available" / "zmaitool.com.conf"
+    site_file.write_text(
+        "server {\n"
+        "    server_name zmaitool.com;\n"
+        "    location / {\n"
+        "        proxy_pass http://127.0.0.1:3000;\n"
+        "    }\n"
+        "    listen 443 ssl;\n"
+        "    ssl_certificate /etc/letsencrypt/live/zmaitool.com/fullchain.pem;\n"
+        "    ssl_certificate_key /etc/letsencrypt/live/zmaitool.com/privkey.pem;\n"
+        "}\n"
+        "server {\n"
+        "    if ($host = zmaitool.com) { return 301 https://$host$request_uri; }\n"
+        "    listen 80;\n"
+        "    server_name zmaitool.com;\n"
+        "    return 404;\n"
+        "}\n"
+    )
+    monkeypatch.setattr(vps_worker, "discover_sites", lambda root: {
+        "sites": [{
+            "file_id": "fid-zm",
+            "source": str(site_file),
+            "domain": "zmaitool.com",
+            "primary": "zmaitool.com",
+            "enabled": True,
+            "https": True,
+            "renewal_names": ["zmaitool.com"],
+        }],
+        "diagnostics": [],
+        "broken": [],
+    })
+    monkeypatch.setattr(vps_worker, "command", Mock(return_value=""))
+
+    up_res = vps_worker.upsert_subpath({
+        "file_id": "fid-zm",
+        "domain": "zmaitool.com",
+        "subpath": "/mxh_checker_bot",
+        "spec": {"kind": "proxy", "port": 9999, "backend": "127.0.0.1:9999"},
+    }, nginx_root)
+    assert up_res["updated"] is True
+    updated_txt = site_file.read_text()
+    assert updated_txt.index("# BEGIN ZM-SUBPATH /mxh_checker_bot") < updated_txt.index("location / {")
+
+    # Redeploying same subpath on a new port updates in-place without duplicating blocks
+    vps_worker.upsert_subpath({
+        "file_id": "fid-zm",
+        "domain": "zmaitool.com",
+        "subpath": "/mxh_checker_bot",
+        "spec": {"kind": "proxy", "port": 9998, "backend": "127.0.0.1:9998"},
+    }, nginx_root)
+    re_txt = site_file.read_text()
+    assert re_txt.count("# BEGIN ZM-SUBPATH /mxh_checker_bot") == 1
+    assert "http://127.0.0.1:9998/;" in re_txt
+
+    # 4. _scan_nginx_vhosts maps root :3000 -> zmaitool.com and subpath :9998 -> zmaitool.com/mxh_checker_bot
+    se_dir = nginx_root / "sites-enabled"
+    se_dir.mkdir()
+    (se_dir / "zmaitool.com.conf").symlink_to(site_file)
+    (nginx_root / "nginx.conf").write_text("events {}\nhttp {}\n")
+    orig_path = deploy_worker.Path
+    monkeypatch.setattr(deploy_worker, "Path", lambda p: nginx_root if p == "/etc/nginx" else orig_path(p))
+    p_doms, _ = deploy_worker._scan_nginx_vhosts()
+    monkeypatch.setattr(deploy_worker, "Path", orig_path)
+    assert p_doms[3000] == ["zmaitool.com"]
+    assert p_doms[9998] == ["zmaitool.com/mxh_checker_bot"]
+
+    # 5. End-to-end API deploy with subpath onto an HTTP-only existing domain calls upsert-subpath + external-certificate
+    app_dir = tmp_path / "mxh_checker_bot"
+    app_dir.mkdir()
+    calls = []
+
+    def fake_worker(machine, action, params, emit):
+        calls.append((action, params))
+        if action == "deploy-run":
+            return {"target_dir": str(app_dir), "run_user": "root", "runtime": "pm2", "service_name": "mxh_checker_bot"}
+        if action == "inventory":
+            return {
+                "sites": [{
+                    "file_id": "fid-http",
+                    "domain": "zmaitool.com",
+                    "primary": "zmaitool.com",
+                    "source": "/etc/nginx/sites-available/zmaitool.com.conf",
+                    "managed": False,
+                    "enabled": True,
+                    "https": False,
+                    "revision": "rev-after",
+                }],
+                "php_sockets": [],
+                "capabilities": {"http2": True},
+                "ssl_renewal": {},
+            }
+        return {"ok": True}
+
+    monkeypatch.setattr(module, "worker", fake_worker)
+    monkeypatch.setattr(module.firewall_service, "auto_open_ports", lambda *a, **k: None)
+    with TestClient(create_app(tmp_path / "subpath-mgr"), base_url="http://127.0.0.1", headers={"X-MongoDB-Manager": "1"}) as client:
+        auth = client.post("/api/auth/setup", json={"username": "operator", "password": "fixture-pass"}).json()
+        headers = {"X-CSRF-Token": auth["csrf"]}
+        mid = client.post("/api/vps/machines", json={"name": "Local", "mode": "local"}, headers=headers).json()["id"]
+        resp = client.post(f"/api/vps/machines/{mid}/apps", json={
+            "name": "mxh_checker_bot",
+            "source_type": "existing",
+            "target_dir": str(app_dir),
+            "runtime_mode": "pm2",
+            "service_name": "mxh_checker_bot",
+            "port": 9999,
+            "nginx_domain": "zmaitool.com/mxh_checker_bot",
+            "deploy_now": True,
+        }, headers=headers)
+        assert resp.status_code == 202
+        jid = resp.json()["id"]
+        for _ in range(40):
+            j = client.get(f"/api/vps/jobs/{jid}", headers=headers).json()
+            if j["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.05)
+        assert j["status"] == "succeeded"
+        assert any(a == "upsert-subpath" and p["subpath"] == "/mxh_checker_bot" for a, p in calls)
+        assert any(a == "external-certificate" and p["domain"] == "zmaitool.com" for a, p in calls)
+
+

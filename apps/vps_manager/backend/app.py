@@ -12,6 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 from typing import Literal
 from .hostname_worker import valid_hostname
+from .worker import is_virtual_nic
 from . import db_service, deploy_service, deploy_transfer, deploy_worker, firewall_service, oci_cost, oci_firewall, sftp_service, stack_transfer
 from .terminal import run_terminal_session
 
@@ -130,7 +131,7 @@ def worker(machine, action, params, emit):
         machine,
         ROOT / "backend/worker.py",
         {"action": action, "params": dict(params, catalog=list(CATALOG))},
-        action in {"native-install", "install", "uninstall", "maintain", "service-control", "site", "sites", "inventory", "detail", "logs", "apply", "diff", "check", "repair-link", "lifecycle", "rename-file", "ssl-status","external-certificate","renew-ssl","renew-test","ssl-renew-enable","ssl-renew-test","cloudflare-token"},
+        action in {"native-install", "install", "uninstall", "maintain", "service-control", "site", "sites", "upsert-subpath", "inventory", "detail", "logs", "apply", "diff", "check", "repair-link", "lifecycle", "rename-file", "ssl-status","external-certificate","renew-ssl","renew-test","ssl-renew-enable","ssl-renew-test","cloudflare-token"},
         emit,
     )
 
@@ -931,6 +932,19 @@ def register(app):
         except (RuntimeError, OSError) as exc:
             raise HTTPException(422, str(exc)) from None
 
+    def _traffic_cache_usable(cached: dict | None) -> bool:
+        if not cached or cached.get("state") != "ok":
+            return False
+        nics = cached.get("interfaces") or []
+        if not nics:
+            return False
+        dict_nics = [n for n in nics if isinstance(n, dict)]
+        if not dict_nics:
+            return True
+        if any(is_virtual_nic(str(n.get("name") or "")) for n in dict_nics):
+            return False
+        return any((n.get("series") or {}).get("month") for n in dict_nics)
+
     @app.get("/api/vps/machines/{ident}/traffic")
     def machine_traffic(ident: str, reload: bool = False):
         store = app.state.store
@@ -942,13 +956,14 @@ def register(app):
                 cached = snapshot["data"] if snapshot["target"] == target else None
             except KeyError:
                 cached = None
-            if cached and not reload:
+            usable_cache = _traffic_cache_usable(cached)
+            if usable_cache and not reload:
                 return cached
             try:
                 data = worker(machine, "traffic", {}, lambda _: None)
             except (RuntimeError, ValueError, OSError):
                 data = {"state": "error"}
-            if cached and cached["state"] == "ok" and data["state"] != "ok":
+            if usable_cache and data["state"] != "ok":
                 return dict(cached, refresh_failed=True)
             data = dict(data, checked=now())
             store.save("vps-traffic", dict(target=target, data=data), ident)
@@ -1058,7 +1073,7 @@ def register(app):
         env_content: str | None = Field(default=None, max_length=65536, repr=False)
         preserve_paths: list[str] = Field(default_factory=lambda: [".env"], max_length=30)
         auto_install_tools: bool = True
-        nginx_domain: str = Field(default="", max_length=253)
+        nginx_domain: str = Field(default="", max_length=380)
         nginx_names: list[str] = Field(default_factory=list, max_length=50)
         open_firewall: bool = True
         deploy_now: bool = True
@@ -1730,40 +1745,71 @@ def register(app):
                                 ]
                         res = worker(machine, "deploy-run", app_cfg, emit)
                         if app_cfg.get("nginx_domain"):
-                            domain = app_cfg["nginx_domain"]
+                            host_domain, subpath = deploy_service.split_nginx_domain_target(app_cfg["nginx_domain"])
                             inv = worker(machine, "inventory", {}, lambda _: None)
                             existing_site = next(
-                                (s for s in inv.get("sites", []) if domain in (s.get("domain") or "").lower().split()),
+                                (
+                                    s for s in inv.get("sites", [])
+                                    if host_domain in (s.get("domain") or "").lower().split() and s.get("enabled")
+                                ),
+                                None,
+                            ) or next(
+                                (s for s in inv.get("sites", []) if host_domain in (s.get("domain") or "").lower().split()),
                                 None,
                             )
                             site_spec = deploy_service.build_nginx_site_spec(app_cfg, res, inv.get("php_sockets"))
-                            if existing_site:
-                                emit(f"Tên miền {domain} đã có trên Nginx ({existing_site['source']}).")
+                            if subpath:
+                                if existing_site:
+                                    emit(f"Gắn route {host_domain}{subpath} vào cấu hình Nginx ({existing_site['source']})…")
+                                    worker(
+                                        machine,
+                                        "upsert-subpath",
+                                        {
+                                            "file_id": existing_site.get("file_id", ""),
+                                            "domain": host_domain,
+                                            "subpath": subpath,
+                                            "spec": site_spec,
+                                        },
+                                        emit,
+                                    )
+                                    inv = worker(machine, "inventory", {}, lambda _: None)
+                                    existing_site = next(
+                                        (
+                                            s for s in inv.get("sites", [])
+                                            if host_domain in (s.get("domain") or "").lower().split() and s.get("enabled")
+                                        ),
+                                        existing_site,
+                                    )
+                                else:
+                                    emit(f"Tạo cấu hình Nginx cho {host_domain}{subpath}…")
+                                    worker(machine, "site", {"operation": "create", "websites": [site_spec]}, emit)
+                            elif existing_site:
+                                emit(f"Tên miền {host_domain} đã có trên Nginx ({existing_site['source']}).")
                                 if (
                                     existing_site.get("managed")
                                     and site_spec.get("kind") == "proxy"
                                     and existing_site.get("port")
                                     and existing_site.get("port") != site_spec.get("port")
                                 ):
-                                    emit(f"Cập nhật cổng proxy Nginx {domain} → {site_spec['port']}…")
+                                    emit(f"Cập nhật cổng proxy Nginx {host_domain} → {site_spec['port']}…")
                                     worker(
                                         machine,
                                         "site",
                                         {
                                             "operation": "edit",
-                                            "domain": existing_site.get("primary") or domain,
+                                            "domain": existing_site.get("primary") or host_domain,
                                             "port": site_spec["port"],
                                             "revision": existing_site.get("revision") or "",
                                         },
                                         emit,
                                     )
                             else:
-                                emit(f"Tạo cấu hình Nginx cho {domain}…")
+                                emit(f"Tạo cấu hình Nginx cho {host_domain}…")
                                 worker(machine, "site", {"operation": "create", "websites": [site_spec]}, emit)
                             emit("Tự mở port 80, 443/tcp cho Nginx trên Firewall…")
                             firewall_service.auto_open_ports(machine, store, ident, ["80", "443"], fw_call(machine, emit), emit)
                             if (not existing_site or not existing_site.get("https")) and "ssl_renewal" in inv:
-                                target_dom = (existing_site.get("primary") if existing_site else None) or domain
+                                target_dom = (existing_site.get("primary") if existing_site else None) or host_domain
                                 saved_cf = _saved_cloudflare_token()
                                 ssl_method = "cloudflare" if saved_cf.get("token") else "http"
                                 ssl_params = {
@@ -1772,6 +1818,7 @@ def register(app):
                                     "email": f"admin@{target_dom}",
                                     "token": saved_cf.get("token", ""),
                                     "http2": bool((inv.get("capabilities") or {}).get("http2")),
+                                    "force_https": True,
                                     "reuse_existing": True,
                                 }
                                 emit(f"Tự cấp SSL ({ssl_method}) cho {target_dom} để truy cập HTTPS…")
@@ -1863,6 +1910,9 @@ def register(app):
                     if action in {"install","uninstall","native-install","maintain","git-install","git-update","deploy-run"}:
                         with overview_lock(ident):
                             store.delete("vps-overviews",ident)
+                        if action in {"install","uninstall","native-install","maintain"}:
+                            with overview_lock(("traffic", ident)):
+                                store.delete("vps-traffic", ident)
                     schedule = deferred_step and job["status"] == "succeeded"
                     if schedule and job.get("restart_check"):
                         job["status"] = "running"

@@ -586,6 +586,8 @@ function editCostSettings(settings,save){
   $('#cost-add').onclick=()=>add();
 }
 
+const vnstatAutoAttempted=new Set();
+
 async function mountTraffic(box,path,unit='month',reload=false){
   const title=vt('Lưu lượng mạng · vnStat','Network traffic · vnStat');
   box.innerHTML=`<div class="cost-line"><div class="traffic-title"><h2>${title}</h2></div><button class="button small" data-tone="info" disabled>${vt('Làm mới','Refresh')}</button></div><div role="status">${vt('Đang đọc…','Loading…')}</div>`;
@@ -607,7 +609,54 @@ async function mountTraffic(box,path,unit='month',reload=false){
       empty:vt('Chưa có dữ liệu. Kiểm tra dịch vụ vnStat.','No data yet. Check the vnStat service.'),
       error:vt('Không đọc được dữ liệu vnStat.','Could not read vnStat data.')
     };
-    body.innerHTML=`${messages[data.state]||messages.error} <a href="#software">Software Center</a>`;
+    const canInstall=data.state==='missing'||data.state==='empty';
+    const pkgs=data.state==='missing'?['vnstat','vnstat-service']:['vnstat-service'];
+    const hostLabel=$('#hosts')?.selectedOptions?.[0]?.textContent?.trim()||'';
+    const renderFallback=(extraErr='')=>{
+      if(!box.isConnected)return;
+      refresh.disabled=false;
+      const errSpan=extraErr?` <span style="color:#b42318">(${escapeHTML(extraErr)})</span>`:'';
+      const btnHtml=(canInstall&&!previewMode)
+        ?` <button type="button" class="button small" data-tone="create" data-vnstat-install>${data.state==='missing'?vt('Cài & bật vnStat','Install & enable vnStat'):vt('Khởi động dịch vụ vnStat','Start vnStat service')}</button>`
+        :'';
+      body.innerHTML=`${messages[data.state]||messages.error}${errSpan}${btnHtml} <a href="#software">Software Center</a>`;
+      const btn=body.querySelector('[data-vnstat-install]');
+      if(btn)btn.onclick=()=>runAutoInstall();
+    };
+    const runAutoInstall=async()=>{
+      if(!box.isConnected)return;
+      refresh.disabled=true;
+      body.textContent=data.state==='missing'
+        ?vt('Chưa cài vnStat · Đang tự động cài đặt và bật dịch vụ vnStat…','vnStat is not installed · Auto-installing and enabling vnStat…')
+        :vt('Chưa có dữ liệu · Đang tự động bật và khởi tạo dịch vụ vnStat…','No data yet · Auto-starting and initializing vnStat service…');
+      try{
+        const job=await api(path+'/install',{packages:pkgs});
+        const reloadAfter=async()=>{if(box.isConnected)await mountTraffic(box,path,unit,true);};
+        if(typeof trackJobBanner==='function'&&job?.id){
+          trackJobBanner(job.id,{prefix:hostLabel?hostLabel+' · ':'',onDone:reloadAfter});
+        }else if(job?.id){
+          for(let i=0;i<60&&box.isConnected;i++){
+            await new Promise(r=>setTimeout(r,1500));
+            const st=await api('vps/jobs/'+encodeURIComponent(job.id)).catch(()=>null);
+            if(st&&st.status!=='queued'&&st.status!=='running')break;
+          }
+          await reloadAfter();
+        }
+      }catch(err){
+        if(err?.job&&typeof trackJobBanner==='function'){
+          trackJobBanner(err.job,{prefix:hostLabel?hostLabel+' · ':'',onDone:async()=>{if(box.isConnected)await runAutoInstall();}});
+        }else{
+          renderFallback(err?.message||'');
+        }
+      }
+    };
+    const autoKey=path+':'+data.state;
+    if(canInstall&&!previewMode&&!vnstatAutoAttempted.has(autoKey)){
+      vnstatAutoAttempted.add(autoKey);
+      await runAutoInstall();
+      return;
+    }
+    renderFallback();
     return;
   }
   const labels={fiveminute:vt('5 phút','5 min'),hour:vt('Giờ','Hour'),day:vt('Ngày','Day'),month:vt('Tháng','Month'),year:vt('Năm','Year'),total:vt('Tất cả','All time')};

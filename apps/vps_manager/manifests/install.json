@@ -541,7 +541,7 @@
   "vnstat-service": {
     "group": "Thiết lập VPS",
     "probe": "s=vnstat; systemctl is-enabled --quiet \"$s\" && systemctl is-active \"$s\"",
-    "install": "s=vnstat; systemctl enable --now \"$s\"",
+    "install": "s=vnstat; systemctl enable --now \"$s\"; sleep 1; systemctl restart \"$s\" || true",
     "deps": [
       "vnstat"
     ],
