@@ -1000,27 +1000,37 @@ def inspect_path(p: dict) -> dict:
                 cand_ports: list[int] = []
                 sname_hint = str(p.get("service_name") or "").strip()
                 listen_rows = _scan_listening_pids()
-                pid_to_port = {int(lr["pid"]): int(lr["port"]) for lr in listen_rows if lr.get("pid")}
+                pid_to_ports = _build_pid_ports_map(listen_rows)
                 listening_set = {int(lr["port"]) for lr in listen_rows}
                 pm2_entries = list(_scan_pm2_all([run_user, "root"]).values())
                 matched_service = False
-                matched_service_port: int | None = None
+                matched_service_ports: list[int] = []
                 other_pm2_ports: set[int] = set()
                 for pm_entry in pm2_entries:
-                    pm_found_port = _find_descendant_port(int(pm_entry["pid"]) if pm_entry.get("pid") else None, pid_to_port) or pm_entry.get("pm_port")
+                    pm_ports = _find_descendant_ports(int(pm_entry["pid"]) if pm_entry.get("pid") else None, pid_to_ports)
+                    if not pm_ports and pm_entry.get("pm_port"):
+                        pm_ports = [int(pm_entry["pm_port"])]
                     if sname_hint and pm_entry.get("name") == sname_hint:
                         matched_service = True
-                        if pm_found_port:
-                            matched_service_port = int(pm_found_port)
-                    elif sname_hint and pm_found_port:
-                        other_pm2_ports.add(int(pm_found_port))
+                        matched_service_ports = pm_ports
+                    elif sname_hint and pm_ports:
+                        other_pm2_ports.update(pm_ports)
+                matched_service_port = _select_primary_port(
+                    matched_service_ports,
+                    port_domains=port_domains,
+                    name_hint=sname_hint,
+                )
                 if matched_service_port is None and sname_hint.isdigit() and 1024 <= int(sname_hint) <= 65535 and int(sname_hint) in listening_set:
                     matched_service = True
                     matched_service_port = int(sname_hint)
+                    matched_service_ports = [matched_service_port]
 
                 if matched_service_port is not None:
                     info["detected_port"] = matched_service_port
                     cand_ports.append(matched_service_port)
+                    for mp in matched_service_ports:
+                        if mp not in cand_ports:
+                            cand_ports.append(mp)
                 else:
                     env_file = target_dir / ".env"
                     if env_file.is_file():
@@ -1042,9 +1052,15 @@ def inspect_path(p: dict) -> dict:
                     if not matched_service:
                         for pm_entry in pm2_entries:
                             if pm_entry.get("cwd") == norm_dir:
-                                pm_found_port = _find_descendant_port(int(pm_entry["pid"]) if pm_entry.get("pid") else None, pid_to_port) or pm_entry.get("pm_port")
-                                if pm_found_port:
-                                    cand_ports.append(int(pm_found_port))
+                                pm_ports = _find_descendant_ports(int(pm_entry["pid"]) if pm_entry.get("pid") else None, pid_to_ports)
+                                if not pm_ports and pm_entry.get("pm_port"):
+                                    pm_ports = [int(pm_entry["pm_port"])]
+                                best_pm_port = _select_primary_port(pm_ports, port_domains=port_domains, name_hint=str(pm_entry.get("name") or ""))
+                                if best_pm_port:
+                                    cand_ports.append(int(best_pm_port))
+                                for mp in pm_ports:
+                                    if mp not in cand_ports:
+                                        cand_ports.append(int(mp))
                     for lr in listen_rows:
                         pid = lr.get("pid")
                         if pid:
@@ -2061,12 +2077,27 @@ def _infer_pm2_start_cmd(target_dir: Path, sug: dict | None = None) -> str:
     return ""
 
 
-def _find_descendant_port(root_pid: int | None, pid_to_port: dict[int, int]) -> int | None:
-    """Return listening port for root_pid or any of its descendant processes via /proc."""
-    if not root_pid or not pid_to_port:
-        return None
-    if root_pid in pid_to_port:
-        return pid_to_port[root_pid]
+_NON_HTTP_SERVICE_PORTS = {21, 22, 25, 53, 110, 143, 465, 587, 993, 995}
+
+
+def _build_pid_ports_map(listen_rows: list[dict]) -> dict[int, list[int]]:
+    """Map each PID to all distinct listening TCP ports in discovery order."""
+    pid_to_ports: dict[int, list[int]] = {}
+    for lr in listen_rows:
+        pid = lr.get("pid")
+        port = lr.get("port")
+        if pid and port:
+            pnum = int(port)
+            bucket = pid_to_ports.setdefault(int(pid), [])
+            if pnum not in bucket:
+                bucket.append(pnum)
+    return pid_to_ports
+
+
+def _find_descendant_ports(root_pid: int | None, pid_to_ports: dict[int, list[int]]) -> list[int]:
+    """Return all distinct listening ports for root_pid and any of its descendant processes via /proc."""
+    if not root_pid or not pid_to_ports:
+        return []
     children_map: dict[int, list[int]] = {}
     proc_root = Path("/proc")
     if proc_root.is_dir():
@@ -2082,6 +2113,7 @@ def _find_descendant_port(root_pid: int | None, pid_to_port: dict[int, int]) -> 
                 children_map.setdefault(ppid, []).append(int(entry.name))
             except (OSError, ValueError, IndexError):
                 continue
+    found: list[int] = []
     queue = [root_pid]
     seen: set[int] = set()
     while queue:
@@ -2089,10 +2121,58 @@ def _find_descendant_port(root_pid: int | None, pid_to_port: dict[int, int]) -> 
         if cur in seen:
             continue
         seen.add(cur)
-        if cur in pid_to_port:
-            return pid_to_port[cur]
+        for pnum in pid_to_ports.get(cur, ()):
+            if pnum not in found:
+                found.append(pnum)
         queue.extend(children_map.get(cur, []))
-    return None
+    return found
+
+
+def _select_primary_port(
+    ports: list[int],
+    *,
+    port_domains: dict[int, list[str]] | None = None,
+    saved_domain: str = "",
+    preferred_port: int = 0,
+    name_hint: str = "",
+) -> int | None:
+    """Choose the primary HTTP/application port when a single process listens on multiple sockets (e.g. SMTP :25 + HTTP :9001)."""
+    if not ports:
+        return None
+    if len(ports) == 1:
+        return ports[0]
+    norm_saved = (saved_domain or "").strip().lower()
+    if norm_saved and port_domains:
+        for pnum in ports:
+            if norm_saved in port_domains.get(pnum, ()):
+                return pnum
+    if port_domains:
+        for pnum in ports:
+            if pnum in port_domains:
+                return pnum
+    if name_hint:
+        m = re.search(r"(?:^|[_.-])(\d{2,5})$", name_hint.strip())
+        if m:
+            hinted = int(m.group(1))
+            if hinted in ports:
+                return hinted
+    if preferred_port and preferred_port in ports and preferred_port not in _NON_HTTP_SERVICE_PORTS:
+        return preferred_port
+    web_ports = [pnum for pnum in ports if pnum >= 80 and pnum not in _NON_HTTP_SERVICE_PORTS]
+    if web_ports:
+        return web_ports[0]
+    if preferred_port and preferred_port in ports:
+        return preferred_port
+    return ports[0]
+
+
+def _find_descendant_port(root_pid: int | None, pid_to_port: dict[int, int]) -> int | None:
+    """Return listening port for root_pid or any of its descendant processes via /proc."""
+    if not root_pid or not pid_to_port:
+        return None
+    ports_map = {int(k): ([int(v)] if isinstance(v, int) else list(v)) for k, v in pid_to_port.items()}
+    found = _find_descendant_ports(root_pid, ports_map)
+    return found[0] if found else None
 
 
 def deploy_status(p: dict) -> dict:
@@ -2104,18 +2184,20 @@ def deploy_status(p: dict) -> dict:
     compose_map = _scan_compose_projects() if any(a.get("runtime_mode") == "docker_compose" for a in apps) else {}
     used_ports = probe_used_ports()
     listen_rows = _scan_listening_pids() if any(a.get("managed_origin") == "discovered" or not a.get("nginx_domain") for a in apps) else []
-    pid_to_port = {int(lr["pid"]): int(lr["port"]) for lr in listen_rows if lr.get("pid")}
-    cwd_to_port: dict[str, int] = {}
+    pid_to_ports = _build_pid_ports_map(listen_rows)
+    cwd_to_ports: dict[str, list[int]] = {}
     for lr in listen_rows:
         proc_lower = (lr.get("process") or "").lower()
         if "pm2" in proc_lower:
             continue
         pid = lr.get("pid")
-        if pid:
+        if pid and lr.get("port"):
             try:
                 cwd_str = posixpath.normpath(os.readlink(f"/proc/{pid}/cwd"))
-                if cwd_str not in cwd_to_port:
-                    cwd_to_port[cwd_str] = int(lr["port"])
+                bucket = cwd_to_ports.setdefault(cwd_str, [])
+                pnum = int(lr["port"])
+                if pnum not in bucket:
+                    bucket.append(pnum)
             except OSError:
                 pass
     need_nginx_scan = any(not a.get("nginx_domain") or a.get("managed_origin") == "discovered" for a in apps)
@@ -2229,16 +2311,25 @@ def deploy_status(p: dict) -> dict:
                 if gc.returncode == 0:
                     git_commit = gc.stdout.strip()
 
+        saved_domain = (app.get("nginx_domain") or "").strip().lower()
+        name_hint = sname or str(app.get("name") or "")
         live_port: int | None = None
         live_port_verified = False
+        desc_ports: list[int] = []
         pm_matched: dict | None = None
         other_pm2_ports: set[int] = set()
         if rt == "pm2":
             pm_matched = _match_pm2_entry(pm2_map, sname, app.get("start_cmd") or "", tdir)
             if pm_matched:
-                desc_p = _find_descendant_port(int(pm_matched["pid"]) if pm_matched.get("pid") else None, pid_to_port)
-                if desc_p is not None:
-                    live_port = desc_p
+                desc_ports = _find_descendant_ports(int(pm_matched["pid"]) if pm_matched.get("pid") else None, pid_to_ports)
+                if desc_ports:
+                    live_port = _select_primary_port(
+                        desc_ports,
+                        port_domains=port_domains,
+                        saved_domain=saved_domain,
+                        preferred_port=port,
+                        name_hint=name_hint,
+                    )
                     live_port_verified = True
                 elif pm_matched.get("pm_port"):
                     live_port = pm_matched["pm_port"]
@@ -2246,15 +2337,17 @@ def deploy_status(p: dict) -> dict:
                 for other_pm in pm2_map.values():
                     if pm_matched and other_pm.get("name") == pm_matched.get("name"):
                         continue
-                    op = _find_descendant_port(int(other_pm["pid"]) if other_pm.get("pid") else None, pid_to_port) or other_pm.get("pm_port")
-                    if op:
-                        other_pm2_ports.add(int(op))
+                    other_ps = _find_descendant_ports(int(other_pm["pid"]) if other_pm.get("pid") else None, pid_to_ports)
+                    if other_ps:
+                        other_pm2_ports.update(p_i for p_i in other_ps if p_i not in desc_ports)
+                    elif other_pm.get("pm_port") and int(other_pm["pm_port"]) not in desc_ports:
+                        other_pm2_ports.add(int(other_pm["pm_port"]))
         pm2_online_no_port = bool(
             rt == "pm2"
             and pm_matched
             and pm_matched.get("status") == "online"
             and live_port is None
-            and bool(pid_to_port)
+            and bool(pid_to_ports)
         )
         if not pm2_online_no_port:
             if live_port is None and sname.isdigit() and 1024 <= int(sname) <= 65535 and _is_port_listening(int(sname)):
@@ -2272,14 +2365,20 @@ def deploy_status(p: dict) -> dict:
                     pass
             if live_port is None and dir_exists:
                 norm_tdir = posixpath.normpath(str(tdir))
-                cand_cwd_port = cwd_to_port.get(norm_tdir)
-                if cand_cwd_port is None:
-                    for cwd_k, cwd_p in cwd_to_port.items():
+                cand_cwd_ports = [cp for cp in cwd_to_ports.get(norm_tdir, ()) if cp not in other_pm2_ports]
+                if not cand_cwd_ports:
+                    for cwd_k, cwd_ps in cwd_to_ports.items():
                         if cwd_k.startswith(norm_tdir + "/"):
-                            cand_cwd_port = cwd_p
-                            break
-                if cand_cwd_port and cand_cwd_port not in other_pm2_ports:
-                    live_port = cand_cwd_port
+                            cand_cwd_ports.extend(cp for cp in cwd_ps if cp not in other_pm2_ports and cp not in cand_cwd_ports)
+                if cand_cwd_ports:
+                    desc_ports = cand_cwd_ports
+                    live_port = _select_primary_port(
+                        cand_cwd_ports,
+                        port_domains=port_domains,
+                        saved_domain=saved_domain,
+                        preferred_port=port,
+                        name_hint=name_hint,
+                    )
                     live_port_verified = True
         if pm2_online_no_port:
             port_up = False
@@ -2291,7 +2390,6 @@ def deploy_status(p: dict) -> dict:
         detected_domain = ""
         detected_names: list[str] = []
         nginx_domain_sync = False
-        saved_domain = (app.get("nginx_domain") or "").strip().lower()
         effective_port = None if pm2_online_no_port else (live_port if live_port is not None else (port or None))
         if rt == "none" and dir_exists:
             if not saved_domain:
@@ -2303,17 +2401,25 @@ def deploy_status(p: dict) -> dict:
                         detected_names = site.get("names") or []
                         break
         elif rt != "none":
+            app_ports = set(desc_ports) if desc_ports else ({effective_port} if effective_port else set())
             if effective_port and effective_port in port_domains:
                 detected_domain = port_domains[effective_port][0]
                 detected_names = port_domains[effective_port][1:]
+            else:
+                for ap in desc_ports:
+                    if ap in port_domains:
+                        detected_domain = port_domains[ap][0]
+                        detected_names = port_domains[ap][1:]
+                        break
             if saved_domain and app.get("managed_origin") == "discovered":
                 saved_ports = domain_to_ports.get(saved_domain, set())
-                saved_valid = bool(effective_port and effective_port in saved_ports)
+                saved_valid = bool(app_ports & saved_ports)
                 if not saved_valid and (saved_ports or saved_domain in static_domain_set):
                     nginx_domain_sync = True
                 elif saved_valid:
+                    matched_p = next((ap for ap in ([effective_port, *desc_ports]) if ap and ap in saved_ports), effective_port)
                     detected_domain = saved_domain
-                    detected_names = [d for d in port_domains.get(effective_port, []) if d != saved_domain]
+                    detected_names = [d for d in port_domains.get(matched_p, []) if d != saved_domain]
             elif saved_domain:
                 detected_domain = ""
                 detected_names = []
@@ -2768,12 +2874,28 @@ def _scan_listening_pids() -> list[dict]:
 def _extract_port_from_text(text: str) -> int | None:
     if not text:
         return None
-    for pat in (r"\bPORT=(\d{2,5})\b", r"--port[=\s]+(\d{2,5})", r"(?:^|\s)-p\s+(\d{2,5})\b", r":(\d{2,5})\b"):
+    for pat in (
+        r"(?m)^\s*(?:PORT|APP_PORT|HTTP_PORT|WEB_PORT|SERVER_PORT)\s*=\s*[\"']?(\d{2,5})[\"']?\b",
+        r"\b(?:PORT|APP_PORT|HTTP_PORT|WEB_PORT|SERVER_PORT)=(\d{2,5})\b",
+        r"--port[=\s]+(\d{2,5})",
+        r"(?:^|\s)-p\s+(\d{2,5})\b",
+    ):
         m = re.search(pat, text)
         if m and m.group(1).isdigit():
             val = int(m.group(1))
             if 1 <= val <= 65535:
                 return val
+    cleaned = re.sub(
+        r"(?:postgres(?:ql)?|mongodb(?:\+srv)?|mysql|mariadb|redis(?:s)?|amqp(?:s)?|smtp(?:s)?)://[^\s\"']+",
+        "",
+        text,
+        flags=re.I,
+    )
+    m = re.search(r":(\d{2,5})\b", cleaned)
+    if m and m.group(1).isdigit():
+        val = int(m.group(1))
+        if 1 <= val <= 65535 and val not in {3306, 5432, 6379, 27017, 5672}:
+            return val
     return None
 
 
@@ -2937,10 +3059,12 @@ def deploy_discover(p: dict) -> dict:
 
     port_domains, static_sites = _scan_nginx_vhosts()
     listen_rows = _scan_listening_pids()
-    pid_port_map: dict[int, int] = {}
-    for lr in listen_rows:
-        if lr.get("pid") and lr["pid"] not in pid_port_map:
-            pid_port_map[lr["pid"]] = lr["port"]
+    pid_ports_map = _build_pid_ports_map(listen_rows)
+    pid_port_map: dict[int, int] = {
+        pid_k: (_select_primary_port(p_list, port_domains=port_domains) or p_list[0])
+        for pid_k, p_list in pid_ports_map.items()
+        if p_list
+    }
 
     discovered: list[dict] = []
     known_pids: set[int] = set()
@@ -2968,24 +3092,29 @@ def deploy_discover(p: dict) -> dict:
             if m_entry and m_entry.get("name"):
                 matched_pm2_names.add(m_entry["name"])
     for pm_name, pm in pm2_map.items():
-        if pm.get("pid"):
-            known_pids.add(int(pm["pid"]))
+        pid = pm.get("pid")
+        if pid:
+            known_pids.add(int(pid))
+        desc_ports = _find_descendant_ports(int(pid) if pid else None, pid_ports_map)
         cwd = pm.get("cwd") or ""
         if not cwd and pm.get("exec_path"):
             cwd = posixpath.dirname(pm["exec_path"])
         norm_cwd = posixpath.normpath(cwd) if cwd.startswith("/") else ""
         if pm_name in existing_names or pm_name in matched_pm2_names:
+            claimed_ports.update(desc_ports)
             continue
         if not SERVICE_NAME_RE.fullmatch(pm_name):
             continue
         target_dir = norm_cwd if norm_cwd and norm_cwd not in PROTECTED_EXACT else "/opt"
         sug = _safe_detect_dir(target_dir) or {}
-        pid = pm.get("pid")
-        desc_port = _find_descendant_port(int(pid) if pid else None, pid_port_map) or pm.get("pm_port")
-        if desc_port and norm_cwd and (norm_cwd, int(desc_port)) in existing_dir_ports:
+        desc_port = _select_primary_port(desc_ports, port_domains=port_domains, name_hint=pm_name) or pm.get("pm_port")
+        if desc_port and norm_cwd and any((norm_cwd, int(dp)) in existing_dir_ports for dp in (desc_ports or [int(desc_port)])):
+            claimed_ports.update(desc_ports)
             continue
         port = desc_port or (0 if pm.get("status") == "online" else (sug.get("port") or 0))
-        if desc_port:
+        if desc_ports:
+            claimed_ports.update(desc_ports)
+        elif desc_port:
             claimed_ports.add(int(desc_port))
         if target_dir != "/opt":
             claimed_dirs.add(target_dir)

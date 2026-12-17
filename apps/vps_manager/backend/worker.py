@@ -356,7 +356,7 @@ def discover_sites(root):
             sites.append(dict(domain=" ".join(domains) or real.name, primary=domains[0] if domains else "",
                               renewal_names=sorted(set(renewal_names)),ssl_certificates=certificates,listeners=listeners, kind=kind, target=target, source=str(real),
                               file_id=hashlib.sha256(str(real).encode()).hexdigest(), managed=managed, enabled=included, https=bool(certificates), expires=expires,
-                              port=int(target.rsplit(":",1)[1]) if re.fullmatch(r"http://127\.0\.0\.1:\d+",target) else None,
+                              port=int(re.search(r":(\d+)", target.split("/", 3)[2]).group(1)) if re.fullmatch(r"https?://(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):\d+(?:/.*)?", target) else None,
                               revision=hashlib.sha256(source.encode()).hexdigest()))
     listeners = {}
     for site in sites:

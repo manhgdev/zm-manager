@@ -2566,3 +2566,81 @@ def test_gateway_leaves_foreign_jobs_untouched_and_resumes_only_local_check(tmp_
         for action in ("vps_deploy-run", "add_member", "ubuntu_upgrade"):
             assert store.get("jobs", action)["status"] == "running"
     assert calls == ["deploy-verify-restart"]
+
+
+def test_multi_port_process_preserves_and_detects_nginx_domain_over_smtp_port(tmp_path, monkeypatch):
+    app_dir = tmp_path / "temp_mail"
+    app_dir.mkdir()
+    (app_dir / ".env").write_text("DATABASE_URL=postgresql://user:secret@127.0.0.1:5432/tempmail\n")
+
+    # Single Bun/PM2 PID 7777 listening on both HTTP :9001 and SMTP :25 (with :25 listed last so single-dict would overwrite :9001)
+    monkeypatch.setattr(deploy_worker, "_scan_listening_pids", lambda: [
+        {"port": 9001, "process": "MainThread", "pid": 7777},
+        {"port": 25, "process": "MainThread", "pid": 7777},
+    ])
+    monkeypatch.setattr(deploy_worker, "_scan_nginx_vhosts", lambda: ({9001: ["maildomain.io.vn"]}, []))
+    monkeypatch.setattr(deploy_worker, "probe_used_ports", lambda: [
+        {"port": 25, "process": "MainThread"},
+        {"port": 9001, "process": "MainThread"},
+    ])
+    monkeypatch.setattr(deploy_worker, "_is_port_listening", lambda port: port in {25, 9001})
+    monkeypatch.setattr(deploy_worker, "_scan_pm2_all", lambda users: {
+        "tempmail_9001": {
+            "name": "tempmail_9001",
+            "user": "root",
+            "exec_path": f"{app_dir}/index.ts",
+            "cwd": str(app_dir),
+            "status": "online",
+            "pid": 7777,
+            "pm_port": None,
+            "restarts": 2,
+        }
+    })
+
+    # 1. deploy_status with previously mis-saved port=25 & bound maildomain.io.vn keeps domain and heals port to 9001
+    st_bound = deploy_worker.deploy_status({
+        "login_user": "root",
+        "apps": [{
+            "id": "tm-1",
+            "name": "tempmail_9001",
+            "service_name": "tempmail_9001",
+            "runtime_mode": "pm2",
+            "target_dir": str(app_dir),
+            "port": 25,
+            "nginx_domain": "maildomain.io.vn",
+            "managed_origin": "discovered",
+        }],
+    })["statuses"]["tm-1"]
+    assert st_bound["listening_port"] == 9001
+    assert st_bound["nginx_domain"] == "maildomain.io.vn"
+    assert st_bound["nginx_domain_sync"] is False
+
+    # 2. deploy_status even when nginx_domain was empty auto-detects maildomain.io.vn via port 9001
+    st_empty = deploy_worker.deploy_status({
+        "login_user": "root",
+        "apps": [{
+            "id": "tm-2",
+            "name": "tempmail_9001",
+            "service_name": "tempmail_9001",
+            "runtime_mode": "pm2",
+            "target_dir": str(app_dir),
+            "port": 25,
+            "nginx_domain": "",
+            "managed_origin": "discovered",
+        }],
+    })["statuses"]["tm-2"]
+    assert st_empty["listening_port"] == 9001
+    assert st_empty["nginx_domain"] == "maildomain.io.vn"
+
+    # 3. deploy_discover picks port 9001 + maildomain.io.vn and claims :25 so no duplicate raw socket entry appears
+    disc = deploy_worker.deploy_discover({"login_user": "root", "existing_apps": []})["discovered"]
+    pm_items = [x for x in disc if x["discovery_id"] == "pm2:tempmail_9001"]
+    assert len(pm_items) == 1
+    assert pm_items[0]["port"] == 9001
+    assert pm_items[0]["nginx_domain"] == "maildomain.io.vn"
+    assert not any(x["port"] == 25 for x in disc)
+
+    # 4. _extract_port_from_text ignores postgres/redis URLs while extracting HTTP_PORT / PORT
+    assert deploy_worker._extract_port_from_text("DATABASE_URL=postgresql://u:p@localhost:5432/db\nREDIS_URL=redis://127.0.0.1:6379\n") is None
+    assert deploy_worker._extract_port_from_text("DATABASE_URL=postgresql://u:p@localhost:5432/db\nHTTP_PORT=9001\n") == 9001
+
