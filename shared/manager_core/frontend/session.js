@@ -131,7 +131,7 @@ window.zmStorageModal=async function({csrfToken,openModal,closeModal,onSwitched,
     const rootEl=document.getElementById('modal');
     const pid=rootEl.querySelector('#zm-st-preset')?.value||'';
     const rawUri=(fd.get('uri')||'').trim();
-    const effectiveUri=(info.has_uri&&rawUri===(info.uri_masked||'').trim())?'':rawUri;
+    const effectiveUri=(pid||(info.has_uri&&rawUri===(info.uri_masked||'').trim()))?'':rawUri;
     const chosen=String(fd.get('mode')||currentMode);
     const payload=isAdmin
       ?{backend:chosen,scope:fd.get('scope')||'both',uri:effectiveUri,database:(fd.get('database')||'zm_manager').trim(),profile_id:pid,auto_sync:true}
@@ -146,13 +146,14 @@ window.zmStorageModal=async function({csrfToken,openModal,closeModal,onSwitched,
   backendSel.onchange=syncMongoBox;syncMongoBox();
   if(presetSel){
     const byId=new Map(presets.map(p=>[p.id,p]));
-    presetSel.onchange=()=>{uriInput.value=byId.get(presetSel.value)?.uri||'';};
+    presetSel.onchange=()=>{uriInput.value=byId.get(presetSel.value)?.uri_masked||'';};
     uriInput.oninput=()=>{if(uriInput.value.trim())presetSel.value='';};
   }
   const getParams=()=>{
     const rawUri=(uriInput.value||'').trim();
-    const effectiveUri=(info.has_uri&&rawUri===(info.uri_masked||'').trim())?'':rawUri;
-    return {uri:effectiveUri,database:(root.querySelector('[name=database]').value||'zm_manager').trim(),profile_id:presetSel?.value||''};
+    const pid=presetSel?.value||'';
+    const effectiveUri=(pid||(info.has_uri&&rawUri===(info.uri_masked||'').trim()))?'':rawUri;
+    return {uri:effectiveUri,database:(root.querySelector('[name=database]').value||'zm_manager').trim(),profile_id:pid};
   };
   root.querySelector('#zm-st-test').onclick=async()=>{
     out.textContent=t('Đang kiểm tra kết nối…','Testing connection…');
@@ -192,7 +193,7 @@ window.zmSmtpModal=async function({csrfToken,openModal,closeModal,onSaved,en=fal
     <label class="field"><span>SMTP Host</span><input name="host" value="${esc(s.host||'smtp.gmail.com')}" placeholder="smtp.gmail.com"></label>
     <label class="field"><span>SMTP Port</span><input name="port" type="number" min="1" max="65535" value="${esc(s.port||587)}"></label>
     <label class="field"><span>${t('Email đăng nhập SMTP','SMTP Username')}</span><input name="user" value="${esc(s.user||'')}" placeholder="yourname@gmail.com"></label>
-    <label class="field"><span>${t('Mật khẩu / App Password','Password / App Password')}</span><input name="password" type="text" autocomplete="off" value="${esc(s.password||'')}" placeholder="xxxx xxxx xxxx xxxx"></label>
+    <label class="field"><span>${t('Mật khẩu / App Password','Password / App Password')}</span><input name="password" type="password" autocomplete="new-password" value="" placeholder="${s.has_password?t('•••••••• (đã lưu, để trống để giữ nguyên)','•••••••• (saved, leave blank to keep)'):'xxxx xxxx xxxx xxxx'}"></label>
     <label class="field wide"><span>${t('Email hiển thị (From)','From Email')}</span><input name="from_email" value="${esc(s.from_email||'')}" placeholder="ZM Manager <yourname@gmail.com>"></label>
   </div>`;
   openModal(t('Cấu hình gửi Email (SMTP)','Email Settings (SMTP)'),bodyHtml,async formEl=>{

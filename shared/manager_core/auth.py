@@ -20,6 +20,37 @@ DESKTOP_SESSION_AGE = 10 * 365 * 24 * 3600
 ROLES = ("admin", "manager", "user")
 ROLE_LEVEL = {"user": 1, "manager": 2, "admin": 3}
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
+MIN_USER_PASSWORD_LEN = 8
+MIN_ADMIN_PASSWORD_LEN = 12
+MIN_RECOVERY_PIN_LEN = 8
+MAX_EMAIL_RESET_ATTEMPTS = 5
+RATE_WINDOW_SECONDS = 900
+COMMON_WEAK_PASSWORDS = frozenset({
+    "123456", "12345678", "123456789", "1234567890", "password", "password1",
+    "password123", "admin", "admin123", "admin1234", "admin123456", "qwerty",
+    "qwerty123", "qwertyuiop", "letmein", "welcome", "11111111", "00000000",
+    "abc12345", "iloveyou", "changeme", "root1234", "mongodb123", "zmmanager",
+})
+
+
+class RateLimitError(PermissionError):
+    """Raised when an authentication or recovery endpoint exceeds its rate limit."""
+
+
+def validate_password(password: str, *, role: str = "user", username: str = "") -> None:
+    min_len = MIN_ADMIN_PASSWORD_LEN if role == "admin" else MIN_USER_PASSWORD_LEN
+    if not isinstance(password, str) or len(password) < min_len or len(password) > 1000:
+        if role == "admin":
+            raise ValueError(f"Mật khẩu Admin cần từ {MIN_ADMIN_PASSWORD_LEN} đến 1000 ký tự.")
+        raise ValueError(f"Mật khẩu cần từ {MIN_USER_PASSWORD_LEN} đến 1000 ký tự.")
+    stripped = password.strip()
+    if not stripped or len(set(password)) <= 1:
+        raise ValueError("Mật khẩu quá đơn giản. Hãy chọn mật khẩu khó đoán hơn.")
+    low = stripped.lower()
+    if low in COMMON_WEAK_PASSWORDS:
+        raise ValueError("Mật khẩu nằm trong danh sách mật khẩu yếu phổ biến. Hãy chọn mật khẩu khác.")
+    if username and low == username.strip().lower():
+        raise ValueError("Mật khẩu không được trùng với tên đăng nhập.")
 
 
 def is_desktop_mode() -> bool:
@@ -160,15 +191,41 @@ class Auth:
     def enabled(self):
         return any(u.get('role') == 'admin' and u.get('active', True) for u in self.store.all('users'))
 
+    def _prune_failures(self, now: float):
+        cutoff = now - RATE_WINDOW_SECONDS
+        pruned = {}
+        for k, times in self.failures.items():
+            recent = [t for t in times if t > cutoff]
+            if recent:
+                pruned[k] = recent
+        if len(pruned) > 5000:
+            items = sorted(pruned.items(), key=lambda kv: kv[1][-1])
+            pruned = dict(items[-4000:])
+        self.failures = pruned
+
+    def _is_rate_limited(self, scope: str, client_ip: str, identifier: str, now: float, *, limit: int = 5, ip_limit: int = 50) -> bool:
+        self._prune_failures(now)
+        key = (scope, client_ip, identifier)
+        recent = self.failures.get(key, [])
+        ip_total = sum(len(v) for k, v in self.failures.items() if k[0] == scope and k[1] == client_ip)
+        return len(recent) >= limit or ip_total >= ip_limit
+
+    def _record_failure(self, scope: str, client_ip: str, identifier: str, now: float):
+        key = (scope, client_ip, identifier)
+        self.failures[key] = self.failures.get(key, []) + [now]
+
+    def _clear_failures(self, scope: str, client_ip: str, identifier: str):
+        self.failures.pop((scope, client_ip, identifier), None)
+
     @property
     def allow_registration(self) -> bool:
         if not self.settings_path.exists():
-            return True
+            return False
         try:
             data = json.loads(self.settings_path.read_text())
-            return bool(data.get('allow_registration', True))
+            return bool(data.get('allow_registration', False))
         except Exception:
-            return True
+            return False
 
     def set_allow_registration(self, allow: bool):
         private_json(self.settings_path, {'allow_registration': bool(allow)})
@@ -235,20 +292,23 @@ class Auth:
         with self.lock:
             now = time.time()
             users = self.store.all('users')
-            user = next(
-                (
-                    u for u in users
-                    if (u.get('google_sub') and u.get('google_sub') == clean_sub)
-                    or (u.get('email') and u.get('email', '').lower() == clean_email)
-                    or u.get('username', '').lower() == clean_email
-                ),
-                None,
-            )
+            user = next((u for u in users if u.get('google_sub') and u.get('google_sub') == clean_sub), None)
+            if user is None:
+                user = next(
+                    (
+                        u for u in users
+                        if (u.get('email') and u.get('email', '').lower() == clean_email)
+                        or u.get('username', '').lower() == clean_email
+                    ),
+                    None,
+                )
+                if user is not None and user.get('google_sub') and user.get('google_sub') != clean_sub:
+                    raise PermissionError('Tài khoản này đã được liên kết với một định danh Google khác.')
             if user is not None:
                 if not user.get('active', True):
                     raise PermissionError('Tài khoản đã bị vô hiệu hóa.')
                 changed = False
-                if user.get('google_sub') != clean_sub:
+                if not user.get('google_sub'):
                     user['google_sub'] = clean_sub
                     changed = True
                 if user.get('email') != clean_email:
@@ -257,11 +317,12 @@ class Auth:
                 if changed:
                     self.store.save('users', user, user['id'])
             else:
-                first_admin = not self.enabled
-                if not first_admin and not self.allow_registration and not allowed_items:
+                if not self.enabled:
+                    raise PermissionError('Hệ thống chưa có tài khoản quản trị. Hãy tạo Admin trước khi đăng nhập Google.')
+                if not self.allow_registration and not allowed_items:
                     raise PermissionError('Tài khoản Google này chưa được cấp quyền truy cập.')
-                role = 'admin' if first_admin else 'user'
-                workspace_id = 'default' if role == 'admin' else f'u_{uuid4().hex[:12]}'
+                role = 'user'
+                workspace_id = f'u_{uuid4().hex[:12]}'
                 username = clean_email[:80]
                 if any(u.get('username', '').lower() == username.lower() for u in users):
                     username = f"{clean_email.split('@', 1)[0][:60]}-{uuid4().hex[:6]}"
@@ -381,12 +442,15 @@ class Auth:
         }, 'smtp')
         return self.smtp_config()
 
-    def request_email_reset(self, identifier: str) -> tuple[str, dict] | None:
+    def request_email_reset(self, identifier: str, client_ip: str = 'unknown') -> tuple[str, dict] | None:
         ident = (identifier or '').strip().lower()
         if not ident:
             return None
         with self.lock:
             now = time.time()
+            if self._is_rate_limited('forgot_email', client_ip, ident, now, limit=5, ip_limit=20):
+                raise RateLimitError('Bạn đã gửi quá nhiều yêu cầu đặt lại mật khẩu. Thử lại sau 15 phút.')
+            self._record_failure('forgot_email', client_ip, ident, now)
             user = next(
                 (
                     u for u in self.store.all('users')
@@ -403,16 +467,17 @@ class Auth:
             user['email_reset_hash'] = hashlib.sha256(f"{user['id']}:{code}".encode()).hexdigest()
             user['email_reset_expires'] = now + 15 * 60
             user['email_reset_sent'] = now
+            user['email_reset_attempts'] = 0
             self.store.save('users', user, user['id'])
             return code, dict(user)
 
-    def confirm_email_reset(self, identifier: str, code: str, new_password: str) -> tuple[str, dict]:
+    def confirm_email_reset(self, identifier: str, code: str, new_password: str, client_ip: str = 'unknown', persistent: bool = False) -> tuple[str, dict]:
         ident = (identifier or '').strip().lower()
         clean_code = (code or '').strip()
-        if len(new_password or '') < 6:
-            raise ValueError('Mật khẩu cần tối thiểu 6 ký tự.')
         with self.lock:
             now = time.time()
+            if self._is_rate_limited('reset_email', client_ip, ident, now, limit=5, ip_limit=25):
+                raise RateLimitError('Thử mã xác nhận sai quá nhiều lần. Thử lại sau 15 phút.')
             user = next(
                 (
                     u for u in self.store.all('users')
@@ -422,19 +487,39 @@ class Auth:
                 None,
             )
             if user is None or not user.get('email_reset_hash'):
+                self._record_failure('reset_email', client_ip, ident, now)
                 raise PermissionError('Mã xác nhận không đúng hoặc đã hết hạn.')
             if float(user.get('email_reset_expires') or 0) <= now:
+                user['email_reset_hash'] = ''
+                user['email_reset_expires'] = 0
+                user['email_reset_attempts'] = 0
+                self.store.save('users', user, user['id'])
+                self._record_failure('reset_email', client_ip, ident, now)
                 raise PermissionError('Mã xác nhận đã hết hạn. Vui lòng gửi lại mã mới.')
             expected = user['email_reset_hash']
             actual = hashlib.sha256(f"{user['id']}:{clean_code}".encode()).hexdigest()
             if not hmac.compare_digest(expected, actual):
+                attempts = int(user.get('email_reset_attempts') or 0) + 1
+                if attempts >= MAX_EMAIL_RESET_ATTEMPTS:
+                    user['email_reset_hash'] = ''
+                    user['email_reset_expires'] = 0
+                    user['email_reset_attempts'] = 0
+                else:
+                    user['email_reset_attempts'] = attempts
+                self.store.save('users', user, user['id'])
+                self._record_failure('reset_email', client_ip, ident, now)
+                if attempts >= MAX_EMAIL_RESET_ATTEMPTS:
+                    raise PermissionError('Mã xác nhận đã bị hủy do nhập sai nhiều lần. Vui lòng gửi lại mã mới.')
                 raise PermissionError('Mã xác nhận không đúng.')
+            validate_password(new_password, role=user.get('role', 'user'), username=user.get('username', ''))
             user['password_hash'] = password_hash(new_password)
             user['email_reset_hash'] = ''
             user['email_reset_expires'] = 0
+            user['email_reset_attempts'] = 0
             self.store.save('users', user, user['id'])
             if user.get('workspace_id') == 'default' and user.get('role') == 'admin':
                 self._sync_admin_json(user)
+            self._clear_failures('reset_email', client_ip, ident)
             self._prune_sessions()
             return self._issue_session(user, now, persistent=persistent)
 
@@ -530,11 +615,8 @@ class Auth:
     def login(self, username, password, client_ip, persistent: bool = False, remember: bool = False):
         with self.lock:
             now = time.time()
-            key = (client_ip, (username or '').strip().lower())
-            self.failures = {k: times for k, times in self.failures.items() if times and times[-1] > now - 900}
-            recent = [t for t in self.failures.get(key, []) if t > now - 900]
-            ip_total = sum(len(v) for k, v in self.failures.items() if k[0] == client_ip)
-            if len(recent) >= 5 or ip_total >= 50 or sum(len(v) for v in self.failures.values()) >= 200:
+            uname_key = (username or '').strip().lower()
+            if self._is_rate_limited('login', client_ip, uname_key, now, limit=5, ip_limit=50):
                 return None, True
             user = self.find_by_username(username)
             valid = (
@@ -545,9 +627,9 @@ class Auth:
                 and hmac.compare_digest(username.encode(), user['username'].encode())
             )
             if not valid:
-                self.failures[key] = recent + [now]
+                self._record_failure('login', client_ip, uname_key, now)
                 return None, False
-            self.failures.pop(key, None)
+            self._clear_failures('login', client_ip, uname_key)
             return self._issue_session(user, now, persistent=persistent, remember=remember), False
 
     def create_user(self, username: str, password: str, role: str = 'user', created_by: str = 'system', workspace_id: str | None = None, recovery_pin: str = '', email: str = '') -> tuple[dict, str]:
@@ -555,11 +637,10 @@ class Auth:
             raise ValueError('Username chỉ gồm chữ, số, dấu chấm, gạch ngang hoặc gạch dưới (1-80 ký tự).')
         if role not in ROLES:
             raise ValueError('Vai trò không hợp lệ.')
-        if len(password) < 6 or len(password) > 1000:
-            raise ValueError('Mật khẩu cần từ 6 đến 1000 ký tự.')
+        validate_password(password, role=role, username=username)
         pin = (recovery_pin or '').strip()
-        if pin and len(pin) < 4:
-            raise ValueError('Mã PIN khôi phục cần ít nhất 4 ký tự.')
+        if pin and len(pin) < MIN_RECOVERY_PIN_LEN:
+            raise ValueError(f'Mã PIN khôi phục cần ít nhất {MIN_RECOVERY_PIN_LEN} ký tự.')
         with self.lock:
             if self.find_by_username(username) is not None:
                 raise FileExistsError('Tên đăng nhập đã tồn tại.')
@@ -602,6 +683,7 @@ class Auth:
                 raise PermissionError('Mật khẩu hiện tại chưa đúng.')
             if not USERNAME_RE.fullmatch(username):
                 raise ValueError('Username chỉ gồm chữ, số, dấu chấm, gạch ngang hoặc gạch dưới (1-80 ký tự).')
+            validate_password(password, role=user.get('role', 'user'), username=username)
             existing = self.find_by_username(username)
             if existing is not None and existing['id'] != user_id:
                 raise FileExistsError('Tên đăng nhập đã được sử dụng.')
@@ -618,15 +700,21 @@ class Auth:
             self._revoke_user_sessions(user_id)
             return updated, code
 
-    def recover_password(self, username: str, recovery_code: str, new_password: str) -> tuple[dict, str]:
+    def recover_password(self, username: str, recovery_code: str, new_password: str, client_ip: str = 'unknown') -> tuple[dict, str]:
         with self.lock:
+            now = time.time()
+            uname_key = (username or '').strip().lower()
+            if self._is_rate_limited('recover', client_ip, uname_key, now, limit=5, ip_limit=25):
+                raise RateLimitError('Thử khôi phục mật khẩu sai quá nhiều lần. Thử lại sau 15 phút.')
             user = self.find_by_username(username)
             secret = recovery_code.strip()
             digest = hashlib.sha256(secret.encode()).hexdigest()
             code_ok = bool(user and hmac.compare_digest(digest, user.get('recovery_hash', '')))
             pin_ok = bool(user and user.get('pin_hash') and password_matches(secret, user['pin_hash']))
             if not user or not user.get('active', True) or (not code_ok and not pin_ok) or username != user.get('username'):
+                self._record_failure('recover', client_ip, uname_key, now)
                 raise PermissionError('Tên đăng nhập, mã khôi phục hoặc mã PIN chưa đúng.')
+            validate_password(new_password, role=user.get('role', 'user'), username=user.get('username', ''))
             code = secrets.token_urlsafe(32)
             updated = self.store.update_fields('users', user['id'], {
                 'password_hash': password_hash(new_password),
@@ -634,6 +722,7 @@ class Auth:
             })
             if updated and updated.get('workspace_id') == 'default' and updated.get('role') == 'admin':
                 self._sync_admin_json(updated)
+            self._clear_failures('recover', client_ip, uname_key)
             self._revoke_user_sessions(user['id'])
             return updated, code
 
@@ -678,8 +767,8 @@ class Auth:
             if active is not None:
                 changes['active'] = bool(active)
             if password:
-                if len(password) < 6 or len(password) > 1000:
-                    raise ValueError('Mật khẩu cần từ 6 đến 1000 ký tự.')
+                effective_role = role if role is not None else target.get('role', 'user')
+                validate_password(password, role=effective_role, username=target.get('username', ''))
                 new_code = secrets.token_urlsafe(32)
                 changes['password_hash'] = password_hash(password)
                 changes['recovery_hash'] = hashlib.sha256(new_code.encode()).hexdigest()

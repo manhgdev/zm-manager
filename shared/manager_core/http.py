@@ -1,4 +1,6 @@
 import hmac
+import logging
+import os
 import secrets
 import smtplib
 import time
@@ -9,9 +11,11 @@ from urllib.parse import quote, urlsplit
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
-from .auth import Auth, cookie_max_age, is_desktop_mode, public_user
+from .auth import Auth, RateLimitError, cookie_max_age, is_desktop_mode, public_user
 from .web_assets import register_seo_routes, render_html_page
 from .workspaces import current_store, reset_active_store, set_active_store
+
+_log = logging.getLogger(__name__)
 
 
 class Login(BaseModel):
@@ -285,11 +289,21 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
         return response
 
     def _is_app_client(request: Request) -> bool:
+        # Never trust client-supplied headers/User-Agent to grant 10-year sessions or weaken CSP.
+        return is_desktop_mode()
+
+    def _client_ip(request: Request) -> str:
+        return request.client.host if request.client else 'unknown'
+
+    def _setup_allowed(request: Request) -> bool:
         if is_desktop_mode():
             return True
-        if (request.headers.get("x-zm-app") or "").strip().lower() in {"desktop", "android"}:
+        ip = _client_ip(request)
+        if ip in {'127.0.0.1', '::1', 'localhost', 'testclient'}:
             return True
-        return "ZMManagerApp/" in (request.headers.get("user-agent") or "")
+        setup_token = os.environ.get('ZM_SETUP_TOKEN', '').strip()
+        provided = (request.headers.get('x-setup-token') or '').strip()
+        return bool(setup_token and provided and hmac.compare_digest(provided.encode(), setup_token.encode()))
 
     def login_response(username: str, password: str, request: Request, recovery_code: str | None = None, remember: bool = False):
         auth = app.state.auth
@@ -373,6 +387,8 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             if request.url.path == '/api/auth/setup':
                 if auth.enabled:
                     raise HTTPException(409, 'Tài khoản quản trị đã được tạo. Hãy đăng nhập.')
+                if not _setup_allowed(request):
+                    raise HTTPException(403, 'Chỉ cho phép khởi tạo Admin từ localhost hoặc khi cung cấp X-Setup-Token hợp lệ.')
                 try:
                     _, code = auth.create_user(body.username, body.password, role='admin', created_by='setup', workspace_id='default')
                 except (ValueError, FileExistsError) as exc:
@@ -394,10 +410,17 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             return {'saved': True, 'recovery_code': code}
 
     @app.post('/api/auth/recover')
-    def recover_account(body: RecoveryCredentials):
+    def recover_account(body: RecoveryCredentials, request: Request):
         with app.state.admin_lock:
             try:
-                _, code = app.state.auth.recover_password(body.username, body.recovery_code, body.password)
+                _, code = app.state.auth.recover_password(
+                    body.username,
+                    body.recovery_code,
+                    body.password,
+                    client_ip=_client_ip(request),
+                )
+            except RateLimitError as exc:
+                raise HTTPException(429, str(exc), headers={'Retry-After': '900'}) from None
             except PermissionError as exc:
                 raise HTTPException(403, str(exc)) from None
             except ValueError as exc:
@@ -747,12 +770,14 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
                 server.send_message(msg)
 
     @app.post('/api/auth/forgot-email')
-    def forgot_email(body: ForgotEmailRequest):
+    def forgot_email(body: ForgotEmailRequest, request: Request):
         smtp_cfg = app.state.auth.smtp_config()
         if not smtp_cfg['enabled']:
             raise HTTPException(400, 'Chưa cấu hình máy chủ gửi email (SMTP).')
         try:
-            res = app.state.auth.request_email_reset(body.identifier)
+            res = app.state.auth.request_email_reset(body.identifier, client_ip=_client_ip(request))
+        except RateLimitError as exc:
+            raise HTTPException(429, str(exc), headers={'Retry-After': '900'}) from None
         except ValueError as exc:
             raise HTTPException(429, str(exc)) from None
         if res is not None:
@@ -760,13 +785,22 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             try:
                 _send_reset_email(smtp_cfg, user['email'], user['username'], code)
             except Exception as exc:
-                raise HTTPException(502, f'Không gửi được email: {exc}') from None
+                _log.warning("SMTP password reset delivery failed: %s", exc)
+                raise HTTPException(502, 'Không gửi được email xác nhận. Vui lòng kiểm tra cấu hình SMTP trên máy chủ.') from None
         return {'sent': True}
 
     @app.post('/api/auth/reset-email')
     def reset_email(body: ResetEmailRequest, request: Request):
         try:
-            token, session = app.state.auth.confirm_email_reset(body.identifier, body.code, body.password)
+            token, session = app.state.auth.confirm_email_reset(
+                body.identifier,
+                body.code,
+                body.password,
+                client_ip=_client_ip(request),
+                persistent=_is_app_client(request),
+            )
+        except RateLimitError as exc:
+            raise HTTPException(429, str(exc), headers={'Retry-After': '900'}) from None
         except PermissionError as exc:
             raise HTTPException(401, str(exc)) from None
         except ValueError as exc:
@@ -794,7 +828,6 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             'google': {
                 'enabled': cfg['enabled'],
                 'client_id': cfg['client_id'],
-                'client_secret': cfg['client_secret'],
                 'has_secret': bool(cfg['client_secret']),
                 'allowed_emails': cfg['allowed_emails'],
                 'from_env': cfg['from_env'],
@@ -804,7 +837,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
                 'host': scfg['host'],
                 'port': scfg['port'],
                 'user': scfg['user'],
-                'password': scfg['password'],
+                'has_password': bool(scfg['password']),
                 'from_email': scfg['from_email'],
                 'from_env': scfg['from_env'],
             },
@@ -837,7 +870,6 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
             'google': {
                 'enabled': cfg['enabled'],
                 'client_id': cfg['client_id'],
-                'client_secret': cfg['client_secret'],
                 'has_secret': bool(cfg['client_secret']),
                 'allowed_emails': cfg['allowed_emails'],
                 'from_env': cfg['from_env'],
@@ -847,7 +879,7 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
                 'host': scfg['host'],
                 'port': scfg['port'],
                 'user': scfg['user'],
-                'password': scfg['password'],
+                'has_password': bool(scfg['password']),
                 'from_email': scfg['from_email'],
                 'from_env': scfg['from_env'],
             },

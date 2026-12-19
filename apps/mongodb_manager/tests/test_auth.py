@@ -192,6 +192,13 @@ def test_recovery_rotates_code_and_invalidates_session(tmp_path):
 
 def test_user_registration_and_toggle(directory):
     with client_for(directory) as user_api, client_for(directory) as admin_api:
+        # Self-registration is disabled by default
+        assert user_api.post('/api/auth/register', json={'username': 'alice', 'password': 'alice-password'}).status_code == 403
+
+        # Admin explicitly enables self-registration
+        login(admin_api)
+        assert admin_api.post('/api/auth/settings', json={'allow_registration': True}).status_code == 200
+
         # Public user registration creates a 'user' role with recovery code
         reg = user_api.post('/api/auth/register', json={'username': 'alice', 'password': 'alice-password'})
         assert reg.status_code == 200
@@ -203,14 +210,14 @@ def test_user_registration_and_toggle(directory):
         # Duplicate username (case-insensitive) is rejected
         assert user_api.post('/api/auth/register', json={'username': 'Alice', 'password': 'alice-password'}).status_code == 409
 
-        # User with recovery PIN can reset password automatically
-        pin_reg = user_api.post('/api/auth/register', json={'username': 'pinuser', 'password': 'old-password', 'recovery_pin': '246810'})
+        # Short PIN (<8 chars) is rejected; >=8 chars works
+        assert user_api.post('/api/auth/register', json={'username': 'pinshort', 'password': 'old-password', 'recovery_pin': '2468'}).status_code == 422
+        pin_reg = user_api.post('/api/auth/register', json={'username': 'pinuser', 'password': 'old-password', 'recovery_pin': '24681012'})
         assert pin_reg.status_code == 200
-        assert user_api.post('/api/auth/recover', json={'username': 'pinuser', 'recovery_code': '246810', 'password': 'new-password'}).status_code == 200
+        assert user_api.post('/api/auth/recover', json={'username': 'pinuser', 'recovery_code': '24681012', 'password': 'new-password'}).status_code == 200
         assert user_api.post('/api/auth/login', json={'username': 'pinuser', 'password': 'new-password'}).status_code == 200
 
         # Admin disables self-registration
-        login(admin_api)
         assert admin_api.post('/api/auth/settings', json={'allow_registration': False}).status_code == 200
         assert user_api.post('/api/auth/register', json={'username': 'bob', 'password': 'bob-password'}).status_code == 403
 
@@ -253,6 +260,7 @@ def test_rbac_manager_and_admin_permissions(directory):
 def test_workspace_isolation_and_cross_access(directory):
     with client_for(directory) as admin_api, client_for(directory) as alice_api, client_for(directory) as bob_api:
         login(admin_api)
+        assert admin_api.post('/api/auth/settings', json={'allow_registration': True}).status_code == 200
         admin_api.post('/api/machines', json={'name': 'admin-local', 'mode': 'local'})
         mgr = admin_api.post('/api/users', json={'username': 'mgr', 'password': 'mgr-password', 'role': 'manager'}).json()['user']
 
@@ -323,3 +331,191 @@ def test_explicit_admin_reset_updates_database(directory, monkeypatch):
     with client_for(directory) as api:
         assert api.post('/api/auth/login', json={'username':'renamed','password':'replacement-password'}).is_success
         assert len(api.app.state.auth.users()) == 1
+
+
+def test_password_policy_admin_and_common_passwords(tmp_path):
+    with client_for(tmp_path) as api:
+        # Admin requires >= 12 characters
+        assert api.post('/api/auth/setup', json={'username': 'rootadm', 'password': 'short-pw'}).status_code == 422
+        assert api.post('/api/auth/setup', json={'username': 'rootadm', 'password': 'a' * 12}).status_code == 422
+        assert api.post('/api/auth/setup', json={'username': 'admin12345678', 'password': 'admin12345678'}).status_code == 422
+        ok = api.post('/api/auth/setup', json={'username': 'rootadm', 'password': 'Strong-Admin-Pass-2026!'})
+        assert ok.status_code == 200
+
+
+def test_recovery_and_email_otp_rate_limiting_and_lockout(tmp_path):
+    with client_for(tmp_path) as api:
+        setup = api.post('/api/auth/setup', json={'username': 'secadmin', 'password': 'Strong-Admin-Pass-2026!'})
+        assert setup.status_code == 200
+        # 5 wrong recovery attempts trigger 429 rate limit
+        for _ in range(5):
+            r = api.post('/api/auth/recover', json={'username': 'secadmin', 'recovery_code': 'wrong-code', 'password': 'Another-Strong-Pass-2026!'})
+            assert r.status_code == 403
+        blocked = api.post('/api/auth/recover', json={'username': 'secadmin', 'recovery_code': 'wrong-code', 'password': 'Another-Strong-Pass-2026!'})
+        assert blocked.status_code == 429
+
+        # Email OTP: 5 wrong attempts invalidate the OTP and trigger 429
+        admin_user = api.app.state.auth.admin
+        admin_user['email'] = 'secadmin@example.com'
+        api.app.state.store.save('users', admin_user, admin_user['id'])
+        code, _ = api.app.state.auth.request_email_reset('secadmin', client_ip='10.0.0.1')
+        for i in range(5):
+            r = api.post('/api/auth/reset-email', json={'identifier': 'secadmin', 'code': f'00000{i}', 'password': 'New-Strong-Admin-2026!'})
+            assert r.status_code == 401
+        assert api.post('/api/auth/reset-email', json={'identifier': 'secadmin', 'code': code, 'password': 'New-Strong-Admin-2026!'}).status_code == 429
+
+        # Fresh OTP with clean IP succeeds (verifying persistent NameError fix)
+        api.app.state.auth.failures.clear()
+        fresh_user = api.app.state.auth.admin
+        fresh_user['email_reset_sent'] = 0
+        api.app.state.store.save('users', fresh_user, fresh_user['id'])
+        code2, _ = api.app.state.auth.request_email_reset('secadmin', client_ip='10.0.0.2')
+        ok_reset = api.post('/api/auth/reset-email', json={'identifier': 'secadmin', 'code': code2, 'password': 'Updated-Strong-Admin-2026!'})
+        assert ok_reset.status_code == 200
+        assert ok_reset.json()['authenticated'] is True
+
+
+def test_app_client_header_spoofing_blocked(directory):
+    with client_for(directory) as api:
+        spoofed = api.post(
+            '/api/auth/login',
+            json={'username': 'testadmin', 'password': 'test-only-password'},
+            headers={'X-ZM-App': 'desktop', 'User-Agent': 'ZMManagerApp/1.0'},
+        )
+        assert spoofed.status_code == 200
+        cookie = spoofed.headers.get('set-cookie', '')
+        assert 'Max-Age=28800' in cookie
+        assert 'unsafe-eval' not in (spoofed.headers.get('content-security-policy') or '')
+        stored = api.app.state.store.all('sessions')[-1]
+        assert stored['persistent'] is False
+
+
+def test_auth_settings_and_storage_config_mask_secrets(directory):
+    with client_for(directory) as api:
+        login(api)
+        saved = api.post('/api/auth/settings', json={
+            'allow_registration': False,
+            'google_client_id': 'cid-123',
+            'google_client_secret': 'super-secret-google',
+            'smtp_host': 'smtp.example.com',
+            'smtp_port': 587,
+            'smtp_user': 'mailer@example.com',
+            'smtp_password': 'super-secret-smtp',
+        })
+        assert saved.status_code == 200
+        assert 'super-secret-google' not in saved.text
+        assert 'super-secret-smtp' not in saved.text
+        assert saved.json()['google']['has_secret'] is True
+        assert saved.json()['smtp']['has_password'] is True
+
+        fetched = api.get('/api/auth/settings')
+        assert fetched.status_code == 200
+        assert 'super-secret-google' not in fetched.text
+        assert 'super-secret-smtp' not in fetched.text
+        assert 'client_secret' not in fetched.json()['google']
+        assert 'password' not in fetched.json()['smtp']
+
+        # Storage presets do not leak plaintext MongoDB URI password
+        api.post('/api/profiles', json={'name': 'Cluster', 'seeds': ['localhost:27017'], 'username': 'dbadm', 'password': 'mongo-secret-pw'})
+        cfg = api.get('/api/storage/config')
+        assert cfg.status_code == 200
+        assert 'mongo-secret-pw' not in cfg.text
+        assert cfg.json()['presets'] and 'uri' not in cfg.json()['presets'][0]
+
+
+def test_google_oauth_blocks_first_admin_and_sub_overwrite(tmp_path):
+    with client_for(tmp_path) as api:
+        # Cannot auto-create admin via Google OAuth when no admin exists
+        with pytest.raises(PermissionError):
+            api.app.state.auth.login_with_google('sub-1', 'first@example.com')
+
+        api.post('/api/auth/setup', json={'username': 'realadmin', 'password': 'Strong-Admin-Pass-2026!'})
+        admin = api.app.state.auth.admin
+        api.app.state.auth.link_google_account(admin['id'], 'sub-original', 'admin@example.com')
+        # Different Google sub with same email must NOT overwrite existing google_sub
+        with pytest.raises(PermissionError):
+            api.app.state.auth.login_with_google('sub-attacker', 'admin@example.com')
+
+
+def test_websocket_terminal_rejects_cross_origin(directory):
+    from starlette.websockets import WebSocketDisconnect
+    from gateway.app import create_app as create_gateway_app
+
+    with TestClient(
+        create_gateway_app(directory),
+        base_url='http://127.0.0.1',
+        headers={'X-MongoDB-Manager': '1'},
+    ) as api:
+        login(api)
+        machine = api.post('/api/vps/machines', json={'name': 'Local', 'mode': 'local'}).json()
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with api.websocket_connect(
+                f"/api/vps/machines/{machine['id']}/terminal",
+                headers={'Origin': 'https://evil.example'},
+            ):
+                pass
+        assert exc_info.value.code == 4403
+
+
+def test_mongo_backend_does_not_write_cipher_key_to_db(tmp_path, monkeypatch):
+    from cryptography.fernet import Fernet
+    from shared.manager_core.store import Store, _MongoBackend
+
+    class _Col:
+        def __init__(self):
+            self.docs = {}
+        def find_one(self, flt, proj=None):
+            return self.docs.get(flt.get('_id'))
+        def replace_one(self, flt, doc, upsert=False):
+            self.docs[flt['_id']] = dict(doc)
+            return type('R', (), {'matched_count': 1})()
+
+    class _DB:
+        def __init__(self):
+            self.cols = {}
+        def __getitem__(self, name):
+            return self.cols.setdefault(name, _Col())
+
+    class _Client:
+        def __init__(self):
+            self.dbs = {}
+        def __getitem__(self, name):
+            return self.dbs.setdefault(name, _DB())
+
+    key = Fernet.generate_key().decode('utf-8')
+    monkeypatch.setenv('ZM_ENCRYPTION_KEY', key)
+    store = Store(tmp_path)
+    assert store.key_bytes == key.encode('utf-8')
+    fc = _Client()
+    mb = _MongoBackend('mongodb://localhost:27017', 'zm_manager', store.cipher, client=fc, local_key_bytes=store.key_bytes)
+    mb.save('machines', {'name': 'vps1', 'ssh_password': 'secret-value'})
+    assert '_zm_meta' not in fc['zm_manager'].cols or 'cipher_key' not in fc['zm_manager']['_zm_meta'].docs
+
+
+def test_setup_rejects_remote_ip_without_token(tmp_path, monkeypatch):
+    from starlette.requests import Request
+    from apps.mongodb_manager.backend.app import create_app
+
+    app = create_app(tmp_path)
+    # Simulate a non-loopback client calling /api/auth/setup directly via ASGI scope
+    with TestClient(app, base_url='http://127.0.0.1', headers={'X-MongoDB-Manager': '1'}) as api:
+        original_client = Request.client
+        monkeypatch.setattr(Request, 'client', property(lambda self: type('Addr', (), {'host': '203.0.113.99', 'port': 54321})()))
+        r_denied = api.post('/api/auth/setup', json={'username': 'remoteadm', 'password': 'Strong-Admin-Pass-2026!'})
+        assert r_denied.status_code == 403
+
+        monkeypatch.setenv('ZM_SETUP_TOKEN', 'setup-secret-token-xyz')
+        r_wrong = api.post(
+            '/api/auth/setup',
+            json={'username': 'remoteadm', 'password': 'Strong-Admin-Pass-2026!'},
+            headers={'X-Setup-Token': 'wrong-token'},
+        )
+        assert r_wrong.status_code == 403
+
+        r_ok = api.post(
+            '/api/auth/setup',
+            json={'username': 'remoteadm', 'password': 'Strong-Admin-Pass-2026!'},
+            headers={'X-Setup-Token': 'setup-secret-token-xyz'},
+        )
+        assert r_ok.status_code == 200
+        monkeypatch.setattr(Request, 'client', original_client)

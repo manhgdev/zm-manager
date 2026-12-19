@@ -76,7 +76,6 @@ def register_storage_routes(app):
                 presets.append({
                     "id": p["id"],
                     "name": p.get("name") or p["id"],
-                    "uri": full_uri,
                     "uri_masked": mask_uri(full_uri),
                 })
             except Exception:

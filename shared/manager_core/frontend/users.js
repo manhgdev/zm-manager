@@ -101,7 +101,7 @@ window.zmUsersPage = async function ({ container, csrfToken, auth, en = false })
       ${showCreate ? `<div class="panel-body" style="border-bottom:1px solid var(--line);background:#f8fbf9">
         <form id="zm-create-user-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;align-items:end">
           <label class="field">Username<input id="zm-new-uname" required placeholder="username" autocomplete="off"></label>
-          <label class="field">${t('Mật khẩu (≥6 ký tự)', 'Password (≥6 chars)')}<input id="zm-new-upass" type="password" required minlength="6" placeholder="••••••" autocomplete="new-password"></label>
+          <label class="field">${t('Mật khẩu (≥8 ký tự, Admin ≥12)', 'Password (≥8 chars, Admin ≥12)')}<input id="zm-new-upass" type="password" required minlength="8" placeholder="••••••••" autocomplete="new-password"></label>
           <label class="field">${t('Vai trò', 'Role')}<select id="zm-new-urole">${roleOpts}</select></label>
           <button type="submit" class="button primary" data-tone="create" style="height:39px">+ ${t('Tạo', 'Create')}</button>
         </form>
@@ -290,7 +290,7 @@ window.zmIntegrationsPage = async function ({ container, csrfToken, auth, en = f
           <form id="zm-google-oauth-form">
             <div class="form-grid">
               <label class="field"><span>Google Client ID</span><input name="client_id" value="${esc(g.client_id || '')}" placeholder="1234567890-xxxx.apps.googleusercontent.com"></label>
-              <label class="field"><span>Google Client Secret</span><input name="client_secret" type="text" autocomplete="off" value="${esc(g.client_secret || '')}" placeholder="GOCSPX-..."></label>
+              <label class="field"><span>Google Client Secret</span><input name="client_secret" type="password" autocomplete="new-password" value="" placeholder="${g.has_secret ? t('•••••••• (đã lưu, để trống để giữ nguyên)', '•••••••• (saved, leave blank to keep)') : 'GOCSPX-...'}"></label>
             </div>
             <p class="form-error" role="alert" hidden></p>
             <div class="actions" style="margin-top:12px;align-items:center">
@@ -320,7 +320,7 @@ window.zmIntegrationsPage = async function ({ container, csrfToken, auth, en = f
               <label class="field"><span>SMTP Host</span><input name="host" value="${esc(s.host || 'smtp.gmail.com')}" placeholder="smtp.gmail.com"></label>
               <label class="field"><span>SMTP Port</span><input name="port" type="number" min="1" max="65535" value="${esc(s.port || 587)}"></label>
               <label class="field"><span>${t('Email đăng nhập SMTP', 'SMTP Username')}</span><input name="user" value="${esc(s.user || '')}" placeholder="yourname@gmail.com"></label>
-              <label class="field"><span>${t('Mật khẩu / App Password', 'Password / App Password')}</span><input name="password" type="text" autocomplete="off" value="${esc(s.password || '')}" placeholder="xxxx xxxx xxxx xxxx"></label>
+              <label class="field"><span>${t('Mật khẩu / App Password', 'Password / App Password')}</span><input name="password" type="password" autocomplete="new-password" value="" placeholder="${s.has_password ? t('•••••••• (đã lưu, để trống để giữ nguyên)', '•••••••• (saved, leave blank to keep)') : 'xxxx xxxx xxxx xxxx'}"></label>
               <label class="field wide"><span>${t('Email hiển thị (From)', 'From Email')}</span><input name="from_email" value="${esc(s.from_email || '')}" placeholder="ZM Manager <yourname@gmail.com>"></label>
             </div>
             <p class="form-error" role="alert" hidden></p>

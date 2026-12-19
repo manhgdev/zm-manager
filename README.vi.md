@@ -61,7 +61,7 @@ cd zm-manager
 bash start-web.sh
 ```
 
-Mở [127.0.0.1:8765](http://127.0.0.1:8765) (hoặc `http://<IP-VPS>:8765` — mặc định lắng nghe `0.0.0.0:8765`, có thể đổi qua `ZM_HOST` / `ZM_PORT` khi chạy `start-web.sh`). Lần đầu, tạo tài khoản quản trị và lưu mã khôi phục. Manager tự đăng nhập. Chọn **Xem thử giao diện** để khám phá cụm minh họa trong ảnh dưới đây.
+Mở [127.0.0.1:8765](http://127.0.0.1:8765) (mặc định chỉ lắng nghe `127.0.0.1:8765` để bảo mật; có thể đổi qua `ZM_HOST` / `ZM_PORT` hoặc đứng sau Nginx/Caddy HTTPS). Lần đầu, tạo tài khoản quản trị (mật khẩu tối thiểu 12 ký tự; `/api/auth/setup` chỉ cho phép từ localhost hoặc kèm `ZM_SETUP_TOKEN` / header `X-Setup-Token`) và lưu mã khôi phục. Tự đăng ký mặc định tắt (`allow_registration = false`), các endpoint đăng nhập / khôi phục / OTP email đều giới hạn tốc độ chống brute-force và hủy OTP sau 5 lần sai, các secret OAuth/SMTP và URI MongoDB không trả plaintext qua API, WebSocket Terminal kiểm tra `Origin`, và khi dùng chung MongoDB nhiều máy nên đặt biến môi trường `ZM_ENCRYPTION_KEY` thay vì lưu khóa trên DB. Chọn **Xem thử giao diện** để khám phá cụm minh họa trong ảnh dưới đây.
 
 ![Tổng quan một workspace minh họa với primary và các secondary](previews/mongodb-manager/guide-overview.webp)
 

@@ -3,10 +3,10 @@ import argparse
 import getpass
 import os
 import re
-import tempfile
+import secrets
 from pathlib import Path
 
-from shared.manager_core.auth import Auth, password_hash, private_json, public_origin
+from shared.manager_core.auth import Auth, password_hash, private_json, public_origin, validate_password
 from shared.manager_core.store import Store
 
 
@@ -14,7 +14,8 @@ def main():
     parser = argparse.ArgumentParser(description='Cấu hình MongoDB Manager trên máy chạy ứng dụng')
     parser.add_argument('--data-dir', default=os.environ.get('MONGO_MANAGER_DATA', str(Path(__file__).resolve().parents[3] / '.web-data')))
     sub = parser.add_subparsers(dest='command', required=True)
-    sub.add_parser('init-admin', help='Khởi tạo tài khoản mặc định khi chưa có admin')
+    init_cmd = sub.add_parser('init-admin', help='Khởi tạo tài khoản quản trị với mật khẩu ngẫu nhiên mạnh khi chưa có admin')
+    init_cmd.add_argument('--username', default='admin', help='Tên đăng nhập quản trị ban đầu (mặc định: admin)')
     admin = sub.add_parser('create-admin')
     admin.add_argument('--username', required=True)
     admin.add_argument('--replace', action='store_true', help='Đặt lại tài khoản và vô hiệu hóa các phiên cũ sau khi restart')
@@ -23,18 +24,18 @@ def main():
     args = parser.parse_args()
     directory = Path(args.data_dir).expanduser().resolve()
     if args.command == 'init-admin':
-        path = directory / 'admin.json'
-        if path.exists():
+        if not re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', args.username):
+            parser.error('Username chỉ gồm chữ, số, dấu chấm, gạch ngang hoặc gạch dưới.')
+        store = Store(directory, app_name='mongo')
+        auth = Auth(store)
+        if auth.enabled:
+            print('Tài khoản quản trị đã tồn tại; bỏ qua init-admin.')
             return
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        template = Path(__file__).resolve().parents[3] / 'deploy' / 'initial-admin.json'
-        with tempfile.NamedTemporaryFile(dir=directory) as output:
-            output.write(template.read_bytes())
-            output.flush()
-            try:
-                os.link(output.name, path)
-            except FileExistsError:
-                pass
+        generated = secrets.token_urlsafe(18)
+        _, code = auth.create_user(args.username, generated, role='admin', created_by='cli-init', workspace_id='default')
+        print(f'Đã khởi tạo Admin "{args.username}" với mật khẩu ngẫu nhiên: {generated}')
+        print(f'Mã khôi phục (chỉ hiển thị một lần): {code}')
+        print('Hãy đăng nhập và đổi mật khẩu ngay lập tức.')
         return
     if args.command == 'create-admin':
         if not re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', args.username):
@@ -45,9 +46,11 @@ def main():
         existing = next((u for u in users if u.get('workspace_id') == 'default' and u.get('role') == 'admin'), None)
         if (path.exists() or existing) and not args.replace:
             parser.error('Tài khoản đã tồn tại. Dùng --replace khi chủ động đặt lại.')
-        password = getpass.getpass('Mật khẩu quản trị: ')
-        if len(password) < 6 or len(password) > 1000:
-            parser.error('Mật khẩu cần từ 6 đến 1000 ký tự.')
+        password = getpass.getpass('Mật khẩu quản trị (>= 12 ký tự): ')
+        try:
+            validate_password(password, role='admin', username=args.username)
+        except ValueError as exc:
+            parser.error(str(exc))
         if getpass.getpass('Nhập lại mật khẩu: ') != password:
             parser.error('Hai lần nhập chưa khớp.')
         if any(u['username'].lower() == args.username.lower() and u != existing for u in users):

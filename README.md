@@ -36,9 +36,11 @@ If the saved default `mongod` service is inactive or failed, Manager checks whet
 
 ## Administrator credentials and storage sync
 
-The active SQLite or MongoDB database owns account credentials. Manager imports `admin.json` only when the users table or collection is empty. An older copy on Web or Desktop cannot reset an existing account on startup. For an intentional local reset, use `python -m web.manage create-admin --username NAME --replace` with the correct data directory.
+The active SQLite or MongoDB database owns account credentials. Manager imports `admin.json` only when the users table or collection is empty. An older copy on Web or Desktop cannot reset an existing account on startup. For an intentional local reset, use `python -m web.manage create-admin --username NAME --replace` with the correct data directory, or `python -m web.manage init-admin` to generate a random strong initial administrator password.
 
-With automatic sync enabled, switching storage copies the current accounts and password hashes to the destination. If copying fails, Manager keeps the current backend active. Separate SQLite installations do not sync continuously. Update both Web and Desktop before using a shared MongoDB database.
+Administrator passwords require at least 12 characters (users require at least 8), common weak passwords are rejected, self-registration is disabled by default (`allow_registration = false`), initial `/api/auth/setup` is restricted to localhost (or a matching `ZM_SETUP_TOKEN` / `X-Setup-Token`), and password recovery / email OTP endpoints enforce per-IP rate limiting and 5-attempt OTP invalidation. OAuth/SMTP secrets and saved MongoDB preset URIs are masked on API responses, and WebSocket terminal connections enforce same-origin validation.
+
+With automatic sync enabled, switching storage copies the current accounts and password hashes to the destination. If copying fails, Manager keeps the current backend active. Separate SQLite installations do not sync continuously. When sharing a MongoDB backend across multiple hosts, configure a shared `ZM_ENCRYPTION_KEY` environment variable instead of storing plaintext keys in `_zm_meta.cipher_key`. Update both Web and Desktop before using a shared MongoDB database.
 
 ## Key Features
 
@@ -75,7 +77,7 @@ cd zm-manager
 bash start-web.sh
 ```
 
-Open **[http://127.0.0.1:8765](http://127.0.0.1:8765)** (binds `0.0.0.0:8765` by default; override with `ZM_HOST` / `ZM_PORT`), create your initial admin account or click **Try Demo Mode**.
+Open **[http://127.0.0.1:8765](http://127.0.0.1:8765)** (binds `127.0.0.1:8765` by default for safety; override with `ZM_HOST` / `ZM_PORT` or expose behind an HTTPS reverse proxy), create your initial admin account (12+ character password) or click **Try Demo Mode**.
 
 <details>
 <summary>Run in background with PM2 or run tests</summary>

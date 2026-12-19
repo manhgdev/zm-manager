@@ -133,8 +133,11 @@ then
     fi
     .venv/bin/python -m pip install -r requirements-web.txt
 fi
-ZM_HOST="${ZM_HOST:-0.0.0.0}"
+ZM_HOST="${ZM_HOST:-127.0.0.1}"
 ZM_PORT="${ZM_PORT:-8765}"
+if [[ "$ZM_HOST" == "0.0.0.0" && -z "${MONGO_MANAGER_PUBLIC_URL:-}" ]]; then
+    echo "Cảnh báo: Đang mở cổng HTTP trực tiếp trên 0.0.0.0:${ZM_PORT} không có HTTPS. Khuyến nghị giữ ZM_HOST=127.0.0.1 và dùng Nginx/Caddy HTTPS." >&2
+fi
 if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
     c_reset='\033[0m'
     c_green='\033[1;32m'

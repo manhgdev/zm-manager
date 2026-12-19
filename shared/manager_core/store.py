@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -9,6 +10,8 @@ from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 from cryptography.fernet import Fernet, InvalidToken
+
+_log = logging.getLogger(__name__)
 
 SECRET_FIELDS = frozenset({
     "ssh_password",
@@ -163,20 +166,22 @@ class _MongoBackend:
         self._item_cache = {}
 
     def _ensure_cipher(self):
-        if self._cipher_synced or not self._local_key_bytes:
+        if self._cipher_synced:
+            return
+        env_key = os.environ.get("ZM_ENCRYPTION_KEY", "").strip()
+        if env_key:
+            self.cipher = Fernet(env_key.encode("utf-8"))
+            self._cipher_synced = True
             return
         try:
             meta = self.db["_zm_meta"]
             doc = meta.find_one({"_id": "cipher_key"})
-            if not doc or not doc.get("key"):
-                meta.update_one(
-                    {"_id": "cipher_key"},
-                    {"$setOnInsert": {"key": self._local_key_bytes.decode("utf-8")}},
-                    upsert=True,
-                )
-                doc = meta.find_one({"_id": "cipher_key"})
             if doc and doc.get("key"):
                 self.cipher = Fernet(doc["key"].encode("utf-8"))
+                _log.warning(
+                    "Using legacy _zm_meta.cipher_key stored in MongoDB. "
+                    "Set ZM_ENCRYPTION_KEY on all nodes and remove _zm_meta.cipher_key for stronger security."
+                )
             self._cipher_synced = True
         except Exception:
             pass
@@ -449,12 +454,16 @@ class Store:
         self.directory = Path(directory).expanduser().resolve()
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(self.directory, 0o700)
-        key = self.directory / "secret.key"
-        if not key.exists():
-            fd = os.open(key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            with os.fdopen(fd, "wb") as output:
-                output.write(Fernet.generate_key())
-        self.key_bytes = key.read_bytes()
+        env_key = os.environ.get("ZM_ENCRYPTION_KEY", "").strip()
+        if env_key:
+            self.key_bytes = env_key.encode("utf-8")
+        else:
+            key = self.directory / "secret.key"
+            if not key.exists():
+                fd = os.open(key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                with os.fdopen(fd, "wb") as output:
+                    output.write(Fernet.generate_key())
+            self.key_bytes = key.read_bytes()
         self.cipher = Fernet(self.key_bytes)
         self.path = self.directory / "manager.sqlite3"
         self.config_path = self.directory / "storage_config.json"

@@ -390,6 +390,14 @@ def register(app):
         if not auth.allowed_request(websocket):
             await websocket.close(code=4403)
             return
+        origin = (websocket.headers.get("origin") or "").strip()
+        if origin:
+            from urllib.parse import urlsplit
+            origin_netloc = urlsplit(origin).netloc.lower()
+            host_netloc = (websocket.headers.get("host") or "").lower()
+            if origin_netloc != host_netloc or (auth.origin and origin.rstrip("/").lower() != auth.origin.rstrip("/").lower()):
+                await websocket.close(code=4403)
+                return
         session = await asyncio.to_thread(auth.session, websocket) if auth.enabled else None
         if auth.enabled and session is None:
             await websocket.close(code=4401)
