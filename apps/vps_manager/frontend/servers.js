@@ -28,11 +28,184 @@ async function serversPage(view,path,rev){
     setTimeout(()=>{copyIps.innerHTML=copyIpsHtml;},2500);
   };
   const bulkCheck=document.createElement('button');bulkCheck.type='button';bulkCheck.className='button';bulkCheck.dataset.tone='create';bulkCheck.hidden=true;
+  const bulkSsh=document.createElement('button');bulkSsh.type='button';bulkSsh.className='button';bulkSsh.dataset.tone='configure';bulkSsh.hidden=true;
   const bulkDel=document.createElement('button');bulkDel.type='button';bulkDel.className='button';bulkDel.dataset.tone='remove';bulkDel.hidden=true;
+  const bulkSshBtn=document.createElement('button');bulkSshBtn.type='button';bulkSshBtn.className='button small';bulkSshBtn.dataset.tone='configure';
+  bulkSshBtn.innerHTML=svgIcon('M7.5 15.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9z M11 11l10-8 M18 5.5l2.5 2.5 M15 8l2 2')+' '+vt('Cấu hình SSH nhiều VPS','Configure SSH (bulk)');
   const clusterBtn=document.createElement('button');clusterBtn.type='button';clusterBtn.className='button small';clusterBtn.dataset.tone='configure';
   clusterBtn.innerHTML=svgIcon('M9 3h6v5H9z M2 16h6v5H2z M16 16h6v5h-6z M12 8v4 M5 16v-4h14v4')+' '+vt('Gán cụm','Assign cluster');
   const selectedIds=new Set();
   function picked(){return list.filter(m=>selectedIds.has(m.id));}
+  function openBulkSshModal(){
+    const sshServers=list.filter(m=>m.mode==='ssh');
+    if(!sshServers.length){
+      modal(vt('Cấu hình SSH nhiều VPS','Configure SSH for multiple VPSs'),'<p>'+escapeHTML(vt('Chưa có máy chủ SSH nào trong danh sách.','No SSH servers in the list yet.'))+'</p>',async()=>{});
+      return;
+    }
+    const pickedSsh=picked().filter(m=>m.mode==='ssh');
+    const checkedIds=new Set((pickedSsh.length?pickedSsh:sshServers).map(m=>m.id));
+    const statusMap=new Map();
+    modal(vt('Cấu hình SSH nhiều VPS','Configure SSH for multiple VPSs'),
+      '<p style="margin:0;font-size:11.5px;color:var(--muted)">'+escapeHTML(vt('Chỉ cập nhật hồ sơ trong Manager, không đổi mật khẩu trên VPS. Để trống User/Port để giữ nguyên theo từng VPS.','Updates Manager records only; does not change passwords on VPSs. Leave User/Port blank to keep per-VPS values.'))+'</p>'
+      +'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">'
+      +'<input class="search-box" type="search" id="vps-ssh-find" style="flex:1;min-width:160px;max-width:none;height:32px;padding:0 10px;font-size:11.5px;border-radius:7px" placeholder="'+escapeHTML(vt('Tìm máy chủ, IP, user…','Find server, IP, user…'))+'">'
+      +'<button type="button" class="button small" style="height:30px;min-height:30px" id="vs-pick-all">'+escapeHTML(vt('Tất cả','All'))+'</button>'
+      +'<button type="button" class="button small" style="height:30px;min-height:30px" id="vs-pick-none">'+escapeHTML(vt('Bỏ chọn','Clear'))+'</button>'
+      +'<span id="vps-ssh-meta" class="badge" style="height:26px;display:inline-flex;align-items:center"></span>'
+      +'</div>'
+      +'<div id="vps-ssh-list" style="height:215px;min-height:150px;max-height:230px;flex-shrink:0;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px 10px;background:#fff"></div>'
+      +'<div class="form-grid" style="gap:10px">'
+      +'<label class="field">User SSH<input name="user" autocomplete="off" placeholder="'+escapeHTML(vt('Giữ nguyên từng VPS','Keep per-VPS user'))+'"></label>'
+      +'<label class="field">Port SSH<input name="port" type="number" min="1" max="65535" placeholder="'+escapeHTML(vt('Giữ nguyên','Keep current'))+'"></label>'
+      +'<label class="field">'+escapeHTML(vt('Xác thực SSH','SSH authentication'))+'<select name="ssh_auth"><option value="password">'+escapeHTML(vt('Mật khẩu SSH','SSH password'))+'</option><option value="key">SSH key / Agent</option></select></label>'
+      +'<label class="field">'+escapeHTML(vt('Mật khẩu SSH chung','Shared SSH password'))+'<span class="input-eye-wrap"><input name="ssh_password" type="password" autocomplete="new-password" placeholder="'+escapeHTML(vt('Để trống = giữ mật khẩu đã lưu','Blank = keep saved password'))+'"><button type="button" id="vs-show-pw" class="input-eye" aria-label="'+escapeHTML(vt('Hiện mật khẩu','Show password'))+'"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>'
+      +'<label class="field wide" hidden>'+escapeHTML(vt('SSH private key (tùy chọn)','SSH private key (optional)'))+'<input name="identity" placeholder="~/.ssh/id_ed25519"></label>'
+      +'</div>'
+      +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button type="button" class="button small" data-tone="info" id="vs-test-conn">'+escapeHTML(vt('Kiểm tra kết nối','Test connections'))+'</button><span id="vs-test-summary" style="font-size:12px;font-weight:600"></span><button type="button" class="button small" id="vs-keep-ok" hidden>'+escapeHTML(vt('Chỉ giữ VPS OK','Keep OK only'))+'</button></div>',
+      async form=>{
+        const raw=Object.fromEntries(form);
+        const ids=[...checkedIds];
+        if(!ids.length)throw new Error(vt('Chọn ít nhất một máy chủ SSH.','Select at least one SSH server.'));
+        if(ids.length>100)throw new Error(vt('Chọn tối đa 100 VPS mỗi lần lưu.','Select at most 100 VPSs per batch.'));
+        if(previewMode){
+          if(typeof vpsToastStack==='function'){
+            const ok=document.createElement('div');ok.className='toast';ok.textContent=vt('Chế độ xem thử không lưu thông tin SSH thật.','Demo mode does not save real SSH credentials.');
+            vpsToastStack().append(ok);setTimeout(()=>ok.remove(),4000);
+          }
+          return;
+        }
+        const pw=(raw.ssh_password||'');
+        if(raw.ssh_auth==='password'&&!pw){
+          const missing=sshServers.find(m=>checkedIds.has(m.id)&&!m.has_ssh_password);
+          if(missing)throw new Error(vt('VPS '+missing.name+' chưa có mật khẩu SSH. Hãy nhập mật khẩu chung.','VPS '+missing.name+' has no saved SSH password. Please enter one.'));
+        }
+        const portStr=(raw.port||'').trim();
+        const payload={
+          machine_ids:ids,
+          user:(raw.user||'').trim()||null,
+          port:portStr?Number(portStr):null,
+          ssh_auth:raw.ssh_auth||'password',
+          ssh_password:raw.ssh_auth==='password'?(pw||null):'',
+          identity:raw.ssh_auth==='key'?(raw.identity||'').trim():'',
+        };
+        const res=await api('vps/servers/ssh-batch',payload,'PATCH');
+        await loadHosts();render();
+        if(typeof vpsToastStack==='function'){
+          const ok=document.createElement('div');ok.className='toast';ok.textContent='✓ '+vt('Đã cập nhật SSH cho '+(res.updated||ids.length)+' VPS.','Updated SSH settings for '+(res.updated||ids.length)+' VPSs.');
+          vpsToastStack().append(ok);setTimeout(()=>ok.remove(),5000);
+        }
+      });
+    const f=$('#popup'),listBox=$('#vps-ssh-list'),metaBox=$('#vps-ssh-meta'),findBox=$('#vps-ssh-find');
+    const authSel=f.elements.ssh_auth,pwInput=f.elements.ssh_password,idInput=f.elements.identity;
+    const syncAuth=()=>{
+      const isPw=authSel.value==='password';
+      pwInput.closest('label').hidden=!isPw;pwInput.disabled=!isPw;
+      idInput.closest('label').hidden=isPw;idInput.disabled=isPw;
+    };
+    setupSshKeyDropzone(f);authSel.onchange=syncAuth;syncAuth();
+    const eyeBtn=$('#vs-show-pw');
+    if(eyeBtn)eyeBtn.onclick=()=>{const show=pwInput.type==='password';pwInput.type=show?'text':'password';eyeBtn.setAttribute('aria-pressed',String(show));};
+    const getMatched=()=>{
+      const q=(findBox.value||'').toLowerCase().trim();
+      return sshServers.filter(m=>!q||(m.name+' '+(m.host||'')+' '+(m.user||'')).toLowerCase().includes(q));
+    };
+    const drawList=()=>{
+      const matched=getMatched(),shown=matched.slice(0,150);
+      listBox.innerHTML=shown.map(m=>{
+        const st=statusMap.get(m.id);
+        const authTag=m.ssh_auth==='password'?(vt('Mật khẩu','Password')+(m.has_ssh_password?' ✓':'')):'SSH Key';
+        const rightBadge=st
+          ?(st.state==='testing'
+            ?'<span class="badge" style="flex-shrink:0;color:var(--muted)">…</span>'
+            :(st.state==='ok'
+              ?'<span class="badge ok" style="flex-shrink:0" title="'+escapeHTML(st.detail||'')+'">✓ OK</span>'
+              :'<span class="badge remove" style="flex-shrink:0" title="'+escapeHTML(st.detail||'')+'">✗ '+escapeHTML(vt('Lỗi','Err'))+'</span>'))
+          :'<span class="badge" style="flex-shrink:0">'+escapeHTML(authTag)+'</span>';
+        const errLine=(st&&st.state==='err'&&st.detail)?'<div style="font-size:11px;color:var(--red);padding:2px 0 3px 24px;line-height:1.35">'+escapeHTML(st.detail)+'</div>':'';
+        return '<div style="border-bottom:1px solid #eef2ee">'
+          +'<label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;cursor:pointer;font-size:12px">'
+          +'<span style="display:flex;align-items:center;gap:7px;min-width:0;flex:1"><input type="checkbox" value="'+escapeHTML(m.id)+'" '+(checkedIds.has(m.id)?'checked':'')+'><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><strong>'+escapeHTML(m.name)+'</strong> <small class="mono" style="color:var(--muted)">'+escapeHTML(m.user+'@'+m.host+':'+m.port)+'</small></span></span>'
+          +rightBadge+'</label>'+errLine+'</div>';
+      }).join('')||'<small>'+escapeHTML(vt('Không có máy chủ phù hợp.','No matching servers.'))+'</small>';
+      metaBox.textContent=checkedIds.size+'/'+sshServers.length+' VPS';
+    };
+    listBox.onchange=e=>{
+      if(e.target.type!=='checkbox')return;
+      if(e.target.checked)checkedIds.add(e.target.value);else checkedIds.delete(e.target.value);
+      drawList();
+    };
+    $('#vs-pick-all').onclick=()=>{for(const m of getMatched())checkedIds.add(m.id);drawList();};
+    $('#vs-pick-none').onclick=()=>{checkedIds.clear();drawList();};
+    findBox.oninput=drawList;
+    drawList();
+    const testBtn=$('#vs-test-conn'),sumEl=$('#vs-test-summary'),keepOkBtn=$('#vs-keep-ok');
+    let lastOkIds=[];
+    if(keepOkBtn)keepOkBtn.onclick=()=>{
+      if(!lastOkIds.length)return;
+      checkedIds.clear();
+      for(const id of lastOkIds)checkedIds.add(id);
+      drawList();
+      keepOkBtn.hidden=true;
+    };
+    testBtn.onclick=async()=>{
+      const targets=sshServers.filter(m=>checkedIds.has(m.id));
+      if(!targets.length){if(sumEl){sumEl.style.color='var(--red)';sumEl.textContent=vt('Chọn ít nhất 1 VPS.','Select at least 1 VPS.');}return;}
+      const raw=Object.fromEntries(new FormData(f));
+      const userOverride=(raw.user||'').trim();
+      const portOverride=(raw.port||'').trim()?Number(raw.port):null;
+      const origLabel=testBtn.innerHTML;
+      testBtn.disabled=true;
+      if(keepOkBtn)keepOkBtn.hidden=true;
+      statusMap.clear();
+      for(const m of targets)statusMap.set(m.id,{state:'testing'});
+      drawList();
+      if(sumEl){sumEl.style.color='var(--muted)';sumEl.textContent=vt('Đang kiểm tra 0/'+targets.length+'…','Testing 0/'+targets.length+'…');}
+      const okIds=[];
+      let done=0,failCount=0;
+      const updateSummary=()=>{
+        if(sumEl){
+          sumEl.style.color=failCount?'var(--red)':'var(--green)';
+          sumEl.textContent=done+'/'+targets.length+' · ✓ '+okIds.length+(failCount?' · ✗ '+failCount:'');
+        }
+        if(listBox.isConnected)drawList();
+      };
+      try{
+        let idx=0;
+        const worker=async()=>{
+          while(idx<targets.length){
+            const m=targets[idx++];
+            const payload={
+              machine_id:m.id,
+              name:m.name||m.host||'vps',
+              mode:'ssh',
+              host:m.host,
+              port:portOverride||m.port||22,
+              user:userOverride||m.user||'root',
+              ssh_auth:raw.ssh_auth||'password',
+              ssh_password:raw.ssh_auth==='password'?(raw.ssh_password||''):'',
+              identity:raw.ssh_auth==='key'?(raw.identity||'').trim():'',
+              auto_trust:true,
+            };
+            try{
+              const res=await api('vps/connection-test',payload);
+              okIds.push(m.id);
+              statusMap.set(m.id,{state:'ok',detail:(res.user||payload.user)+' · sudo -n '+(res.sudo?'✓':'—')});
+            }catch(err){
+              failCount++;
+              statusMap.set(m.id,{state:'err',detail:err.message});
+            }
+            done++;
+            updateSummary();
+          }
+        };
+        await Promise.all(Array.from({length:Math.min(4,targets.length)},worker));
+        lastOkIds=okIds;
+        if(keepOkBtn)keepOkBtn.hidden=!(failCount>0&&okIds.length>0);
+      }finally{testBtn.disabled=false;testBtn.innerHTML=origLabel;}
+    };
+  }
+  bulkSshBtn.onclick=openBulkSshModal;
+  bulkSsh.onclick=openBulkSshModal;
   clusterBtn.onclick=async()=>{
     const latestClusters=await api('vps/clusters').catch(()=>clusters);
     const draft=new Map(list.map(m=>[m.id,m.profile_id||'']));
@@ -103,9 +276,9 @@ async function serversPage(view,path,rev){
     findBox.oninput=filterBox.onchange=drawModalList;
     drawModalList();
   };
-  $('#heading-actions').append(bulkCheck,bulkDel,copyIps,bulkAdd,add);
+  $('#heading-actions').append(bulkCheck,bulkSsh,bulkDel,copyIps,bulkAdd,add);
   view.innerHTML='<section class="panel"><div class="panel-head"><div><h2>'+vt('Danh sách máy chủ','Servers')+'</h2></div><div class="actions" id="srv-panel-actions"><input class="search-box" type="search" id="find-server" placeholder="'+vt('Tìm máy chủ, IP…','Find server, IP…')+'"></div></div><div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="select-all-servers" aria-label="Chọn tất cả"></th><th>#</th><th>'+vt('MÁY CHỦ','SERVER')+'</th><th>'+vt('KẾT CHỦ','CONNECTION').replace('KẾT CHỦ','KẾT NỐI')+'</th><th>'+vt('XÁC THỰC','AUTH')+'</th><th></th></tr></thead><tbody></tbody></table></div><div class="panel-foot" id="srv-pager"></div></section>';
-  $('#srv-panel-actions').append(clusterBtn);
+  $('#srv-panel-actions').append(bulkSshBtn,clusterBtn);
   const body=view.querySelector('tbody'),pager=$('#srv-pager'),pickAll=$('#select-all-servers');
   if(_serversScrollCleanup){_serversScrollCleanup();_serversScrollCleanup=null;}
   const hashParams=new URLSearchParams(location.hash.split('?')[1]||'');
@@ -124,8 +297,11 @@ async function serversPage(view,path,rev){
   }
   function syncBulk(){
     const n=selectedIds.size;
+    const sshCount=picked().filter(m=>m.mode==='ssh').length;
     bulkCheck.hidden=bulkDel.hidden=!n;
+    bulkSsh.hidden=!sshCount;
     bulkCheck.textContent=vt('Kiểm tra ('+n+')','Check ('+n+')');
+    bulkSsh.textContent=vt('Cấu hình SSH ('+sshCount+')','SSH ('+sshCount+')');
     bulkDel.textContent=vt('Xóa ('+n+')','Delete ('+n+')');
   }
   function drawPage(){

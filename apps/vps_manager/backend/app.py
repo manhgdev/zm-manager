@@ -4,6 +4,7 @@ import time
 import json
 import os
 import posixpath
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -20,7 +21,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from shared.manager_core.ssh_transport import fingerprint, probe_host_key, enroll_host_key
 from shared.manager_core.http import import_ssh_key_response, register_auth
 from shared.manager_core.storage_api import register_storage_routes
@@ -42,6 +43,16 @@ INSTALL = json.loads((ROOT / "manifests/install.json").read_text())
 class ImportedSshKey(BaseModel):
     filename: str = Field(default="id_key", max_length=128)
     content: str = Field(min_length=1, max_length=65536)
+
+
+class BatchSshUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    machine_ids: list[str] = Field(min_length=1, max_length=100)
+    user: str | None = Field(default=None, max_length=64)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    ssh_auth: Literal["password", "key"] = "password"
+    ssh_password: str | None = Field(default=None, max_length=256, repr=False)
+    identity: str = Field(default="", max_length=256)
 
 
 class WebsiteConfig(BaseModel):
@@ -139,6 +150,7 @@ def worker(machine, action, params, emit):
 class ConnectionTest(Machine):
     expected: str = ""
     machine_id: str = Field(default="", max_length=64)
+    auto_trust: bool = False
 
 
 class HostnameChange(BaseModel):
@@ -329,13 +341,16 @@ def register(app):
 
     @app.post("/api/vps/connection-test")
     def test_connection(body: ConnectionTest):
-        machine = body.model_dump(exclude={"expected", "machine_id"})
+        machine = body.model_dump(exclude={"expected", "machine_id", "auto_trust"})
         if machine.get("mode") == "ssh" and machine.get("ssh_auth") == "password" and not machine.get("ssh_password"):
             if body.machine_id:
                 machine["ssh_password"] = record("machines", body.machine_id).get("ssh_password") or ""
             if not machine.get("ssh_password"):
                 raise HTTPException(422, "Thiếu mật khẩu SSH.")
         try:
+            if body.auto_trust and not body.expected:
+                enroll_host_key(machine, fingerprint(probe_host_key(machine)))
+                return account_info(machine)
             if not body.expected:
                 return {"fingerprint":fingerprint(probe_host_key(machine))}
             enroll_host_key(machine,body.expected)
@@ -485,6 +500,53 @@ def register(app):
             else:
                 out[m["id"]] = None
         return out
+
+    @app.patch("/api/vps/servers/ssh-batch")
+    def batch_update_server_ssh(body: BatchSshUpdate):
+        unique_ids = list(dict.fromkeys(mid.strip() for mid in body.machine_ids if mid and mid.strip()))
+        if not unique_ids:
+            raise HTTPException(422, "Chọn ít nhất một máy chủ SSH.")
+        clean_user = (body.user or "").strip() if body.user is not None else ""
+        if clean_user and not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", clean_user):
+            raise HTTPException(422, "User SSH không hợp lệ.")
+        clean_identity = (body.identity or "").strip()
+        all_machines = app.state.store.all("machines")
+        by_id = {m["id"]: m for m in all_machines}
+        occupied = {
+            (m.get("host"), int(m.get("port", 22))): m["id"]
+            for m in all_machines
+            if m.get("mode") == "ssh" and m["id"] not in unique_ids
+        }
+        batch_endpoints = set()
+        records = []
+        for ident in unique_ids:
+            previous = by_id.get(ident)
+            if not previous:
+                raise HTTPException(404, "Không tìm thấy hồ sơ máy chủ.")
+            if previous.get("mode") != "ssh":
+                raise HTTPException(422, f"Máy chủ {previous.get('name') or ident} không dùng kết nối SSH.")
+            updated = dict(previous)
+            if clean_user:
+                updated["user"] = clean_user
+            if body.port is not None:
+                updated["port"] = body.port
+            endpoint_key = (updated.get("host"), int(updated.get("port", 22)))
+            if endpoint_key in occupied or endpoint_key in batch_endpoints:
+                raise HTTPException(422, f"Máy chủ {endpoint_key[0]}:{endpoint_key[1]} bị trùng cổng SSH.")
+            batch_endpoints.add(endpoint_key)
+            updated["ssh_auth"] = body.ssh_auth
+            if body.ssh_auth == "password":
+                next_pw = body.ssh_password if (body.ssh_password is not None and body.ssh_password != "") else previous.get("ssh_password", "")
+                if not next_pw:
+                    raise HTTPException(422, f"VPS {updated.get('name') or updated.get('host')} chưa có mật khẩu SSH.")
+                updated["ssh_password"] = next_pw
+                updated["identity"] = ""
+            else:
+                updated["ssh_password"] = ""
+                updated["identity"] = clean_identity
+            records.append(("machines", updated, ident))
+        saved = app.state.store.save_many(records)
+        return {"updated": len(saved), "machines": [public_machine(m) for m in saved]}
 
     @app.patch("/api/vps/servers/{ident}/cluster")
     def set_server_cluster(ident: str, body: dict):
