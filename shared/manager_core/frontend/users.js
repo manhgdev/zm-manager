@@ -101,7 +101,7 @@ window.zmUsersPage = async function ({ container, csrfToken, auth, en = false })
       ${showCreate ? `<div class="panel-body" style="border-bottom:1px solid var(--line);background:#f8fbf9">
         <form id="zm-create-user-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;align-items:end">
           <label class="field">Username<input id="zm-new-uname" required placeholder="username" autocomplete="off"></label>
-          <label class="field">${t('Mật khẩu (≥8 ký tự, Admin ≥12)', 'Password (≥8 chars, Admin ≥12)')}<input id="zm-new-upass" type="password" required minlength="8" placeholder="••••••••" autocomplete="new-password"></label>
+          <label class="field">${t('Mật khẩu (≥6 ký tự)', 'Password (≥6 chars)')}<input id="zm-new-upass" type="password" required minlength="6" placeholder="••••••" autocomplete="new-password"></label>
           <label class="field">${t('Vai trò', 'Role')}<select id="zm-new-urole">${roleOpts}</select></label>
           <button type="submit" class="button primary" data-tone="create" style="height:39px">+ ${t('Tạo', 'Create')}</button>
         </form>

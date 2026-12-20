@@ -47,7 +47,7 @@ def main():
         existing = next((u for u in users if u.get('workspace_id') == 'default' and u.get('role') == 'admin'), None)
         if (path.exists() or existing) and not args.replace:
             parser.error('Tài khoản đã tồn tại. Dùng --replace khi chủ động đặt lại.')
-        password = getpass.getpass('Mật khẩu quản trị (>= 12 ký tự): ')
+        password = getpass.getpass('Mật khẩu quản trị: ')
         try:
             validate_password(password, role='admin', username=args.username)
         except ValueError as exc:

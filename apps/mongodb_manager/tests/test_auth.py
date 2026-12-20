@@ -337,11 +337,11 @@ def test_explicit_admin_reset_updates_database(directory, monkeypatch):
 
 def test_password_policy_admin_and_common_passwords(tmp_path):
     with client_for(tmp_path) as api:
-        # Admin requires >= 12 characters
-        assert api.post('/api/auth/setup', json={'username': 'rootadm', 'password': 'short-pw'}).status_code == 422
-        assert api.post('/api/auth/setup', json={'username': 'rootadm', 'password': 'a' * 12}).status_code == 422
-        assert api.post('/api/auth/setup', json={'username': 'admin12345678', 'password': 'admin12345678'}).status_code == 422
-        ok = api.post('/api/auth/setup', json={'username': 'rootadm', 'password': 'Strong-Admin-Pass-2026!'})
+        # Rejects <6 chars, repeated single char, common weak passwords, and username == password
+        assert api.post('/api/auth/setup', json={'username': 'rootadm', 'password': '12345'}).status_code == 422
+        assert api.post('/api/auth/setup', json={'username': 'rootadm', 'password': 'a' * 8}).status_code == 422
+        assert api.post('/api/auth/setup', json={'username': 'rootadm', 'password': 'rootadm'}).status_code == 422
+        ok = api.post('/api/auth/setup', json={'username': 'rootadm', 'password': 'MyPass99!'})
         assert ok.status_code == 200
 
 

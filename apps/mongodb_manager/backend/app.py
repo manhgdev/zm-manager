@@ -280,7 +280,12 @@ def create_app(data_dir=None):
         seen = set()
         for attached in body.machines:
             machine = attached.machine
-            if machine.mode != 'ssh' or machine.mongo_endpoint not in value['seeds']:
+            if machine.mode != 'ssh':
+                raise ValueError('Mỗi hồ sơ SSH cần endpoint thuộc cụm vừa xác minh.')
+            if machine.mongo_endpoint not in value['seeds']:
+                # Existing stale member that already left the replica set should not block editing the profile.
+                if attached.record_id:
+                    continue
                 raise ValueError('Mỗi hồ sơ SSH cần endpoint thuộc cụm vừa xác minh.')
             if attached.record_id and attached.record_id in seen:
                 raise ValueError('Không liên kết trùng hồ sơ SSH trong cùng lần lưu.')
@@ -312,6 +317,27 @@ def create_app(data_dir=None):
                 names.update((host, name) for host, name in pool.map(detect, pending) if name)
         value["member_hostnames"] = names
         saved = app.state.store.save_many(records)
+        # If app storage fell back to SQLite due to rotated MongoDB password on the same cluster/user, heal storage_config.json automatically.
+        try:
+            root_store = app.state.workspaces.get_store("default") if hasattr(app.state, "workspaces") else None
+            if root_store is not None and getattr(root_store, "_mongo_error", "") and value.get("username") and value.get("password"):
+                from urllib.parse import quote, urlsplit, urlunsplit
+                from shared.manager_core.store import test_mongo_storage
+
+                cfg = root_store._effective_cfg(root_store._read_config())
+                old_uri = root_store._decrypt_uri(cfg)
+                if cfg.get("backend") == "mongodb" and old_uri:
+                    parts = urlsplit(old_uri)
+                    if (parts.username or "") == value["username"]:
+                        hostpart = parts.netloc.rsplit("@", 1)[-1]
+                        if any(seed in hostpart for seed in value.get("seeds") or []):
+                            new_netloc = f"{quote(value['username'], safe='')}:{quote(value['password'], safe='')}@{hostpart}"
+                            new_uri = urlunsplit((parts.scheme, new_netloc, parts.path, parts.query, parts.fragment))
+                            db_name = cfg.get("database") or "zm_manager"
+                            test_mongo_storage(new_uri, db_name)
+                            root_store.save_storage_config("mongodb", new_uri, db_name, scope="both")
+        except Exception:
+            pass
         return {"profile": public_profile(saved[0]), "machines": [public_machine(m) for m in saved[1:]], "status": status}
 
     def reserve_job(plan, job_id, store=None):
@@ -988,6 +1014,23 @@ def create_app(data_dir=None):
                         raise ValueError("Endpoint vẫn được một hồ sơ MongoDB khác sử dụng.")
                 result = execute(job["action"], params, profile, plan["machine"], emit)
             if job["action"] in {"create_user", "password", "drop_user"}:
+                if job["action"] == "password":
+                    # If the rotated MongoDB user is the same account used by Manager's own MongoDB storage backend,
+                    # update storage_config.json and reload the client BEFORE writing back to store.
+                    try:
+                        from urllib.parse import quote, urlsplit, urlunsplit
+                        cfg = store._effective_cfg(store._read_config())
+                        old_uri = store._decrypt_uri(cfg)
+                        if cfg.get("backend") == "mongodb" and old_uri:
+                            parts = urlsplit(old_uri)
+                            hostpart = parts.netloc.rsplit("@", 1)[-1]
+                            if (parts.username or "") == params["username"] and any(s in hostpart for s in (profile.get("seeds") or [])):
+                                new_netloc = f"{quote(params['username'], safe='')}:{quote(params['password'], safe='')}@{hostpart}"
+                                new_uri = urlunsplit((parts.scheme, new_netloc, parts.path, parts.query, parts.fragment))
+                                db_name = cfg.get("database") or "zm_manager"
+                                store.save_storage_config("mongodb", new_uri, db_name, scope="both")
+                    except Exception:
+                        pass
                 kind = "user-passwords:" + profile["id"]
                 key = user_key(params["database"], params["username"])
                 if job["action"] == "drop_user":
@@ -995,8 +1038,15 @@ def create_app(data_dir=None):
                 else:
                     store.save(kind, {"password": params["password"]}, key)
                     if job["action"] == "password":
-                        store.update_fields("profiles", profile["id"], {"password": params["password"]},
-                                            expected={"username": params["username"], "auth_db": params["database"]})
+                        target_db = params["database"] or "admin"
+                        profile_seeds = set(profile.get("seeds") or [])
+                        for prof in store.all("profiles"):
+                            if prof.get("username") != params["username"]:
+                                continue
+                            if (prof.get("auth_db") or "admin") != target_db:
+                                continue
+                            if prof["id"] == profile["id"] or (profile_seeds and profile_seeds.intersection(prof.get("seeds") or [])):
+                                store.update_fields("profiles", prof["id"], {"password": params["password"]})
             if job["action"] == "preflight" and plan["machine"].get("auto_name"):
                 detected = result.get("hostname", "")
                 if detected and len(detected) <= 80 and detected.isprintable():

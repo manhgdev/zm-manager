@@ -20,9 +20,9 @@ DESKTOP_SESSION_AGE = 10 * 365 * 24 * 3600
 ROLES = ("admin", "manager", "user")
 ROLE_LEVEL = {"user": 1, "manager": 2, "admin": 3}
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
-MIN_USER_PASSWORD_LEN = 8
-MIN_ADMIN_PASSWORD_LEN = 12
-MIN_RECOVERY_PIN_LEN = 8
+MIN_USER_PASSWORD_LEN = 6
+MIN_ADMIN_PASSWORD_LEN = 6
+MIN_RECOVERY_PIN_LEN = 6
 MAX_EMAIL_RESET_ATTEMPTS = 5
 RATE_WINDOW_SECONDS = 900
 RESERVED_SELF_REGISTER_USERNAMES = frozenset({
@@ -43,9 +43,7 @@ class RateLimitError(PermissionError):
 def validate_password(password: str, *, role: str = "user", username: str = "") -> None:
     min_len = MIN_ADMIN_PASSWORD_LEN if role == "admin" else MIN_USER_PASSWORD_LEN
     if not isinstance(password, str) or len(password) < min_len or len(password) > 1000:
-        if role == "admin":
-            raise ValueError(f"Mật khẩu Admin cần từ {MIN_ADMIN_PASSWORD_LEN} đến 1000 ký tự.")
-        raise ValueError(f"Mật khẩu cần từ {MIN_USER_PASSWORD_LEN} đến 1000 ký tự.")
+        raise ValueError(f"Mật khẩu cần từ {min_len} đến 1000 ký tự.")
     stripped = password.strip()
     if not stripped or len(set(password)) <= 1:
         raise ValueError("Mật khẩu quá đơn giản. Hãy chọn mật khẩu khó đoán hơn.")
