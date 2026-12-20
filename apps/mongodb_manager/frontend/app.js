@@ -47,6 +47,11 @@ const demoStatus = {connected:true,version:'9.0.4',fcv:'9.0',replica_set:'rs0',p
   {id:0,host:'203.0.113.10:27017',state:'PRIMARY',health:1,uptime:86400*12,lag:0,priority:1,votes:1},
   {id:1,host:'203.0.113.11:27017',state:'SECONDARY',health:1,uptime:86400*12,lag:0.2,priority:1,votes:1},
   {id:2,host:'203.0.113.12:27017',state:'SECONDARY',health:1,uptime:86400*12,lag:0.1,priority:1,votes:1}]};
+const demoUserPasswords = new Map([['admin:admin','demo-admin-pass'],['app:app_service','demo-app-pass'],['admin:backup_agent','demo-backup-pass']]);
+function demoSavedPassword(path){
+  const q=new URLSearchParams((path||'').split('?')[1]||'');
+  return demoUserPasswords.get(`${q.get('database')||''}:${q.get('username')||''}`)||'demo-password';
+}
 const demoJobs = [
  {id:'demo-backup',action:'backup',label:uiText("Backup toàn bộ replica set"),target:'Production',status:'succeeded',created_at:new Date(Date.now()-3600000).toISOString(),events:[{time:new Date().toISOString(),message:uiText("Bản backup minh họa đã hoàn tất.")}],result:{size:'2.4 GB',sha256:uiText("Dữ liệu minh họa")}},
  {id:'demo-health',action:'preflight',label:uiText("Kiểm tra môi trường"),target:'mongo-01',status:'succeeded',created_at:new Date(Date.now()-7200000).toISOString(),events:[],result:{os:'Ubuntu 26.04 LTS',architecture:'x86_64',service_state:'active'}},
@@ -80,7 +85,7 @@ const actionColors = {
   'profile-open':'info', 'profile-edit':'info', 'job-open':'info', logs:'info', diagnose:'info',
   refresh:'info', collections:'info', 'upgrade-check':'info', 'ubuntu-open':'warning', 'compatibility-refresh':'info', 'mongo-upgrade-open':'create', 'both-upgrade-open':'info',
   'member-ssh':'configure', 'ssh-bulk':'configure', 'user-password':'configure', service:'configure',
-  'remember-user':'configure', 'backup-schedule':'configure', 'backup-sync':'warning'
+  'remember-user':'info', 'backup-schedule':'configure', 'backup-sync':'warning'
 };
 const button = (label, act, glyph='', tone='', attrs='') => `<button type="button" class="button ${tone}" ${actionColors[act]&&!tone.includes('vote-label')?'data-tone="'+actionColors[act]+'"':''} data-act="${act}" ${attrs}>${glyph?icon(glyph):''}${label}</button>`;
 const formatDate = s => s ? new Date(s).toLocaleString(uiLanguage==='en'?'en-US':'vi-VN',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—';
@@ -829,7 +834,7 @@ async function render(){
     }
     const qKey=`${profile().id}:${users?'users':'databases'}`;
     const qCached=demo?null:(queryCache.get(qKey)||window.zmUiCache?.getEntry('mongo:query:'+qKey));
-    const renderQueryRows=data=>users?panel(uiText("Tài khoản"),table(['USERNAME','DATABASE',uiText("VAI TRÒ"),uiText('Mật khẩu'),''],data.map(u=>`<tr><td><strong>${esc(u.user)}</strong></td><td>${esc(u.db)}</td><td>${u.roles.map(r=>badge(r.role,'dark')).join(' ')}</td><td>${u.has_password?savedPasswordControl(userPasswordPath(u.db,u.user)):button(dataLabel('Lưu mật khẩu','Save password'),'remember-user','','small',`data-db="${esc(u.db)}" data-user="${esc(u.user)}"` )}</td><td>${button(dataLabel('Đổi mật khẩu','Change password'),'user-password','','small',`data-user="${esc(u.user)}" data-db="${esc(u.db)}"`)} ${button(uiText("Xóa"),'user-drop','','small',`data-user="${esc(u.user)}" data-db="${esc(u.db)}"`)}</td></tr>`))):panel('Databases',table(['DATABASE',uiText("DUNG LƯỢNG"),uiText("LOẠI"),''],data.map(d=>`<tr><td><div class="host-cell"><span class="server-icon">${icon('db')}</span><strong>${esc(d.name)}</strong></div></td><td>${bytes(d.sizeOnDisk)}</td><td>${badge(['admin','local','config'].includes(d.name)?uiText("Hệ thống"):uiText("Ứng dụng"))}</td><td>${button('Collections','collections','','small',`data-db="${esc(d.name)}"`)} ${!['admin','local','config'].includes(d.name)?button(uiText("Xóa"),'database-drop','','small',`data-db="${esc(d.name)}"`):''}</td></tr>`)));
+    const renderQueryRows=data=>users?panel(uiText("Tài khoản"),table(['USERNAME','DATABASE',uiText("VAI TRÒ"),dataLabel('MẬT KHẨU','PASSWORD'),dataLabel('THAO TÁC','ACTIONS')],data.map(u=>`<tr><td><strong>${esc(u.user)}</strong></td><td>${esc(u.db)}</td><td>${u.roles.map(r=>badge(r.role,'dark')).join(' ')}</td><td>${u.has_password?savedPasswordControl(userPasswordPath(u.db,u.user)):button(dataLabel('Lưu mật khẩu','Save password'),'remember-user','','small',`data-db="${esc(u.db)}" data-user="${esc(u.user)}"` )}</td><td><div class="actions row-actions">${button(dataLabel('Đổi mật khẩu','Change password'),'user-password','','small',`data-user="${esc(u.user)}" data-db="${esc(u.db)}"`)} ${button(uiText("Xóa"),'user-drop','','small',`data-user="${esc(u.user)}" data-db="${esc(u.db)}"`)}</div></td></tr>`))):panel('Databases',table(['DATABASE',uiText("DUNG LƯỢNG"),uiText("LOẠI"),''],data.map(d=>`<tr><td><div class="host-cell"><span class="server-icon">${icon('db')}</span><strong>${esc(d.name)}</strong></div></td><td>${bytes(d.sizeOnDisk)}</td><td>${badge(['admin','local','config'].includes(d.name)?uiText("Hệ thống"):uiText("Ứng dụng"))}</td><td><div class="actions row-actions">${button('Collections','collections','','small',`data-db="${esc(d.name)}"`)} ${!['admin','local','config'].includes(d.name)?button(uiText("Xóa"),'database-drop','','small',`data-db="${esc(d.name)}"`):''}</div></td></tr>`)));
     if(qCached){
       queryCache.set(qKey,{data:qCached.data,ts:qCached.ts});
       $('#content').innerHTML=pageHeader+`<div id="query-result">${renderQueryRows(qCached.data)}</div>`;
@@ -842,7 +847,7 @@ async function render(){
       return;
     }
     $('#content').innerHTML=pageHeader+`<div id="query-result"><div class="loading"><span class="spinner"></span>${uiText("Đang tải…")}</div></div>`;
-    try{const data=demo?(users?[{user:'admin',db:'admin',roles:[{role:'root',db:'admin'}]},{user:'app_service',db:'app',roles:[{role:'readWrite',db:'app'}]},{user:'backup_agent',db:'admin',roles:[{role:'backup',db:'admin'}]}]:[{name:'admin',sizeOnDisk:2*1024**2},{name:'application',sizeOnDisk:2.4*1024**3},{name:'analytics',sizeOnDisk:640*1024**2},{name:'local',sizeOnDisk:256*1024**2}]):await api(`/profiles/${profile().id}/query/${users?'users':'databases'}`);
+    try{const data=demo?(users?[{user:'admin',db:'admin',roles:[{role:'root',db:'admin'}],has_password:true},{user:'app_service',db:'app',roles:[{role:'readWrite',db:'app'}],has_password:true},{user:'backup_agent',db:'admin',roles:[{role:'backup',db:'admin'}],has_password:true}]:[{name:'admin',sizeOnDisk:2*1024**2},{name:'application',sizeOnDisk:2.4*1024**3},{name:'analytics',sizeOnDisk:640*1024**2},{name:'local',sizeOnDisk:256*1024**2}]):await api(`/profiles/${profile().id}/query/${users?'users':'databases'}`);
       if(id!==renderId)return;
       if(!demo){queryCache.set(qKey,{data,ts:Date.now()});window.zmUiCache?.set('mongo:query:'+qKey,data);}
       $('#query-result').innerHTML=renderQueryRows(data);
@@ -908,7 +913,9 @@ function markSavedPassword(input,path){
   input.dataset.savedPassword=path;input.placeholder='••••••••';
 }
 function savedPasswordControl(path){
-  return passwordControl(`<input type="password" readonly placeholder="••••••••" aria-label="${uiText('Mật khẩu')}" data-saved-password="${esc(path)}">`);
+  const label=uiText("Hiện mật khẩu");
+  const copyLabel=dataLabel('Sao chép mật khẩu','Copy password');
+  return `<span class="password-control saved-password-display"><input type="password" readonly tabindex="-1" placeholder="••••••••" aria-label="${uiText('Mật khẩu')}" data-saved-password="${esc(path)}"><button type="button" data-act="password-toggle" aria-pressed="false" aria-label="${label}" title="${label}">${icon('eye')}</button><button type="button" data-act="saved-password-copy" aria-label="${copyLabel}" title="${copyLabel}">${icon('copy')}</button></span>`;
 }
 function userPasswordPath(db,user){
   return '/profiles/'+profile().id+'/user-password?'+new URLSearchParams({database:db,username:user});
@@ -920,11 +927,15 @@ function passwordControl(input){
 async function togglePassword(button){
   const input=button.previousElementSibling;
   const reveal=input.type==='password';
-  if(reveal && !input.value && input.dataset.savedPassword && !demo){
-    button.disabled=true;
-    const result=await api(input.dataset.savedPassword,{method:'POST'});
-    if(!input.isConnected || button.closest('dialog')?.open===false)return;
-    if(!input.value)input.value=result.password;
+  if(reveal && !input.value && input.dataset.savedPassword){
+    if(demo){
+      input.value=demoSavedPassword(input.dataset.savedPassword);
+    }else{
+      button.disabled=true;
+      const result=await api(input.dataset.savedPassword,{method:'POST'});
+      if(!input.isConnected || button.closest('dialog')?.open===false)return;
+      if(!input.value)input.value=result.password;
+    }
   }
   if(!reveal&&input.readOnly)input.value='';
   input.type=reveal?'text':'password';
@@ -1182,6 +1193,9 @@ async function openAction(action,overrides={}){
   const heading=overrides.combined?(action==='ubuntu_upgrade'?dataLabel('Nâng cả hai · 1/2 · Ubuntu','Upgrade both · 1/2 · Ubuntu'):dataLabel('Nâng cả hai · 2/2 · MongoDB','Upgrade both · 2/2 · MongoDB')):schema.title;
   modal(heading,`<form id="action-form" class="${upgrade?'upgrade-form':''}"><div class="modal-body">${schema.fields.some(f=>f[0]==='series')&&releaseOptions?.cached?`<div class="callout">${dataLabel('Đang dùng danh mục đã lưu do nguồn phát hành tạm thời không truy cập được.','Showing saved releases because the official feed is unavailable.')}</div>`:''}${schema.note&&!upgrade?`<div class="callout">${schema.note}</div>`:''}<div class="form-grid">${fields}</div><div id="form-error"></div></div><div class="modal-footer">${['add_member','join_fresh'].includes(action)?button(dataLabel('Cấu hình SSH cho VPS','Configure VPS SSH'),'node-ssh-new','server'):''}${action==='add_member'?button(dataLabel('Tự lấy keyfile từ Primary','Copy keyfile from Primary'),'node-auto-keyfile','key'):''}${action==='install'?button(dataLabel('Kiểm tra Ubuntu','Check Ubuntu'),'ubuntu-from-install'):''}${action==='backup_schedule'&&currentSchedule()?.enabled?button(dataLabel('Tạm dừng lịch','Pause schedule'),'schedule-pause'):''}${button(uiText("Hủy"),'modal-close')}<button class="button primary" type="submit">${upgrade?dataLabel('Xem kế hoạch nâng','Preview upgrade') : action==='backup_schedule'?dataLabel('Lưu và bật lịch','Save and enable'):uiText("Xem lại thao tác →")}</button></div></form>`);
   const form=$('#action-form');
+  if((action==='password'||action==='create_user')&&form.elements.password){
+    form.elements.password.required=true;
+  }
   const nodePicker=$('#add-member-picker',form);
   if(nodePicker&&form.elements.host){
     nodePicker.onchange=()=>{if(nodePicker.value)form.elements.host.value=nodePicker.value;};
@@ -1274,6 +1288,9 @@ async function runPlan(action,plan,confirmation){
     const result=action==='backups'?[{id:'a'.repeat(32),time:new Date().toISOString(),source:'Production',database:uiText("Tất cả"),size:2.4*1024**3,verified_restore:false}]:{demo:true,message:uiText("Mô phỏng hoàn tất. Không thay đổi máy chủ.")};
     if(action==='ubuntu_upgrade')Object.assign(result,{series:plan.ubuntu.series,version:plan.ubuntu.version});
     if(action==='backups')for(const item of result)Object.assign(item,{source_id:profile()?.id,machine_id:actionContext.overrides.machine_id,databases:[]});
+    if(action==='password'&&actionContext?.overrides?.password){
+      demoUserPasswords.set(`${actionContext.overrides.database||'admin'}:${actionContext.overrides.username||''}`,actionContext.overrides.password);
+    }
     const job={id:'demo-'+Date.now(),action:action,label:plan.label,target:plan.target,status:'succeeded',created_at:new Date().toISOString(),events:[{time:new Date().toISOString(),message:uiText("Đây là tác vụ minh họa, không thực thi lệnh.")}],result};
     if(action==='ubuntu_upgrade')Object.assign(job,{machine_id:actionContext.overrides.machine_id,series:plan.ubuntu.series});
     rememberCombinedJob(job);demoJobs.unshift(job);if(job.action==='backups')backupItems=result;showJob(job);updateChrome();return;
@@ -1378,7 +1395,7 @@ function showPreview(plan){
   const removeStopOption=hasRemoveSsh
     ? `<div style="margin:12px 0">${field('stop_service',dataLabel('Dừng mongod và tắt tự khởi động trên VPS trước khi gỡ','Stop mongod and disable autostart on VPS before removing'),plan.params.stop_service!==false,'checkbox',dataLabel('Bỏ chọn nếu muốn giữ dịch vụ mongod đang chạy để thêm lại nhanh sau đó.','Uncheck to keep mongod running for quick re-adding later.'),true)}</div>`
     : '';
-  modal(uiText("Xác nhận thao tác"),`<div class="modal-body${electionPicker?' step-down-review':''}"><div class="review-params"><div class="review-row"><span>${uiText("Tác vụ")}</span><span>${esc(plan.label)}</span></div><div class="review-row"><span>${uiText("Máy / cụm đích")}</span><span>${esc(plan.target)}</span></div>${Object.entries(plan.params).filter(([k])=>k!=='stop_service').map(([k,v])=>`<div class="review-row"><span>${esc(labels[k]||k)}</span><span>${esc(k==='operation'&&actionContext.action==='service'?(schema.fields[0][6].find(option=>option.value===v)?.label||v):k==='destination_id'?(profiles().find(p=>p.id===v)?.name||v):k==='databases'?(v.join(', ')||uiText('Tất cả')):typeof v==='boolean'?(v?uiText("Bật"):uiText("Tắt")):v||'—')}</span></div>`).join('')}</div>${actionContext.action==='mongo_upgrade'?field('backup_confirmed',dataLabel('Tôi đã có bản sao lưu có thể phục hồi','I have a recoverable backup'),false,'checkbox'):''}${removeStopOption}${electionPicker}${repairNotice}${plan.notices.map(n=>`<div class="callout">${esc(n)}</div>`).join('')}${demo?("<div class=\"callout neutral\">"+uiText("Đây là mô phỏng. Không có lệnh nào được gửi đến máy chủ.")+"</div>"):''}<div id="form-error"></div></div>`,(['remove_member','step_down','arbiter_upgrade'].includes(actionContext.action)?button(uiText("Hủy"),'modal-close'):button(uiText("Quay lại"),'action-back'))+button(demo?uiText("Chạy mô phỏng"):uiText("Thực hiện"),'action-apply','check','primary'));
+  modal(uiText("Xác nhận thao tác"),`<div class="modal-body${electionPicker?' step-down-review':''}"><div class="review-params"><div class="review-row"><span>${uiText("Tác vụ")}</span><span>${esc(plan.label)}</span></div><div class="review-row"><span>${uiText("Máy / cụm đích")}</span><span>${esc(plan.target)}</span></div>${Object.entries(plan.params).filter(([k])=>k!=='stop_service').map(([k,v])=>`<div class="review-row"><span>${esc(labels[k]||k)}</span><span>${esc(k==='password'?(actionContext?.overrides?.password||v):k==='operation'&&actionContext.action==='service'?(schema.fields[0][6].find(option=>option.value===v)?.label||v):k==='destination_id'?(profiles().find(p=>p.id===v)?.name||v):k==='databases'?(v.join(', ')||uiText('Tất cả')):typeof v==='boolean'?(v?uiText("Bật"):uiText("Tắt")):v||'—')}</span></div>`).join('')}</div>${actionContext.action==='mongo_upgrade'?field('backup_confirmed',dataLabel('Tôi đã có bản sao lưu có thể phục hồi','I have a recoverable backup'),false,'checkbox'):''}${removeStopOption}${electionPicker}${repairNotice}${plan.notices.map(n=>`<div class="callout">${esc(n)}</div>`).join('')}${demo?("<div class=\"callout neutral\">"+uiText("Đây là mô phỏng. Không có lệnh nào được gửi đến máy chủ.")+"</div>"):''}<div id="form-error"></div></div>`,(['remove_member','step_down','arbiter_upgrade'].includes(actionContext.action)?button(uiText("Hủy"),'modal-close'):button(uiText("Quay lại"),'action-back'))+button(demo?uiText("Chạy mô phỏng"):uiText("Thực hiện"),'action-apply','check','primary'));
   followPackageActivity(plan);
 }
 function sshKeyButton(id){
@@ -1721,6 +1738,30 @@ document.addEventListener('click',async event=>{
     }
     if(act==='ubuntu-recheck'){openAction('ubuntu_upgrade',{machine_id:target.dataset.id,series:target.dataset.series});return;}
     if(act==='password-toggle'){event.preventDefault();await togglePassword(target);return;}
+    if(act==='saved-password-copy'){
+      event.preventDefault();
+      const input=target.closest('.password-control')?.querySelector('input[data-saved-password]');
+      if(!input)return;
+      let secret=input.value;
+      if(!secret){
+        if(demo){
+          secret=demoSavedPassword(input.dataset.savedPassword);
+        }else{
+          target.disabled=true;
+          const result=await api(input.dataset.savedPassword,{method:'POST'});
+          secret=result.password||'';
+        }
+      }
+      if(!secret){toast(dataLabel('Chưa có mật khẩu đã lưu.','No saved password.'),true);return;}
+      let ok=false;
+      try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(secret);ok=true;}}catch{}
+      if(!ok){
+        const ta=document.createElement('textarea');ta.value=secret;ta.style.cssText='position:fixed;opacity:0';document.body.append(ta);ta.select();
+        try{ok=document.execCommand('copy');}catch{}ta.remove();
+      }
+      toast(ok?dataLabel('Đã sao chép mật khẩu.','Password copied.'):dataLabel('Không sao chép được mật khẩu.','Copy failed.'),!ok);
+      return;
+    }
     if(act==='ssh-key'){await verifySSHKey(target.dataset.id);return;}
     if(['preflight','logs'].includes(act)&&target.dataset.id){target.disabled=true;await runMachineRead(target.dataset.id,act);return;}
     if(act==='ssh-bulk'){openBulkSSH();return;}

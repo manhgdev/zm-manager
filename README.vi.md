@@ -210,7 +210,7 @@ SSH hỗ trợ mật khẩu và key/agent. Với mật khẩu, Manager lưu host
 
 **Tạo user** yêu cầu username, mật khẩu, database xác thực và role. Với tài khoản ứng dụng, chọn database ứng dụng cùng `read`, `readWrite` hoặc `dbAdmin` theo nhu cầu. Biểu mẫu dùng database `admin` cho các role `backup`, `clusterMonitor` và `root`.
 
-Bảng định danh user bằng cả **username và database xác thực**. Bấm **Đổi mật khẩu** ở đúng dòng. Nếu đó là tài khoản kết nối hiện tại, Manager cập nhật mật khẩu hồ sơ sau khi MongoDB chấp nhận thay đổi. **Lưu mật khẩu** dành cho tài khoản đã có: nhập mật khẩu biết trước để Manager xác thực và lưu mã hóa. Biểu tượng mắt hiển thị giá trị đã lưu. **Xóa** thu hồi user trong database xác thực đã chọn.
+Bảng định danh user bằng cả **username và database xác thực**. Bấm **Đổi mật khẩu** ở đúng dòng (bước xác nhận hiển thị trực tiếp mật khẩu mới vừa nhập để đối chiếu trước khi thực hiện). Nếu đó là tài khoản kết nối hiện tại, Manager cập nhật mật khẩu hồ sơ sau khi MongoDB chấp nhận thay đổi. **Lưu mật khẩu** dành cho tài khoản đã có chưa lưu mật khẩu trên dữ liệu thật: nhập mật khẩu biết trước để Manager xác thực và lưu mã hóa. Ô mật khẩu đã lưu (gồm cả dữ liệu mẫu ở chế độ xem thử) chỉ hiển thị đọc, đi kèm nút mắt xem/ẩn và nút sao chép nhanh. **Xóa** thu hồi user trong database xác thực đã chọn.
 
 ![Danh sách user, database xác thực, role và thao tác mật khẩu](previews/mongodb-manager/guide-users.webp)
 

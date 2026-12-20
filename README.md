@@ -55,6 +55,7 @@ With automatic sync enabled, switching storage copies the current accounts and p
 
 ### MongoDB Manager
 - **Replica Set Provisioning & Control**: Bootstrap new clusters from bare Ubuntu VPSs or attach existing ones; add Secondaries/Arbiters, step down Primaries, tune Votes/Priority/Hidden, and configure Write Concern.
+- **Users & Role Management**: Create, rotate passwords (auto-syncing the active connection profile, with the entered password shown directly on the confirmation preview for verification), or drop MongoDB database users with read-only masked password reveal/copy controls (including sample passwords in Demo Mode) and aligned single-line action buttons.
 - **Interactive Data Explorer**: Browse databases, collections, and indexes in Compact Table or Nested Detail views with Extended JSON filtering and inline/JSON document editing.
 - **Backup & Restore**: Full oplog or per-database/collection dumps (`mongodump --gzip`), archive browser, checksum-verified restore, and background cron schedules.
 - **Diagnostics & Rolling Upgrades**: Connectivity/journal/keyfile diagnostics (`0400` auto-fix) plus preflight-checked **Ubuntu LTS** and **MongoDB** upgrade plans with live APT progress tracking.

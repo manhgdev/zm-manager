@@ -407,7 +407,7 @@ def validate_params(action, params, machine=None):
             hostname(ip)
         if "127.0.0.1" not in p["bind_ip"].split(",") and "0.0.0.0" not in p["bind_ip"].split(","):
             raise ValueError("Bind address cần bao gồm 127.0.0.1 để bootstrap.")
-    if "password" in p and (not isinstance(p["password"], str) or len(p["password"]) < 12):
+    if "password" in p and (not isinstance(p["password"], str) or (action not in {"password", "create_user"} and len(p["password"]) < 12)):
         raise ValueError("Mật khẩu mới phải có ít nhất 12 ký tự.")
     if "username" in p and (not isinstance(p["username"], str) or len(p["username"]) > 100):
         raise ValueError("Username không hợp lệ.")

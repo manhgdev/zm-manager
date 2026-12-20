@@ -175,7 +175,17 @@ body.sidebar-hidden #sidebar > .panel-bottom-toggle { margin-top:auto; }
 .backup-database-list { display:flex; flex-wrap:wrap; gap:8px 16px; max-height:220px; overflow:auto; grid-column:1/-1; }
 .backup-database-list[hidden] { display:none; }
 
-td .password-control input[readonly] { min-width:9rem; padding-block:7px; border:1px solid var(--line); border-radius:6px; }
+td .password-control input[readonly] { min-width:8.5rem; max-width:13rem; padding:6px 4.4rem 6px 10px; border:1px solid #dde6e0; border-radius:6px; background:#f5f8f6; color:var(--ink); caret-color:transparent; cursor:default; outline:none; }
+td .saved-password-display { width:auto; max-width:13rem; }
+td .saved-password-display input[readonly]:focus { outline:none; border-color:#cbd9d0; box-shadow:none; }
+td .saved-password-display input[readonly][type="password"] { pointer-events:none; user-select:none; }
+td .saved-password-display input[readonly][type="text"] { user-select:all; }
+td .saved-password-display button { width:1.85rem; height:1.85rem; }
+td .saved-password-display button[data-act="password-toggle"] { right:2.15rem; }
+td .saved-password-display button[data-act="saved-password-copy"] { right:.25rem; }
+.row-actions { flex-wrap:nowrap; gap:6px; justify-content:flex-end; align-items:center; }
+.row-actions .button { white-space:nowrap; flex-shrink:0; }
+.table-wrap th:last-child:not(:empty) { text-align:right; }
 
 /* Read-only explorer for archived BSON. */
 #modal:has(.archive-view) { width:min(1200px,calc(100vw - 24px)); max-width:calc(100vw - 24px); }
