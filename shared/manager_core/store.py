@@ -92,6 +92,7 @@ class _SqliteBackend:
     def save(self, kind, value, record_id=None):
         record_id = record_id or uuid4().hex
         value = dict(value, id=record_id)
+        value.setdefault("_updated_at", time.time())
         encoded = self.cipher.encrypt(json.dumps(value, ensure_ascii=False, default=str).encode()).decode()
         with self.connect() as db:
             db.execute("INSERT OR REPLACE INTO records VALUES (?,?,?)", (kind, record_id, encoded))
@@ -104,10 +105,12 @@ class _SqliteBackend:
 
     def save_many(self, records):
         saved = []
+        now_ts = time.time()
         with self.connect() as db:
             for kind, value, record_id in records:
                 record_id = record_id or uuid4().hex
                 value = dict(value, id=record_id)
+                value.setdefault("_updated_at", now_ts)
                 encoded = self.cipher.encrypt(json.dumps(value, ensure_ascii=False, default=str).encode()).decode()
                 db.execute("INSERT OR REPLACE INTO records VALUES (?,?,?)", (kind, record_id, encoded))
                 saved.append(value)
@@ -142,6 +145,7 @@ class _SqliteBackend:
             if expected and any(current.get(k) != v for k, v in expected.items()):
                 return None
             current.update(changes)
+            current["_updated_at"] = time.time()
             encoded = self.cipher.encrypt(json.dumps(current, ensure_ascii=False, default=str).encode()).decode()
             db.execute("UPDATE records SET value=? WHERE kind=? AND id=?", (encoded, kind, record_id))
             return current
@@ -224,7 +228,9 @@ class _MongoBackend:
 
     def _prepare_doc(self, kind: str, value: dict, record_id: str) -> dict:
         self._ensure_cipher()
-        clean = json.loads(json.dumps(dict(value, id=record_id), ensure_ascii=False, default=str))
+        payload = dict(value, id=record_id)
+        payload.setdefault("_updated_at", time.time())
+        clean = json.loads(json.dumps(payload, ensure_ascii=False, default=str))
         encrypted = _encrypt_secrets(clean, self.cipher)
         encrypted["_id"] = self._doc_id(record_id)
         encrypted["_kind"] = kind
@@ -331,6 +337,7 @@ class _MongoBackend:
         if expected and any(current.get(k) != v for k, v in expected.items()):
             return None
         current.update(changes)
+        current["_updated_at"] = time.time()
         updated_doc = self._prepare_doc(kind, current, record_id)
         for k in SECRET_FIELDS:
             if k not in changes and not current.get(k) and isinstance(doc.get(k), str) and doc[k].startswith(ENC_PREFIX):
@@ -420,48 +427,78 @@ def test_mongo_storage(uri: str, database: str = "zm_manager", client=None) -> d
             mc.close()
 
 
-def migrate_store(source, target) -> dict:
-    """Copy all records from source backend into target backend (idempotent upsert)."""
+def _record_ts(rec: dict | None) -> float:
+    if not isinstance(rec, dict):
+        return 0.0
+    try:
+        return float(rec.get("_updated_at") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def migrate_store(source, target, *, prefer_newer: bool = True) -> dict:
+    """Copy records from source backend into target backend without letting stale data overwrite newer records."""
     total = 0
+    skipped = 0
     kinds = source.list_kinds()
-    existing_machines_list = target.all("machines") if "machines" in kinds else []
+    existing_by_kind = {}
+    for kind in kinds:
+        try:
+            existing_by_kind[kind] = {r["id"]: r for r in target.all(kind) if r.get("id")}
+        except Exception:
+            existing_by_kind[kind] = {}
     existing_machines = {
         (m.get("mode"), m.get("host"), int(m.get("port") or 22), m.get("user")): m
-        for m in existing_machines_list
+        for m in existing_by_kind.get("machines", {}).values()
     }
     existing_users = {
         u.get("username"): u
-        for u in (target.all("users") if "users" in kinds else [])
+        for u in existing_by_kind.get("users", {}).values()
         if u.get("username")
     }
     batch = []
     for kind in kinds:
+        target_map = existing_by_kind.get(kind, {})
         for item in source.all(kind):
             rid = item.get("id")
+            prev = target_map.get(rid)
             if kind == "machines":
                 key = (item.get("mode"), item.get("host"), int(item.get("port") or 22), item.get("user"))
-                prev = existing_machines.get(key)
-                if prev:
-                    rid = prev["id"]
+                prev = existing_machines.get(key) or prev
+            elif kind == "users":
+                uname = item.get("username")
+                prev = (existing_users.get(uname) if uname else None) or prev
+
+            if prev is not None:
+                rid = prev["id"]
+                src_ts = _record_ts(item)
+                dst_ts = _record_ts(prev)
+                if prefer_newer and dst_ts > src_ts:
+                    skipped += 1
+                    continue
+                if prefer_newer and src_ts == 0.0 and dst_ts == 0.0:
+                    # Legacy records without timestamps: preserve target's existing richer fields.
+                    merged = dict(prev)
+                    for k, v in item.items():
+                        if v not in (None, "", [], {}):
+                            merged[k] = v
+                    merged["id"] = rid
+                    item = merged
+                else:
                     merged = dict(item, id=rid)
                     for sf in SECRET_FIELDS:
                         if not merged.get(sf) and prev.get(sf):
                             merged[sf] = prev[sf]
-                    item = merged
-            elif kind == "users":
-                uname = item.get("username")
-                prev = existing_users.get(uname) if uname else None
-                if prev:
-                    rid = prev["id"]
-                    merged = dict(item, id=rid)
-                    if not merged.get("password_hash") and prev.get("password_hash"):
-                        merged["password_hash"] = prev["password_hash"]
+                    if kind == "users":
+                        for keep_k in ("password_hash", "recovery_hash", "pin_hash", "email", "google_sub"):
+                            if not merged.get(keep_k) and prev.get(keep_k):
+                                merged[keep_k] = prev[keep_k]
                     item = merged
             batch.append((kind, item, rid))
             total += 1
     if batch:
         target.save_many(batch)
-    return {"migrated": total, "kinds": len(kinds)}
+    return {"migrated": total, "skipped": skipped, "kinds": len(kinds)}
 
 
 class Store:

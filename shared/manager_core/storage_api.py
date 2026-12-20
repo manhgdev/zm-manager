@@ -190,8 +190,9 @@ def register_storage_routes(app):
                 mb = store.get_mongo_backend(uri, body.database)
                 try:
                     test_mongo_storage(mb.uri, mb.database_name, client=mb.client)
-                    if body.auto_sync and store._backend_name == "sqlite":
-                        migrate_store(store.sqlite_backend(), mb)
+                    # Only push SQLite -> MongoDB when genuinely migrating from SQLite, NOT when recovering from a MongoDB fallback error.
+                    if body.auto_sync and store._backend_name == "sqlite" and not getattr(store, "_mongo_error", ""):
+                        migrate_store(store.sqlite_backend(), mb, prefer_newer=True)
                 finally:
                     mb.close()
                 store.save_storage_config("mongodb", mb.uri, body.database, scope=body.scope)

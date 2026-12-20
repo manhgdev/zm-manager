@@ -539,6 +539,25 @@ def test_dual_backend_mirrors_mongo_writes_to_sqlite(tmp_path):
         store.sqlite_backend().get('oauth', 'google')
 
 
+def test_migrate_store_prefer_newer_skips_stale_records(tmp_path):
+    from shared.manager_core.store import Store, migrate_store
+
+    src = Store(tmp_path / 'src')
+    dst = Store(tmp_path / 'dst')
+
+    # Older record in source, newer record in target
+    src.sqlite_backend().save('users', {'username': 'manhg', 'email': '', '_updated_at': 100.0}, 'u1')
+    dst.sqlite_backend().save('users', {'username': 'manhg', 'email': 'new@example.com', '_updated_at': 200.0}, 'u1')
+    # Brand-new record in source should still migrate
+    src.sqlite_backend().save('machines', {'name': 'fresh-vps', 'mode': 'ssh', 'host': '1.2.3.4', 'port': 22, 'user': 'root', '_updated_at': 300.0}, 'm1')
+
+    res = migrate_store(src.sqlite_backend(), dst.sqlite_backend(), prefer_newer=True)
+    assert res['skipped'] == 1
+    assert res['migrated'] == 1
+    assert dst.sqlite_backend().get('users', 'u1')['email'] == 'new@example.com'
+    assert dst.sqlite_backend().get('machines', 'm1')['name'] == 'fresh-vps'
+
+
 def test_setup_rejects_remote_ip_without_token(tmp_path, monkeypatch):
     from starlette.requests import Request
     from apps.mongodb_manager.backend.app import create_app
