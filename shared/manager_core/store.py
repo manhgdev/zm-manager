@@ -342,15 +342,27 @@ class _MongoBackend:
 
 
 class _DualBackend:
-    """Dual-write backend: reads from MongoDB (with SQLite fallback) and mirrors all writes to both."""
+    """Dual-write backend: reads from MongoDB and mirrors all writes to local SQLite automatically."""
 
     def __init__(self, mongo: _MongoBackend, sqlite: _SqliteBackend):
         self.mongo = mongo
         self.sqlite = sqlite
 
+    def list_kinds(self):
+        return self.mongo.list_kinds()
+
+    def count_all(self):
+        return self.mongo.count_all()
+
+    def _mirror(self, fn, *args):
+        try:
+            fn(*args)
+        except Exception as exc:
+            _log.debug("SQLite mirror write skipped: %s", exc)
+
     def save(self, kind, value, record_id=None):
         res = self.mongo.save(kind, value, record_id)
-        self.sqlite.save(kind, res, res["id"])
+        self._mirror(self.sqlite.save, kind, res, res["id"])
         return res
 
     def all(self, kind):
@@ -360,7 +372,7 @@ class _DualBackend:
         saved = self.mongo.save_many(records)
         normalized = [(kind, val, val["id"]) for (kind, _, _), val in zip(records, saved)]
         if normalized:
-            self.sqlite.save_many(normalized)
+            self._mirror(self.sqlite.save_many, normalized)
         return saved
 
     def get(self, kind, record_id):
@@ -369,13 +381,13 @@ class _DualBackend:
     def delete(self, kind, record_id, expected=None):
         ok = self.mongo.delete(kind, record_id, expected)
         if ok or expected is None:
-            self.sqlite.delete(kind, record_id)
+            self._mirror(self.sqlite.delete, kind, record_id)
         return ok
 
     def update_fields(self, kind, record_id, changes, expected=None):
         res = self.mongo.update_fields(kind, record_id, changes, expected)
         if res is not None:
-            self.sqlite.save(kind, res, record_id)
+            self._mirror(self.sqlite.save, kind, res, record_id)
         return res
 
 
@@ -536,11 +548,42 @@ class Store:
                     self._backend_name = "sqlite"
                     return
                 self._mongo = candidate
-                self._active = self._mongo
+                self._active = _DualBackend(self._mongo, self._sqlite)
                 self._backend_name = "mongodb"
+                self._schedule_sqlite_mirror(candidate)
             else:
                 self._active = self._sqlite
                 self._backend_name = "sqlite"
+
+    def _schedule_sqlite_mirror(self, mongo_backend: _MongoBackend):
+        """Background pull from MongoDB into local SQLite so local fallback always has fresh users/OAuth/machines."""
+        sync_kinds = (
+            "users",
+            "oauth",
+            "profiles",
+            "machines",
+            "ssh-keys",
+            "oci-accounts",
+            "oci-links",
+            "backup-schedules",
+        )
+
+        def _run():
+            try:
+                batch = []
+                for kind in sync_kinds:
+                    if self._mongo is not mongo_backend:
+                        return
+                    for item in mongo_backend.all(kind):
+                        rid = item.get("id")
+                        if rid:
+                            batch.append((kind, item, rid))
+                if batch and self._mongo is mongo_backend:
+                    self._sqlite.save_many(batch)
+            except Exception as exc:
+                _log.debug("Background MongoDB->SQLite mirror skipped: %s", exc)
+
+        threading.Thread(target=_run, name=f"zm-sqlite-mirror-{self.workspace_id}", daemon=True).start()
 
     def storage_info(self) -> dict:
         cfg = self._effective_cfg(self._read_config())

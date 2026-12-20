@@ -494,6 +494,51 @@ def test_mongo_backend_does_not_write_cipher_key_to_db(tmp_path, monkeypatch):
     assert '_zm_meta' not in fc['zm_manager'].cols or 'cipher_key' not in fc['zm_manager']['_zm_meta'].docs
 
 
+def test_dual_backend_mirrors_mongo_writes_to_sqlite(tmp_path):
+    from shared.manager_core.store import Store, _DualBackend, _MongoBackend
+
+    class _Col:
+        def __init__(self):
+            self.docs = {}
+        def find_one(self, flt, proj=None):
+            return self.docs.get(flt.get('_id'))
+        def find(self, flt=None):
+            return list(self.docs.values())
+        def replace_one(self, flt, doc, upsert=False):
+            self.docs[flt['_id']] = dict(doc)
+            return type('R', (), {'matched_count': 1})()
+        def delete_one(self, flt):
+            existed = flt['_id'] in self.docs
+            self.docs.pop(flt['_id'], None)
+            return type('R', (), {'deleted_count': 1 if existed else 0})()
+
+    class _DB:
+        def __init__(self):
+            self.cols = {}
+        def __getitem__(self, name):
+            return self.cols.setdefault(name, _Col())
+
+    class _Client:
+        def __init__(self):
+            self.dbs = {}
+        def __getitem__(self, name):
+            return self.dbs.setdefault(name, _DB())
+
+    store = Store(tmp_path)
+    mb = _MongoBackend('mongodb://localhost:27017', 'zm_manager', store.cipher, client=_Client())
+    dual = _DualBackend(mb, store.sqlite_backend())
+
+    saved = dual.save('oauth', {'client_id': 'cid-1', 'secret': 'sec-1'}, 'google')
+    assert store.sqlite_backend().get('oauth', 'google')['client_id'] == 'cid-1'
+
+    dual.update_fields('oauth', 'google', {'client_id': 'cid-2'})
+    assert store.sqlite_backend().get('oauth', 'google')['client_id'] == 'cid-2'
+
+    assert dual.delete('oauth', 'google') is True
+    with pytest.raises(KeyError):
+        store.sqlite_backend().get('oauth', 'google')
+
+
 def test_setup_rejects_remote_ip_without_token(tmp_path, monkeypatch):
     from starlette.requests import Request
     from apps.mongodb_manager.backend.app import create_app
