@@ -127,8 +127,9 @@ async def run_terminal_session(websocket, machine: dict, cols: int = 100, rows: 
         connect_kwargs["look_for_keys"] = False
         connect_kwargs["allow_agent"] = False
     else:
-        connect_kwargs["look_for_keys"] = True
-        connect_kwargs["allow_agent"] = True
+        is_db_key = str(machine.get("identity") or "").startswith("db://ssh-keys/")
+        connect_kwargs["look_for_keys"] = not is_db_key
+        connect_kwargs["allow_agent"] = not is_db_key
 
     try:
         with identity_file(machine, store=store) as key_path:

@@ -27,7 +27,7 @@ from shared.manager_core.http import import_ssh_key_response, register_auth
 from shared.manager_core.storage_api import register_storage_routes
 from shared.manager_core.web_assets import render_html_page
 from shared.manager_core.job_slots import Busy, machine_keys
-from shared.manager_core.machines import Machine
+from shared.manager_core.machines import Machine, public_host
 from shared.manager_core.store import Store
 from shared.manager_core.workspaces import init_app_state, current_workspace_id, use_store
 from shared.manager_core.transport import run_worker
@@ -339,8 +339,30 @@ def register(app):
         except KeyError:
             raise HTTPException(404, "Không tìm thấy mục đã chọn.") from None
 
+    def _require_non_admin_ssh_policy(request: Request, *, mode: str, host: str = "", ssh_auth: str = "key", identity: str = ""):
+        if not app.state.auth.enabled:
+            return
+        session = getattr(request.state, "session", None)
+        if session and session.get("role") == "admin":
+            return
+        if mode == "local":
+            raise HTTPException(403, "Chỉ Admin mới có quyền sử dụng máy chủ cục bộ (local).")
+        try:
+            public_host(host)
+        except ValueError:
+            raise HTTPException(403, "Chỉ Admin mới có quyền kết nối tới địa chỉ nội bộ hoặc localhost.") from None
+        if ssh_auth == "key" and not (identity or "").strip().startswith("db://ssh-keys/"):
+            raise HTTPException(403, "Tài khoản không phải Admin phải import SSH private key riêng (không dùng khóa SSH của máy chủ).")
+
     @app.post("/api/vps/connection-test")
-    def test_connection(body: ConnectionTest):
+    def test_connection(body: ConnectionTest, request: Request):
+        _require_non_admin_ssh_policy(
+            request,
+            mode=body.mode,
+            host=body.host,
+            ssh_auth=body.ssh_auth,
+            identity=body.identity,
+        )
         machine = body.model_dump(exclude={"expected", "machine_id", "auto_trust"})
         if machine.get("mode") == "ssh" and machine.get("ssh_auth") == "password" and not machine.get("ssh_password"):
             if body.machine_id:
@@ -431,6 +453,9 @@ def register(app):
             except KeyError:
                 await websocket.close(code=4404)
                 return
+            if machine.get("mode") == "local" and auth.enabled and (not session or session.get("role") != "admin"):
+                await websocket.close(code=4403)
+                return
             await websocket.accept()
             await run_terminal_session(websocket, machine, cols=cols, rows=rows, store=ws_store)
 
@@ -502,7 +527,7 @@ def register(app):
         return out
 
     @app.patch("/api/vps/servers/ssh-batch")
-    def batch_update_server_ssh(body: BatchSshUpdate):
+    def batch_update_server_ssh(body: BatchSshUpdate, request: Request):
         unique_ids = list(dict.fromkeys(mid.strip() for mid in body.machine_ids if mid and mid.strip()))
         if not unique_ids:
             raise HTTPException(422, "Chọn ít nhất một máy chủ SSH.")
@@ -510,6 +535,10 @@ def register(app):
         if clean_user and not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", clean_user):
             raise HTTPException(422, "User SSH không hợp lệ.")
         clean_identity = (body.identity or "").strip()
+        if body.ssh_auth == "key" and app.state.auth.enabled:
+            session = getattr(request.state, "session", None)
+            if (not session or session.get("role") != "admin") and not clean_identity.startswith("db://ssh-keys/"):
+                raise HTTPException(403, "Tài khoản không phải Admin phải import SSH private key riêng (không dùng khóa SSH của máy chủ).")
         all_machines = app.state.store.all("machines")
         by_id = {m["id"]: m for m in all_machines}
         occupied = {
@@ -569,7 +598,14 @@ def register(app):
         return import_ssh_key_response(app.state.store, body.filename, body.content)
 
     @app.put("/api/vps/servers/{ident}")
-    def edit_server(ident: str, body: Machine):
+    def edit_server(ident: str, body: Machine, request: Request):
+        _require_non_admin_ssh_policy(
+            request,
+            mode=body.mode,
+            host=body.host,
+            ssh_auth=body.ssh_auth,
+            identity=body.identity,
+        )
         previous = record("machines", ident)
         values = body.model_dump()
         next_profile = (body.profile_id or "").strip()
@@ -602,7 +638,14 @@ def register(app):
         return {"ok": True}
 
     @app.post("/api/vps/machines", status_code=201)
-    def add_machine(body: Machine):
+    def add_machine(body: Machine, request: Request):
+        _require_non_admin_ssh_policy(
+            request,
+            mode=body.mode,
+            host=body.host,
+            ssh_auth=body.ssh_auth,
+            identity=body.identity,
+        )
         values = body.model_dump()
         if body.profile_id:
             raise HTTPException(

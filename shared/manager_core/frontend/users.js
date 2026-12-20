@@ -369,7 +369,7 @@ window.zmIntegrationsPage = async function ({ container, csrfToken, auth, en = f
         ev.preventDefault();
         try {
           const { ticket } = await req('/api/auth/google/desktop-ticket', 'POST', {});
-          const nonce = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now());
+          const { nonce, poll_secret: pollSecret } = await req('/api/auth/google/desktop-start', 'POST', {});
           const url = location.origin + '/api/auth/google/login?link_ticket=' + encodeURIComponent(ticket) + '&desktop_nonce=' + encodeURIComponent(nonce);
           await openExt(url);
           draw(t('Đang mở trình duyệt để liên kết Google…', 'Opening browser to link Google…'), '');
@@ -379,7 +379,7 @@ window.zmIntegrationsPage = async function ({ container, csrfToken, auth, en = f
               draw('', '', t('Hết thời gian chờ liên kết Google.', 'Google link timed out.'));
               return;
             }
-            const res = await fetch('/api/auth/google/desktop-poll?nonce=' + encodeURIComponent(nonce), { headers: { 'X-MongoDB-Manager': '1' } });
+            const res = await fetch('/api/auth/google/desktop-poll?nonce=' + encodeURIComponent(nonce), { headers: { 'X-MongoDB-Manager': '1', 'X-OAuth-Poll-Secret': pollSecret } });
             const data = await res.json().catch(() => ({}));
             if (data.status === 'ok') {
               try { await callPyBridge('focus_app'); } catch {}

@@ -266,7 +266,9 @@ def test_workspace_isolation_and_cross_access(directory):
 
         r_a = alice_api.post('/api/auth/register', json={'username': 'alice', 'password': 'alice-password'}).json()
         alice_api.headers['X-CSRF-Token'] = r_a['csrf']
-        alice_api.post('/api/machines', json={'name': 'alice-local', 'mode': 'local'})
+        # Regular user cannot create local machine (host RCE prevention), can create SSH machine
+        assert alice_api.post('/api/machines', json={'name': 'alice-local', 'mode': 'local'}).status_code == 403
+        assert alice_api.post('/api/machines', json={'name': 'alice-ssh', 'mode': 'ssh', 'host': 'alice.example.com', 'port': 22, 'user': 'ubuntu', 'ssh_auth': 'password', 'ssh_password': 'alice-ssh-password'}).status_code == 200
 
         r_b = bob_api.post('/api/auth/register', json={'username': 'bob', 'password': 'bob-password'}).json()
         bob_api.headers['X-CSRF-Token'] = r_b['csrf']
@@ -278,7 +280,7 @@ def test_workspace_isolation_and_cross_access(directory):
 
         # Admin can inspect Alice's workspace via X-Workspace-User
         alice_machines = admin_api.get('/api/state', headers={'X-Workspace-User': r_a['user_id']}).json()['machines']
-        assert [m['name'] for m in alice_machines] == ['alice-local']
+        assert [m['name'] for m in alice_machines] == ['alice-ssh']
 
         # Manager can inspect Alice's workspace, but NOT Admin's workspace
         with client_for(directory) as mgr_api:
@@ -519,3 +521,75 @@ def test_setup_rejects_remote_ip_without_token(tmp_path, monkeypatch):
         )
         assert r_ok.status_code == 200
         monkeypatch.setattr(Request, 'client', original_client)
+
+
+def test_non_admin_blocked_from_local_vps_and_reserved_usernames(directory):
+    from gateway.app import create_app as create_gateway_app
+
+    with TestClient(
+        create_gateway_app(directory),
+        base_url='http://127.0.0.1',
+        headers={'X-MongoDB-Manager': '1'},
+    ) as admin_api, TestClient(
+        create_gateway_app(directory),
+        base_url='http://127.0.0.1',
+        headers={'X-MongoDB-Manager': '1'},
+    ) as user_api:
+        login(admin_api)
+        assert admin_api.post('/api/auth/settings', json={'allow_registration': True}).status_code == 200
+
+        # Reserved admin-like usernames cannot be self-registered
+        for reserved in ('admin', 'Root', 'administrator'):
+            assert user_api.post('/api/auth/register', json={'username': reserved, 'password': 'Valid-User-Pass-2026!'}).status_code == 422
+
+        reg = user_api.post('/api/auth/register', json={'username': 'normaluser', 'password': 'Valid-User-Pass-2026!'})
+        assert reg.status_code == 200
+        user_api.headers['X-CSRF-Token'] = reg.json()['csrf']
+
+        # Non-admin cannot create local VPS machine
+        assert user_api.post('/api/vps/machines', json={'name': 'Host', 'mode': 'local'}).status_code == 403
+        # Non-admin cannot target localhost/private IP or use host SSH key/agent
+        assert user_api.post('/api/vps/machines', json={'name': 'Loop', 'mode': 'ssh', 'host': '127.0.0.1', 'user': 'root', 'ssh_auth': 'password', 'ssh_password': 'pw'}).status_code == 403
+        assert user_api.post('/api/vps/machines', json={'name': 'HostKey', 'mode': 'ssh', 'host': 'user.example.com', 'user': 'root', 'ssh_auth': 'key', 'identity': ''}).status_code == 403
+        assert user_api.post('/api/vps/machines', json={'name': 'HostKeyPath', 'mode': 'ssh', 'host': 'user.example.com', 'user': 'root', 'ssh_auth': 'key', 'identity': '/root/.ssh/id_rsa'}).status_code == 403
+        # Non-admin CAN use workspace-imported db://ssh-keys/... on a public host
+        assert user_api.post('/api/vps/machines', json={'name': 'OwnKey', 'mode': 'ssh', 'host': 'user.example.com', 'user': 'ubuntu', 'ssh_auth': 'key', 'identity': 'db://ssh-keys/key123'}).status_code == 201
+        # Non-admin cannot SSRF localhost/metadata via Storage API or probe system DB
+        assert user_api.post('/api/storage/test', json={'uri': 'mongodb://127.0.0.1:27017/'}).status_code == 403
+        assert user_api.post('/api/storage/test', json={'uri': ''}).status_code == 403
+        assert user_api.post('/api/storage/switch', json={'mode': 'custom', 'backend': 'mongodb', 'uri': 'mongodb://169.254.169.254:27017/'}).status_code == 403
+        # Admin CAN create local VPS machine
+        assert admin_api.post('/api/vps/machines', json={'name': 'Host', 'mode': 'local'}).status_code == 201
+
+
+def test_google_oauth_desktop_nonce_requires_server_start_and_poll_secret(directory):
+    with client_for(directory) as api:
+        login(api)
+        api.post('/api/auth/settings', json={
+            'allow_registration': False,
+            'google_client_id': 'cid-123',
+            'google_client_secret': 'csec-123',
+        })
+        # Forged desktop_nonce must be rejected (prevents OAuth phishing session theft)
+        forged = api.get('/api/auth/google/login?desktop_nonce=attacker-fixed-nonce', follow_redirects=False)
+        assert forged.status_code == 400
+
+        # Server-issued nonce + poll_secret
+        started = api.post('/api/auth/google/desktop-start', json={})
+        assert started.status_code == 200
+        nonce = started.json()['nonce']
+        poll_secret = started.json()['poll_secret']
+
+        # Polling without secret or with wrong secret is rejected with 403
+        assert api.get(f'/api/auth/google/desktop-poll?nonce={nonce}').status_code == 403
+        assert api.get(f'/api/auth/google/desktop-poll?nonce={nonce}', headers={'X-OAuth-Poll-Secret': 'wrong'}).status_code == 403
+
+        # Polling with valid secret returns pending
+        ok_poll = api.get(f'/api/auth/google/desktop-poll?nonce={nonce}', headers={'X-OAuth-Poll-Secret': poll_secret})
+        assert ok_poll.status_code == 200 and ok_poll.json() == {'status': 'pending'}
+
+        # Valid server-issued nonce can start Google login redirect once, cannot be reused
+        redir = api.get(f'/api/auth/google/login?desktop_nonce={nonce}', follow_redirects=False)
+        assert redir.status_code == 302
+        reused = api.get(f'/api/auth/google/login?desktop_nonce={nonce}', follow_redirects=False)
+        assert reused.status_code == 400

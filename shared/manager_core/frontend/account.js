@@ -238,9 +238,10 @@ document.addEventListener('click',async event=>{
   if(gBtn&&openExt){
     event.preventDefault();
     const err=$('#login-error');
-    const nonce=(crypto.randomUUID?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now());
-    const authUrl=location.origin+'/api/auth/google/login?desktop_nonce='+encodeURIComponent(nonce)+'&next='+encodeURIComponent(location.pathname);
     try{
+      const startedRes=await api('/auth/google/desktop-start',{});
+      const nonce=startedRes.nonce, pollSecret=startedRes.poll_secret;
+      const authUrl=location.origin+'/api/auth/google/login?desktop_nonce='+encodeURIComponent(nonce)+'&next='+encodeURIComponent(location.pathname);
       const opened=await openExt(authUrl);
       if(!opened||opened.ok===false){location.href=gBtn.href;return;}
       if(err){err.style.color='#186b4b';err.textContent=dataLabel('Đang mở trình duyệt để đăng nhập Google… Hoàn tất trên trình duyệt rồi quay lại ứng dụng.','Opening browser for Google sign-in… Finish in your browser and return to the app.');}
@@ -248,7 +249,7 @@ document.addEventListener('click',async event=>{
       const poll=async()=>{
         if(Date.now()-started>180000){if(err){err.style.color='';err.textContent=dataLabel('Hết thời gian chờ đăng nhập Google.','Google sign-in timed out.');}return;}
         try{
-          const hdrs={'X-MongoDB-Manager':'1'};
+          const hdrs={'X-MongoDB-Manager':'1','X-OAuth-Poll-Secret':pollSecret};
           const appKind=_zmAppClient();if(appKind)hdrs['X-ZM-App']=appKind;
           const res=await fetch('/api/auth/google/desktop-poll?nonce='+encodeURIComponent(nonce),{headers:hdrs});
           const data=await res.json().catch(()=>({}));

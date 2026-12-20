@@ -31,6 +31,8 @@ def run_worker(machine, worker, payload, elevated, emit):
                 return run_password(machine, shlex.join(remote), payload, emit)
             from shared.manager_core.ssh_transport import identity_file
             id_path = stack.enter_context(identity_file(machine))
+            if str(machine.get("identity") or "").startswith("db://ssh-keys/"):
+                cmd += ["-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none"]
             if id_path:
                 cmd += ["-i", id_path]
             cmd += [machine["user"] + "@" + machine["host"], shlex.join(remote)]

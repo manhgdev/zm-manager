@@ -173,15 +173,20 @@ class _MongoBackend:
             self.cipher = Fernet(env_key.encode("utf-8"))
             self._cipher_synced = True
             return
+        if not self._local_key_bytes:
+            return
         try:
             meta = self.db["_zm_meta"]
             doc = meta.find_one({"_id": "cipher_key"})
+            if not doc or not doc.get("key"):
+                meta.update_one(
+                    {"_id": "cipher_key"},
+                    {"$setOnInsert": {"key": self._local_key_bytes.decode("utf-8")}},
+                    upsert=True,
+                )
+                doc = meta.find_one({"_id": "cipher_key"})
             if doc and doc.get("key"):
                 self.cipher = Fernet(doc["key"].encode("utf-8"))
-                _log.warning(
-                    "Using legacy _zm_meta.cipher_key stored in MongoDB. "
-                    "Set ZM_ENCRYPTION_KEY on all nodes and remove _zm_meta.cipher_key for stronger security."
-                )
             self._cipher_synced = True
         except Exception:
             pass

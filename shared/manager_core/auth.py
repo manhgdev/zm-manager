@@ -25,6 +25,9 @@ MIN_ADMIN_PASSWORD_LEN = 12
 MIN_RECOVERY_PIN_LEN = 8
 MAX_EMAIL_RESET_ATTEMPTS = 5
 RATE_WINDOW_SECONDS = 900
+RESERVED_SELF_REGISTER_USERNAMES = frozenset({
+    "admin", "administrator", "root", "system", "superuser", "sysadmin", "operator", "owner",
+})
 COMMON_WEAK_PASSWORDS = frozenset({
     "123456", "12345678", "123456789", "1234567890", "password", "password1",
     "password123", "admin", "admin123", "admin1234", "admin123456", "qwerty",
@@ -635,6 +638,8 @@ class Auth:
     def create_user(self, username: str, password: str, role: str = 'user', created_by: str = 'system', workspace_id: str | None = None, recovery_pin: str = '', email: str = '') -> tuple[dict, str]:
         if not USERNAME_RE.fullmatch(username):
             raise ValueError('Username chỉ gồm chữ, số, dấu chấm, gạch ngang hoặc gạch dưới (1-80 ký tự).')
+        if created_by == 'self' and username.strip().lower() in RESERVED_SELF_REGISTER_USERNAMES:
+            raise ValueError('Tên đăng nhập này được hệ thống bảo lưu. Hãy chọn tên khác.')
         if role not in ROLES:
             raise ValueError('Vai trò không hợp lệ.')
         validate_password(password, role=role, username=username)

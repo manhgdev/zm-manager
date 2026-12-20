@@ -368,15 +368,27 @@ def create_app(data_dir=None):
                 pass  # Keep the suggested name when SSH is unavailable.
         return value
 
+    def _require_non_admin_machine_policy(request: Request, *, mode: str, ssh_auth: str = "key", identity: str = ""):
+        if not app.state.auth.enabled:
+            return
+        session = getattr(request.state, "session", None)
+        if session and session.get("role") == "admin":
+            return
+        if mode == "local":
+            raise HTTPException(403, "Chỉ Admin mới có quyền sử dụng máy chủ cục bộ (local).")
+        if ssh_auth == "key" and not (identity or "").strip().startswith("db://ssh-keys/"):
+            raise HTTPException(403, "Tài khoản không phải Admin phải import SSH private key riêng (không dùng khóa SSH của máy chủ).")
+
     def save_machine(body, record_id=None):
         return public_machine(app.state.store.save("machines", prepare_machine(body, record_id), record_id))
 
     @app.post("/api/machines")
-    def add_machine(body: Machine):
+    def add_machine(body: Machine, request: Request):
+        _require_non_admin_machine_policy(request, mode=body.mode, ssh_auth=body.ssh_auth, identity=body.identity)
         return save_machine(body)
 
     @app.post('/api/machines/batch')
-    def add_machines(body: list[AttachedMachine]):
+    def add_machines(body: list[AttachedMachine], request: Request):
         if not 1 <= len(body) <= 50:
             raise ValueError('Thêm từ 1 đến 50 hồ sơ VPS mỗi lần.')
         records = []
@@ -384,12 +396,19 @@ def create_app(data_dir=None):
         if len(ids) != len(set(ids)):
             raise ValueError('Hồ sơ VPS bị trùng.')
         for attached in body:
+            _require_non_admin_machine_policy(
+                request,
+                mode=attached.machine.mode,
+                ssh_auth=attached.machine.ssh_auth,
+                identity=attached.machine.identity,
+            )
             value = prepare_machine(attached.machine, attached.record_id or None)
             records.append(('machines', value, attached.record_id or None))
         return {'machines': [public_machine(m) for m in app.state.store.save_many(records)]}
 
     @app.put("/api/machines/{record_id}")
-    def edit_machine(record_id: str, body: Machine):
+    def edit_machine(record_id: str, body: Machine, request: Request):
+        _require_non_admin_machine_policy(request, mode=body.mode, ssh_auth=body.ssh_auth, identity=body.identity)
         return save_machine(body, record_id)
 
     @app.patch("/api/machines/{record_id}/cluster")
@@ -427,7 +446,7 @@ def create_app(data_dir=None):
         return import_ssh_key_response(app.state.store, str(body.get("filename") or "id_key"), str(body.get("content") or ""))
 
     @app.post("/api/machines/connection-test")
-    def test_machine_connection(body: dict):
+    def test_machine_connection(body: dict, request: Request):
         from shared.manager_core.ssh_transport import probe_host_key, fingerprint, enroll_host_key
         machine = {
             "mode": "ssh",
@@ -438,6 +457,13 @@ def create_app(data_dir=None):
             "ssh_password": body.get("ssh_password") or "",
             "identity": str(body.get("identity") or "").strip(),
         }
+        _require_non_admin_machine_policy(
+            request,
+            mode="ssh",
+            ssh_auth=machine["ssh_auth"],
+            identity=machine["identity"],
+        )
+        public_host(machine["host"])
         expected = str(body.get("expected") or "")
         try:
             if not expected:

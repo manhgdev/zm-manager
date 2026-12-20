@@ -1,11 +1,36 @@
 """Shared FastAPI routes for inspecting, testing, migrating, and switching app storage (SQLite <-> MongoDB)."""
+import re
 from urllib.parse import quote
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 from typing import Literal
 
+from .machines import public_host
 from .store import mask_uri, migrate_store, test_mongo_storage
 from .workspaces import current_store
+
+
+def _validate_mongo_uri_for_role(uri: str, is_admin: bool) -> None:
+    if is_admin or not uri:
+        return
+    m = re.match(r"^mongodb(?:\+srv)?://([^/?#]+)", uri.strip(), re.IGNORECASE)
+    if not m:
+        raise HTTPException(422, "Chuỗi kết nối MongoDB (URI) không hợp lệ.")
+    authority = m.group(1)
+    if "@" in authority:
+        authority = authority.rsplit("@", 1)[1]
+    hosts = [part.strip() for part in authority.split(",") if part.strip()]
+    if not hosts:
+        raise HTTPException(422, "Chuỗi kết nối MongoDB thiếu địa chỉ host.")
+    for item in hosts:
+        if item.startswith("["):
+            host = item[1:].split("]", 1)[0]
+        else:
+            host = item.rsplit(":", 1)[0]
+        try:
+            public_host(host)
+        except ValueError:
+            raise HTTPException(403, "Chỉ Admin mới có quyền kết nối MongoDB tới địa chỉ nội bộ hoặc localhost.") from None
 
 
 def _profile_uri(profile: dict) -> str:
@@ -92,8 +117,16 @@ def register_storage_routes(app):
     @app.post("/api/storage/test")
     def test_storage(body: StorageTestRequest, request: Request):
         store = current_store(request)
+        session = getattr(request.state, "session", None)
+        is_admin = (not app.state.auth.enabled) or bool(session and session.get("role") == "admin")
+        eff_cfg = store._effective_cfg(store._read_config())
+        custom_storage = bool(eff_cfg.get("custom", False))
+        uri = resolve_uri(store, body.uri, body.profile_id)
+        if not is_admin:
+            if not uri and not custom_storage:
+                raise HTTPException(403, "Chỉ Admin mới có quyền kiểm tra kết nối MongoDB hệ thống.")
+            _validate_mongo_uri_for_role(uri or store._decrypt_uri(eff_cfg), False)
         try:
-            uri = resolve_uri(store, body.uri, body.profile_id)
             mb = store.get_mongo_backend(uri, body.database)
             try:
                 return test_mongo_storage(mb.uri, mb.database_name, client=mb.client)
@@ -105,8 +138,16 @@ def register_storage_routes(app):
     @app.post("/api/storage/migrate")
     def migrate_storage(body: StorageMigrateRequest, request: Request):
         store = current_store(request)
+        session = getattr(request.state, "session", None)
+        is_admin = (not app.state.auth.enabled) or bool(session and session.get("role") == "admin")
+        eff_cfg = store._effective_cfg(store._read_config())
+        custom_storage = bool(eff_cfg.get("custom", False))
+        uri = resolve_uri(store, body.uri, body.profile_id)
+        if not is_admin:
+            if not uri and not custom_storage:
+                raise HTTPException(403, "Chỉ Admin mới có quyền đồng bộ trực tiếp trên MongoDB hệ thống.")
+            _validate_mongo_uri_for_role(uri or store._decrypt_uri(eff_cfg), False)
         try:
-            uri = resolve_uri(store, body.uri, body.profile_id)
             mb = store.get_mongo_backend(uri, body.database)
             try:
                 test_mongo_storage(mb.uri, mb.database_name, client=mb.client)
@@ -141,8 +182,11 @@ def register_storage_routes(app):
 
         backend = "sqlite" if body.mode == "sqlite" else ("mongodb" if body.mode == "custom" else body.backend)
         if backend == "mongodb":
+            uri = resolve_uri(store, body.uri, body.profile_id)
+            if not is_admin:
+                eff_cfg = store._effective_cfg(store._read_config())
+                _validate_mongo_uri_for_role(uri or store._decrypt_uri(eff_cfg), False)
             try:
-                uri = resolve_uri(store, body.uri, body.profile_id)
                 mb = store.get_mongo_backend(uri, body.database)
                 try:
                     test_mongo_storage(mb.uri, mb.database_name, client=mb.client)
