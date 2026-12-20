@@ -100,7 +100,8 @@ window.zmStorageModal=async function({csrfToken,openModal,closeModal,onSwitched,
     :`<option value="system" ${currentMode==='system'?'selected':''}>${t('Dữ liệu chung hệ thống (Cloud)','System Cloud (Default)')}</option>
       <option value="custom" ${currentMode==='custom'?'selected':''}>${t('Tự dùng dữ liệu riêng (MongoDB Cloud)','Custom MongoDB Cloud')}</option>
       <option value="sqlite" ${currentMode==='sqlite'?'selected':''}>${t('Cục bộ (SQLite)','Local (SQLite)')}</option>`;
-  const bodyHtml=`<div class="callout neutral" style="margin-bottom:12px">
+  const mongoErrHtml=info.mongo_error?`<div class="callout error" style="margin-bottom:12px"><strong>${t('Không kết nối được Cloud MongoDB — đang chạy tạm trên SQLite cục bộ','Cloud MongoDB unavailable — running on local SQLite fallback')}</strong><br><small>${esc(info.mongo_error)}</small></div>`:'';
+  const bodyHtml=`${mongoErrHtml}<div class="callout neutral" style="margin-bottom:12px">
     <strong>${t('Đang dùng: ','Active: ')}${activeLabel}</strong><br>
     <small>Local: ${info.sqlite_count} ${t('bản ghi','records')}${info.mongo_count!=null?' · Cloud MongoDB: '+info.mongo_count+' '+t('bản ghi','records'):''}</small>
   </div>
