@@ -458,15 +458,30 @@ function profileFormData(form){
 }
 async function probeProfileForm(){
  const form=$('#record-form');
+ const btn=form?.querySelector('[data-act="profile-probe"]');
+ const origHtml=btn?btn.innerHTML:'';
  // Only MongoDB fields belong to this read-only probe; optional SSH is saved later.
  const data=profileFormData(form);const output=$('#probe-result');
- output.innerHTML=("<div class=\"callout neutral\">"+uiText("Đang đăng nhập và đọc trạng thái cụm…")+"</div>");$('#form-error').replaceChildren();
+ if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span>'+esc(uiText("Đang kiểm tra…"));}
+ output.innerHTML=`<div class="callout neutral" style="margin:0 0 10px"><span class="spinner"></span>${esc(uiText("Đang đăng nhập và đọc trạng thái cụm…"))}</div>`;
+ $('#form-error').replaceChildren();
+ output.scrollIntoView({behavior:'smooth',block:'nearest'});
  try{
  const result=demo?{profile:demoProfiles[0],status:demoStatus}:await api('/profiles/probe',{method:'POST',body:JSON.stringify({...data,record_id:recordContext.id||''})});
  if(!form.isConnected)return;
  form.elements.replica_set.value=result.profile.replica_set;form.elements.seeds.value=result.profile.seeds.join('\n');
- output.innerHTML=`<div class="callout">${demo?uiText("Minh họa"):uiText("Đã xác minh")}: ${esc(result.status.replica_set)} · ${result.status.members.length} member · Primary: ${esc(result.status.primary)}.</div>`;
- }catch(error){if(form.isConnected){output.replaceChildren();formError(error);}}
+ const rs=result.status.replica_set||'Standalone';
+ const primary=result.status.primary||'—';
+ const count=(result.status.members||[]).length;
+ output.innerHTML=`<div class="callout" style="margin:0 0 10px;border-color:#b7dec4;background:#eef8f1;color:#175a3c"><strong>✓ ${esc(demo?uiText("Minh họa"):uiText("Kết nối thành công"))}</strong> · ${esc(rs)} · ${count} member · Primary: <code>${esc(primary)}</code></div>`;
+ output.scrollIntoView({behavior:'smooth',block:'nearest'});
+ }catch(error){
+ if(form.isConnected){
+  const msg=error?.message||String(error);
+  output.innerHTML=`<div class="callout error" style="margin:0 0 10px"><strong>✗ ${esc(uiText("Kết nối thất bại"))}:</strong> ${esc(msg)}</div>`;
+  output.scrollIntoView({behavior:'smooth',block:'nearest'});
+ }
+ }finally{if(btn&&btn.isConnected){btn.disabled=false;btn.innerHTML=origHtml;}}
 }
 function hostnameField(input,record){
   input.required=false;
@@ -956,7 +971,14 @@ function showRecord(kind,record=null,draft={}){
   recordContext={kind,profileId:record?.profile_id||profile()?.id||'',id:record?.id,hasSSHPassword:!!record?.has_ssh_password,sshIndex:0};jobId=null;
   let fields='';
   if(kind==='profiles'){
-    fields=field('name',uiText("Tên hiển thị"),record?.name||'','text',uiText("Ví dụ: Production hoặc Staging"),true)+field('seeds','Seed list',record?.seeds.join('\n')||'','textarea',uiText("Nhập IP hoặc hostname của member; bỏ trống port sẽ dùng 27017. Ví dụ: 203.0.113.10 hoặc 203.0.113.10:27018."),true)+field('replica_set',uiText("Tên replica set"),record?.replica_set??'','text',uiText("Để trống để tự nhận diện từ primary hoặc secondary."))+field('auth_db','Auth database',record?.auth_db||'admin')+field('username','Username MongoDB',record?.username||'')+field('password',uiText("Mật khẩu MongoDB"), '', 'password',record?uiText("Để trống để giữ mật khẩu đã lưu."):uiText("Được mã hóa trên máy quản trị."))+field('tls',uiText("Bật TLS"),record?.tls||false,'checkbox','',true)+field('tls_ca',uiText("Đường dẫn CA (nếu dùng)"),record?.tls_ca||'','text',uiText("Đường dẫn trên máy quản trị. Để trống để dùng CA hệ thống."),true);
+    fields=field('name',uiText("Tên hiển thị"),record?.name||'','text','')
+      +field('replica_set',uiText("Tên replica set"),record?.replica_set??'','text','')
+      +field('seeds','Seed list',record?.seeds.join('\n')||'','textarea','',true)
+      +field('username','Username MongoDB',record?.username||'')
+      +field('password',uiText("Mật khẩu MongoDB"), '', 'password',record?uiText("Để trống để giữ mật khẩu đã lưu."):'')
+      +field('auth_db','Auth database',record?.auth_db||'admin')
+      +field('tls',uiText("Bật TLS"),record?.tls||false,'checkbox')
+      +field('tls_ca',uiText("Đường dẫn CA (nếu dùng)"),record?.tls_ca||'','text',uiText("Để trống để dùng CA hệ thống."),true);
   }else{
     const mode=record?.mode==='local'?'local':'ssh';
     const endpoint=record?.mongo_endpoint||draft.mongo_endpoint||'';
@@ -980,7 +1002,7 @@ function showRecord(kind,record=null,draft={}){
       +`<details class="field wide" ${mode==='local'?'hidden':''} ${sshOverride?'open':''}><summary>${t('Địa chỉ SSH riêng','Separate SSH address')}</summary>
           ${field('host',t('Địa chỉ SSH (nếu khác)','SSH address (if different)'),sshOverride,'text',t('Để trống để dùng địa chỉ IP public ở trên.','Leave blank to use the public address above.'))}</details>`;
   }
-  modal(record?uiText("Chỉnh sửa hồ sơ"):kind==='profiles'?uiText("Kết nối cụm MongoDB"):uiText("Thêm máy chủ"),`<form id="record-form"><div class="modal-body"><div class="form-grid">${fields}</div>${kind==='profiles'?("<div id=\"probe-result\"></div><details class=\"cluster-ssh\"><summary>"+uiText("SSH cho các VPS trong cụm (tùy chọn)")+"</summary><p>"+uiText("Tài khoản SSH dùng để đọc log, điều khiển service, cài đặt và xử lý trên VPS. Mỗi VPS có thông tin SSH riêng; tài khoản này khác tài khoản MongoDB ở trên. Lưu hồ sơ không tự chạy lệnh trên VPS.")+"</p><div id=\"cluster-ssh-list\"></div>")+button(uiText("Thêm VPS bằng SSH"),'cluster-ssh-add','plus')+' '+button(uiText("Lưu SSH"),'cluster-ssh-save')+("<p>"+uiText("Có thể lưu SSH trước để kiểm tra VPS khi MongoDB chưa kết nối được. Sau đó tiếp nhận cụm khi đã xử lý xong.")+"</p></details>"):''}<div id="form-error"></div></div><div class="modal-footer">${kind==='profiles'?button(uiText("Kiểm tra kết nối"),'profile-probe'):''}${kind==='machines'&&record?.mode==='ssh'&&record.ssh_auth==='password'&&!demo?sshKeyButton(record.id):''}${record?button(uiText("Xóa hồ sơ"),'record-delete','trash','danger'):''}${button(uiText("Hủy"),'modal-close')}<button class="button primary" type="submit">${icon('check')}${kind==='profiles'?uiText("Kiểm tra & lưu cụm"):uiText("Lưu hồ sơ")}</button></div></form>`,'',kind==='profiles'?uiText("Tiếp nhận cụm đang chạy: chỉ đọc và kiểm tra kết nối, không cài đặt hay khởi tạo lại."):uiText("Với mật khẩu SSH, Manager tự lưu khóa VPS ở lần kết nối đầu tiên. Với key/agent, cần thêm VPS vào known_hosts trước."));
+  modal(record?uiText("Chỉnh sửa hồ sơ"):kind==='profiles'?uiText("Kết nối cụm MongoDB"):uiText("Thêm máy chủ"),`<form id="record-form"><div class="modal-body">${kind==='profiles'?'<div id="probe-result"></div>':''}<div id="form-error"></div><div class="form-grid" style="gap:10px 14px">${fields}</div>${kind==='profiles'?("<details class=\"cluster-ssh\" style=\"margin-top:10px\"><summary>"+uiText("SSH cho các VPS trong cụm (tùy chọn)")+"</summary><p>"+uiText("Tài khoản SSH dùng để đọc log, điều khiển service, cài đặt và xử lý trên VPS. Mỗi VPS có thông tin SSH riêng; tài khoản này khác tài khoản MongoDB ở trên. Lưu hồ sơ không tự chạy lệnh trên VPS.")+"</p><div id=\"cluster-ssh-list\"></div>")+button(uiText("Thêm VPS bằng SSH"),'cluster-ssh-add','plus')+' '+button(uiText("Lưu SSH"),'cluster-ssh-save')+("<p>"+uiText("Có thể lưu SSH trước để kiểm tra VPS khi MongoDB chưa kết nối được. Sau đó tiếp nhận cụm khi đã xử lý xong.")+"</p></details>"):''}</div><div class="modal-footer">${kind==='profiles'?button(uiText("Kiểm tra kết nối"),'profile-probe','','','data-tone="info"'):''}${kind==='machines'&&record?.mode==='ssh'&&record.ssh_auth==='password'&&!demo?sshKeyButton(record.id):''}${record?button(uiText("Xóa hồ sơ"),'record-delete','trash','danger'):''}${button(uiText("Hủy"),'modal-close')}<button class="button primary" type="submit">${icon('check')}${kind==='profiles'?uiText("Kiểm tra & lưu cụm"):uiText("Lưu hồ sơ")}</button></div></form>`,'',kind==='profiles'?uiText("Tiếp nhận cụm đang chạy: chỉ đọc và kiểm tra kết nối, không cài đặt hay khởi tạo lại."):uiText("Với mật khẩu SSH, Manager tự lưu khóa VPS ở lần kết nối đầu tiên. Với key/agent, cần thêm VPS vào known_hosts trước."));
   if(record?.has_password || record?.has_ssh_password){
     markSavedPassword($('#record-form .password-control input'),'/'+kind+'/'+record.id+'/reveal-password');
   }
@@ -995,9 +1017,23 @@ function showRecord(kind,record=null,draft={}){
     hostnameField($('#record-form').elements.name,record);setupSshKeyDropzone($('#record-form'));syncSSHFields();$('#record-form').addEventListener('change',syncSSHFields);}
   // Anonymous MongoDB connections are valid.
   if(kind==='profiles'){
-    const linked=machines().filter(m=>record?.id&&m.profile_id===record.id&&m.mode==='ssh');linked.forEach(addClusterSSH);if(linked.length)$('.cluster-ssh').open=true;
-    $('[name="username"]', $('#record-form')).removeAttribute('required');
-    $('[name="replica_set"]', $('#record-form')).removeAttribute('required');
+    const f=$('#record-form');
+    const linked=machines().filter(m=>record?.id&&m.profile_id===record.id&&m.mode==='ssh');
+    linked.forEach(addClusterSSH);
+    const sum=$('.cluster-ssh > summary', f);
+    if(sum&&linked.length)sum.textContent=uiText("SSH cho các VPS trong cụm (tùy chọn)")+` (${linked.length} VPS)`;
+    f.elements.name.placeholder=uiText("Ví dụ: Production hoặc Staging");
+    f.elements.replica_set.placeholder=uiText("Để trống để tự nhận diện");
+    f.elements.seeds.rows=3;
+    f.elements.seeds.placeholder="203.0.113.10:27017\n203.0.113.11:27017";
+    const syncTls=()=>{
+      const caField=f.elements.tls_ca?.closest('.field');
+      if(caField)caField.hidden=!f.elements.tls.checked;
+    };
+    f.elements.tls.addEventListener('change',syncTls);
+    syncTls();
+    $('[name="username"]', f).removeAttribute('required');
+    $('[name="replica_set"]', f).removeAttribute('required');
   }
 }
 function syncSSHFields(){
