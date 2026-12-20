@@ -36,9 +36,155 @@ window.zmUsersPage = async function ({ container, csrfToken, auth, en = false })
 
   container.innerHTML = `<div class="loading"><span class="spinner"></span>${t('Đang tải danh sách người dùng…', 'Loading users…')}</div>`;
   let state = await req('/api/users');
-  let showCreate = false;
+  const selectedIds = new Set();
   const activeTarget = window.zmWorkspaceHelper.getTarget();
   const isAdmin = auth?.role === 'admin';
+
+  // Self-contained modal dialog so actions never jump to the top of the page (works on both MongoDB & VPS views).
+  const openUserModal = ({ title, bodyHtml, confirmLabel, confirmClass = 'primary', confirmTone = '', onConfirm }) => {
+    let dlg = document.getElementById('zm-user-dialog');
+    if (!dlg) {
+      dlg = document.createElement('dialog');
+      dlg.id = 'zm-user-dialog';
+      dlg.style.cssText = 'padding:0;border:1px solid var(--line,#dce5df);border-radius:14px;width:min(440px,calc(100vw - 28px));max-height:85dvh;box-shadow:0 20px 50px rgba(16,36,24,.22);overflow:hidden';
+      document.body.append(dlg);
+    }
+    dlg.innerHTML = `<form id="zm-udlg-form" style="display:flex;flex-direction:column;max-height:85dvh;margin:0;background:#fff">
+      <div class="modal-header" style="display:flex;align-items:center;justify-content:space-between;padding:15px 20px;border-bottom:1px solid var(--line,#e7eee9)">
+        <h2 style="margin:0;font-size:16px">${title}</h2>
+        <button type="button" class="button small" id="zm-udlg-x" aria-label="${t('Đóng', 'Close')}" style="min-width:28px;padding:4px 8px">✕</button>
+      </div>
+      <div class="modal-body" style="padding:16px 20px;overflow-y:auto;display:grid;gap:12px">
+        ${bodyHtml}
+        <p id="zm-udlg-err" role="alert" style="margin:0;color:var(--red,#b42318);font-size:12px" hidden></p>
+      </div>
+      <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--line,#e7eee9);background:#fafcfa">
+        <button type="button" class="button small" id="zm-udlg-cancel">${t('Hủy', 'Cancel')}</button>
+        <button type="submit" class="button small ${confirmClass}" ${confirmTone ? `data-tone="${confirmTone}"` : ''} id="zm-udlg-ok">${confirmLabel}</button>
+      </div>
+    </form>`;
+    const close = () => { if (dlg.open) dlg.close(); };
+    dlg.querySelector('#zm-udlg-x').onclick = close;
+    dlg.querySelector('#zm-udlg-cancel').onclick = close;
+    dlg.querySelector('#zm-udlg-form').onsubmit = async ev => {
+      ev.preventDefault();
+      const okBtn = dlg.querySelector('#zm-udlg-ok');
+      const errEl = dlg.querySelector('#zm-udlg-err');
+      errEl.hidden = true; errEl.textContent = '';
+      okBtn.disabled = true;
+      try {
+        await onConfirm(dlg);
+        close();
+      } catch (err) {
+        errEl.textContent = err?.message || String(err);
+        errEl.hidden = false;
+      } finally {
+        okBtn.disabled = false;
+      }
+    };
+    if (!dlg.open) dlg.showModal();
+    const firstInput = dlg.querySelector('input:not([type=checkbox]), select');
+    if (firstInput) setTimeout(() => firstInput.focus(), 30);
+    return dlg;
+  };
+
+  const getBulkBar = () => {
+    let bar = document.getElementById('zm-u-bulk-bar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'zm-u-bulk-bar';
+      bar.style.cssText = 'position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:90;display:none;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 14px;border-radius:999px;background:#173524;color:#f3faf5;box-shadow:0 12px 32px rgba(14,34,22,.32);border:1px solid rgba(255,255,255,.14);font-size:12.5px;max-width:calc(100vw - 24px)';
+      document.body.append(bar);
+    }
+    return bar;
+  };
+
+  const hideBulkBar = () => {
+    const bar = document.getElementById('zm-u-bulk-bar');
+    if (bar) bar.style.display = 'none';
+  };
+
+  // Auto-hide floating bar if user navigates away from Users view.
+  const detachObserver = new MutationObserver(() => {
+    if (!container.isConnected || !container.querySelector('#zm-u-pick-all')) {
+      hideBulkBar();
+      detachObserver.disconnect();
+    }
+  });
+  detachObserver.observe(document.body, { childList: true, subtree: true });
+
+  const manageableUsers = () => state.users.filter(u => u.id !== auth.user_id && (isAdmin || u.role === 'user'));
+
+  const syncBulkBar = () => {
+    const validIds = new Set(manageableUsers().map(u => u.id));
+    for (const id of [...selectedIds]) if (!validIds.has(id)) selectedIds.delete(id);
+    const count = selectedIds.size;
+    const bar = getBulkBar();
+    const pickAll = container.querySelector('#zm-u-pick-all');
+    if (pickAll) {
+      const total = validIds.size;
+      pickAll.checked = total > 0 && count === total;
+      pickAll.indeterminate = count > 0 && count < total;
+    }
+    if (!count || !container.isConnected) {
+      bar.style.display = 'none';
+      return;
+    }
+    bar.style.display = 'flex';
+    bar.innerHTML = `<span style="font-weight:600;padding:0 4px">${t('Đã chọn', 'Selected')} <strong>${count}</strong></span>
+      <button type="button" class="button small" id="zm-ub-lock" style="height:28px;min-height:28px;background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.22)">${t('Khóa', 'Lock')}</button>
+      <button type="button" class="button small" id="zm-ub-unlock" style="height:28px;min-height:28px;background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.22)">${t('Mở khóa', 'Unlock')}</button>
+      <button type="button" class="button small danger" data-tone="remove" id="zm-ub-del" style="height:28px;min-height:28px">${t('Xóa', 'Delete')} (${count})</button>
+      <button type="button" class="button small" id="zm-ub-clear" title="${t('Bỏ chọn', 'Clear')}" style="height:28px;min-height:28px;padding:0 9px;background:transparent;color:#cde4d5;border-color:transparent">✕</button>`;
+
+    const pickedUsers = () => state.users.filter(u => selectedIds.has(u.id));
+    bar.querySelector('#zm-ub-clear').onclick = () => {
+      selectedIds.clear();
+      container.querySelectorAll('.zm-u-pick').forEach(cb => { cb.checked = false; });
+      syncBulkBar();
+    };
+    bar.querySelector('#zm-ub-lock').onclick = async () => {
+      const items = pickedUsers();
+      try {
+        await Promise.all(items.map(u => req('/api/users/' + encodeURIComponent(u.id), 'PATCH', { active: false })));
+        selectedIds.clear();
+        state = await req('/api/users');
+        draw(t(`Đã khóa ${items.length} tài khoản.`, `Locked ${items.length} accounts.`));
+      } catch (err) { draw('', err.message); }
+    };
+    bar.querySelector('#zm-ub-unlock').onclick = async () => {
+      const items = pickedUsers();
+      try {
+        await Promise.all(items.map(u => req('/api/users/' + encodeURIComponent(u.id), 'PATCH', { active: true })));
+        selectedIds.clear();
+        state = await req('/api/users');
+        draw(t(`Đã mở khóa ${items.length} tài khoản.`, `Unlocked ${items.length} accounts.`));
+      } catch (err) { draw('', err.message); }
+    };
+    bar.querySelector('#zm-ub-del').onclick = () => {
+      const items = pickedUsers();
+      const previewNames = items.slice(0, 8).map(u => `<code>${esc(u.username)}</code>`).join(', ')
+        + (items.length > 8 ? ` +${items.length - 8}` : '');
+      openUserModal({
+        title: t(`Xóa ${items.length} tài khoản`, `Delete ${items.length} accounts`),
+        bodyHtml: `<p style="margin:0;font-size:13px;line-height:1.5">${t('Bạn có chắc muốn xóa vĩnh viễn các tài khoản sau?', 'Permanently delete the following accounts?')}<br>${previewNames}</p>
+          <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer"><input type="checkbox" id="zm-del-data"> ${t('Xóa luôn dữ liệu workspace của các tài khoản này', 'Also delete workspace data for these accounts')}</label>`,
+        confirmLabel: t(`Xóa ${items.length} tài khoản`, `Delete ${items.length}`),
+        confirmClass: 'danger',
+        confirmTone: 'remove',
+        onConfirm: async dlg => {
+          const delData = dlg.querySelector('#zm-del-data').checked ? 'true' : 'false';
+          for (const u of items) {
+            await req('/api/users/' + encodeURIComponent(u.id) + '?delete_data=' + delData, 'DELETE');
+            if (activeTarget === u.id) sessionStorage.removeItem(window.zmWorkspaceHelper.KEY);
+          }
+          selectedIds.clear();
+          state = await req('/api/users');
+          draw(t(`Đã xóa ${items.length} tài khoản.`, `Deleted ${items.length} accounts.`));
+        },
+      });
+    };
+  };
 
   const draw = (notice = '', error = '') => {
     const roleOpts = isAdmin
@@ -48,6 +194,7 @@ window.zmUsersPage = async function ({ container, csrfToken, auth, en = false })
     const rows = state.users.map((u, idx) => {
       const isSelf = u.id === auth.user_id;
       const canManage = isAdmin || u.role === 'user';
+      const selectable = !isSelf && canManage;
       const roleCell = isAdmin && !isSelf
         ? `<select class="zm-u-role" data-id="${esc(u.id)}" style="height:30px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;font-size:12px">
             <option value="user"${u.role === 'user' ? ' selected' : ''}>User</option>
@@ -82,15 +229,18 @@ window.zmUsersPage = async function ({ container, csrfToken, auth, en = false })
 
       const googleTag = u.google_linked ? ` · <span style="color:#186b4b">${esc(u.email)}</span>` : '';
       const meta = [u.created_by ? `${t('Tạo bởi', 'By')} ${u.created_by}` : '', u.created_at ? new Date(u.created_at).toLocaleDateString(en ? 'en-GB' : 'vi-VN') : ''].filter(Boolean).join(' · ');
-      return `<tr><td class="row-number">${idx + 1}</td><td><strong>${esc(u.username)}</strong>${isSelf ? ` <small style="color:var(--muted)">(${t('Bạn', 'You')})</small>` : ''}${(meta || googleTag) ? `<br><small style="color:var(--muted);font-size:11px">${esc(meta)}${googleTag}</small>` : ''}</td><td>${roleCell}</td><td>${statusBadge}</td><td>${actions}</td></tr>`;
+      const checkCell = selectable
+        ? `<input type="checkbox" class="zm-u-pick" value="${esc(u.id)}" ${selectedIds.has(u.id) ? 'checked' : ''} aria-label="${esc(u.username)}">`
+        : '';
+      return `<tr><td style="width:32px">${checkCell}</td><td class="row-number">${idx + 1}</td><td><strong>${esc(u.username)}</strong>${isSelf ? ` <small style="color:var(--muted)">(${t('Bạn', 'You')})</small>` : ''}${(meta || googleTag) ? `<br><small style="color:var(--muted);font-size:11px">${esc(meta)}${googleTag}</small>` : ''}</td><td>${roleCell}</td><td>${statusBadge}</td><td>${actions}</td></tr>`;
     }).join('');
 
-    container.innerHTML = `<section class="panel">
+    container.innerHTML = `<section class="panel" style="margin-bottom:70px">
       <div class="panel-head">
         <div><h2>${t('Danh sách người dùng', 'Users')} (${state.users.length})</h2><p>${t('Mỗi tài khoản có workspace cụm MongoDB và VPS riêng.', 'Each account has its own MongoDB and VPS workspace.')}</p></div>
         <div class="actions" style="align-items:center">
           ${isAdmin ? `<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink);cursor:pointer;padding:0 6px"><input type="checkbox" id="zm-allow-reg" ${state.allow_registration ? 'checked' : ''}><span>${t('Cho phép tự đăng ký', 'Self-registration')}</span></label>` : ''}
-          <button type="button" class="button primary small" data-tone="create" id="zm-toggle-create">${showCreate ? t('Đóng', 'Close') : '+ ' + t('Tạo tài khoản', 'Create user')}</button>
+          <button type="button" class="button primary small" data-tone="create" id="zm-toggle-create">+ ${t('Tạo tài khoản', 'Create user')}</button>
         </div>
       </div>
       <div style="padding:8px 22px;background:#f8fbf9;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)">
@@ -98,25 +248,53 @@ window.zmUsersPage = async function ({ container, csrfToken, auth, en = false })
         <strong>${t('Quản trị', 'Manager')}</strong>: ${t('quản lý & mở Workspace của User', 'manage & open User workspaces')} ·
         <strong>User</strong>: ${t('chỉ dùng Workspace riêng (không thấy tab này)', 'own workspace only (tab hidden)')}
       </div>
-      ${showCreate ? `<div class="panel-body" style="border-bottom:1px solid var(--line);background:#f8fbf9">
-        <form id="zm-create-user-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;align-items:end">
-          <label class="field">Username<input id="zm-new-uname" required placeholder="username" autocomplete="off"></label>
-          <label class="field">${t('Mật khẩu (≥6 ký tự)', 'Password (≥6 chars)')}<input id="zm-new-upass" type="password" required minlength="6" placeholder="••••••" autocomplete="new-password"></label>
-          <label class="field">${t('Vai trò', 'Role')}<select id="zm-new-urole">${roleOpts}</select></label>
-          <button type="submit" class="button primary" data-tone="create" style="height:39px">+ ${t('Tạo', 'Create')}</button>
-        </form>
-      </div>` : ''}
       ${notice ? `<div class="callout" style="margin:12px 16px 0">${notice}</div>` : ''}
       ${error ? `<div class="callout error" style="margin:12px 16px 0">${esc(error)}</div>` : ''}
-      <div id="zm-user-subpanel"></div>
       <div class="table-wrap"><table>
-        <thead><tr><th>#</th><th>USERNAME</th><th>${t('VAI TRÒ', 'ROLE')}</th><th>${t('TRẠNG THÁI', 'STATUS')}</th><th>${t('THAO TÁC', 'ACTIONS')}</th></tr></thead>
+        <thead><tr><th style="width:32px"><input type="checkbox" id="zm-u-pick-all" aria-label="${t('Chọn tất cả', 'Select all')}"></th><th>#</th><th>USERNAME</th><th>${t('VAI TRÒ', 'ROLE')}</th><th>${t('TRẠNG THÁI', 'STATUS')}</th><th>${t('THAO TÁC', 'ACTIONS')}</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
     </section>`;
 
-    const sub = container.querySelector('#zm-user-subpanel');
-    container.querySelector('#zm-toggle-create').onclick = () => { showCreate = !showCreate; draw(); };
+    container.querySelector('#zm-toggle-create').onclick = () => {
+      openUserModal({
+        title: t('Tạo tài khoản mới', 'Create new account'),
+        bodyHtml: `<label class="field">Username<input id="zm-new-uname" required placeholder="username" autocomplete="off"></label>
+          <label class="field">${t('Mật khẩu (≥6 ký tự)', 'Password (≥6 chars)')}<input id="zm-new-upass" type="password" required minlength="6" placeholder="••••••" autocomplete="new-password"></label>
+          <label class="field">${t('Vai trò', 'Role')}<select id="zm-new-urole">${roleOpts}</select></label>`,
+        confirmLabel: '+ ' + t('Tạo tài khoản', 'Create'),
+        confirmTone: 'create',
+        onConfirm: async dlg => {
+          const username = dlg.querySelector('#zm-new-uname').value.trim();
+          const password = dlg.querySelector('#zm-new-upass').value;
+          const role = dlg.querySelector('#zm-new-urole').value;
+          const res = await req('/api/users', 'POST', { username, password, role });
+          state = await req('/api/users');
+          draw(t('Đã tạo tài khoản ', 'Created account ') + `<strong>${esc(res.user.username)}</strong> · ${t('Mã khôi phục: ', 'Recovery code: ')}<code>${esc(res.recovery_code)}</code>`);
+        },
+      });
+    };
+
+    const pickAllEl = container.querySelector('#zm-u-pick-all');
+    if (pickAllEl) {
+      pickAllEl.onchange = () => {
+        if (pickAllEl.checked) {
+          for (const u of manageableUsers()) selectedIds.add(u.id);
+        } else {
+          selectedIds.clear();
+        }
+        container.querySelectorAll('.zm-u-pick').forEach(cb => { cb.checked = pickAllEl.checked; });
+        syncBulkBar();
+      };
+    }
+
+    container.querySelectorAll('.zm-u-pick').forEach(cb => {
+      cb.onchange = () => {
+        if (cb.checked) selectedIds.add(cb.value);
+        else selectedIds.delete(cb.value);
+        syncBulkBar();
+      };
+    });
 
     const regEl = container.querySelector('#zm-allow-reg');
     if (regEl) {
@@ -126,22 +304,6 @@ window.zmUsersPage = async function ({ container, csrfToken, auth, en = false })
           state.allow_registration = r.allow_registration;
           draw(t('Đã cập nhật cấu hình tự đăng ký.', 'Updated self-registration setting.'));
         } catch (e) { draw('', e.message); }
-      };
-    }
-
-    const createForm = container.querySelector('#zm-create-user-form');
-    if (createForm) {
-      createForm.onsubmit = async e => {
-        e.preventDefault();
-        const username = container.querySelector('#zm-new-uname').value.trim();
-        const password = container.querySelector('#zm-new-upass').value;
-        const role = container.querySelector('#zm-new-urole').value;
-        try {
-          const res = await req('/api/users', 'POST', { username, password, role });
-          state = await req('/api/users');
-          showCreate = false;
-          draw(t('Đã tạo tài khoản ', 'Created account ') + `<strong>${esc(res.user.username)}</strong> · ${t('Mã khôi phục: ', 'Recovery code: ')}<code>${esc(res.recovery_code)}</code>`);
-        } catch (err) { draw('', err.message); }
       };
     }
 
@@ -182,44 +344,42 @@ window.zmUsersPage = async function ({ container, csrfToken, auth, en = false })
 
     for (const btn of container.querySelectorAll('.zm-u-reset')) {
       btn.onclick = () => {
-        sub.innerHTML = `<form id="zm-reset-form" class="callout" style="margin:12px 16px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <span>${t('Đặt mật khẩu mới cho', 'New password for')} <strong>${esc(btn.dataset.name)}</strong>:</span>
-          <input id="zm-reset-pw" type="password" required minlength="6" placeholder="≥ 6 ${t('ký tự', 'chars')}" style="width:180px;padding:6px 10px;border:1px solid var(--line);border-radius:6px">
-          <button type="submit" class="button small primary">${t('Xác nhận', 'Confirm')}</button>
-          <button type="button" class="button small" id="zm-reset-cancel">${t('Hủy', 'Cancel')}</button>
-        </form>`;
-        sub.querySelector('#zm-reset-cancel').onclick = () => { sub.innerHTML = ''; };
-        sub.querySelector('#zm-reset-form').onsubmit = async e => {
-          e.preventDefault();
-          try {
-            const pw = sub.querySelector('#zm-reset-pw').value;
+        openUserModal({
+          title: t('Đặt lại mật khẩu', 'Reset password'),
+          bodyHtml: `<p style="margin:0;font-size:13px">${t('Đặt mật khẩu mới cho tài khoản', 'Set a new password for')} <strong>${esc(btn.dataset.name)}</strong>:</p>
+            <label class="field">${t('Mật khẩu mới (≥6 ký tự)', 'New password (≥6 chars)')}<input id="zm-reset-pw" type="password" required minlength="6" placeholder="••••••" autocomplete="new-password"></label>`,
+          confirmLabel: t('Xác nhận', 'Confirm'),
+          onConfirm: async dlg => {
+            const pw = dlg.querySelector('#zm-reset-pw').value;
             const r = await req('/api/users/' + encodeURIComponent(btn.dataset.id), 'PATCH', { password: pw });
             draw(t('Đã đặt lại mật khẩu. Mã khôi phục mới: ', 'Password reset. New recovery code: ') + `<code>${esc(r.recovery_code)}</code>`);
-          } catch (err) { draw('', err.message); }
-        };
+          },
+        });
       };
     }
 
     for (const btn of container.querySelectorAll('.zm-u-del')) {
       btn.onclick = () => {
-        sub.innerHTML = `<div class="callout error" style="margin:12px 16px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <span>${t('Xóa tài khoản', 'Delete account')} <strong>${esc(btn.dataset.name)}</strong>?</span>
-          <label style="display:flex;align-items:center;gap:5px;font-size:12px"><input type="checkbox" id="zm-del-data"> ${t('Xóa luôn dữ liệu workspace', 'Also delete workspace data')}</label>
-          <button type="button" class="button small danger" data-tone="remove" id="zm-del-ok">${t('Xóa vĩnh viễn', 'Delete')}</button>
-          <button type="button" class="button small" id="zm-del-cancel">${t('Hủy', 'Cancel')}</button>
-        </div>`;
-        sub.querySelector('#zm-del-cancel').onclick = () => { sub.innerHTML = ''; };
-        sub.querySelector('#zm-del-ok').onclick = async () => {
-          try {
-            const delData = sub.querySelector('#zm-del-data').checked ? 'true' : 'false';
+        openUserModal({
+          title: t('Xóa tài khoản', 'Delete account'),
+          bodyHtml: `<p style="margin:0;font-size:13px">${t('Bạn có chắc muốn xóa tài khoản', 'Permanently delete account')} <strong>${esc(btn.dataset.name)}</strong>?</p>
+            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer"><input type="checkbox" id="zm-del-data"> ${t('Xóa luôn dữ liệu workspace', 'Also delete workspace data')}</label>`,
+          confirmLabel: t('Xóa vĩnh viễn', 'Delete'),
+          confirmClass: 'danger',
+          confirmTone: 'remove',
+          onConfirm: async dlg => {
+            const delData = dlg.querySelector('#zm-del-data').checked ? 'true' : 'false';
             await req('/api/users/' + encodeURIComponent(btn.dataset.id) + '?delete_data=' + delData, 'DELETE');
+            selectedIds.delete(btn.dataset.id);
             if (activeTarget === btn.dataset.id) sessionStorage.removeItem(window.zmWorkspaceHelper.KEY);
             state = await req('/api/users');
             draw(t('Đã xóa tài khoản.', 'Account deleted.'));
-          } catch (err) { draw('', err.message); }
-        };
+          },
+        });
       };
     }
+
+    syncBulkBar();
   };
 
   draw();
