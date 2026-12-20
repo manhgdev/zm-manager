@@ -476,6 +476,7 @@ class Store:
         self._config_mtime = None
         self._sqlite = _SqliteBackend(self.path, self.cipher)
         self._mongo = None
+        self._mongo_error = ""
         self._active = self._sqlite
         self._backend_name = "sqlite"
         self.reload()
@@ -518,9 +519,23 @@ class Store:
             if self._mongo is not None:
                 self._mongo.close()
                 self._mongo = None
+            self._mongo_error = ""
             uri = self._decrypt_uri(cfg)
             if cfg.get("backend") == "mongodb" and uri:
-                self._mongo = _MongoBackend(uri, cfg.get("database") or "zm_manager", self.cipher, local_key_bytes=self.key_bytes, workspace_id=self.workspace_id)
+                candidate = _MongoBackend(uri, cfg.get("database") or "zm_manager", self.cipher, local_key_bytes=self.key_bytes, workspace_id=self.workspace_id)
+                try:
+                    candidate.client.admin.command("ping")
+                except Exception as exc:
+                    candidate.close()
+                    self._mongo_error = str(exc)
+                    _log.warning(
+                        "MongoDB storage backend unavailable (%s); falling back to local SQLite so Manager can still start.",
+                        exc,
+                    )
+                    self._active = self._sqlite
+                    self._backend_name = "sqlite"
+                    return
+                self._mongo = candidate
                 self._active = self._mongo
                 self._backend_name = "mongodb"
             else:
@@ -538,6 +553,7 @@ class Store:
             "uri_masked": mask_uri(uri),
             "sqlite_count": self._sqlite.count_all(),
             "mongo_count": None,
+            "mongo_error": self._mongo_error,
         }
         if self._mongo is not None:
             try:

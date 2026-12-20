@@ -198,7 +198,15 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
                 return denied("Origin không hợp lệ.")
             if not oauth_browser_get and request.headers.get("x-mongodb-manager") != "1":
                 return denied("Thiếu header ứng dụng.")
-            request.state.session = auth.session(request) if auth.enabled else None
+            try:
+                auth_enabled = auth.enabled
+                request.state.session = auth.session(request) if auth_enabled else None
+            except Exception as exc:
+                _log.exception("Storage/Auth backend error on %s", request.url.path)
+                msg = str(exc)
+                if "Authentication failed" in msg or "AuthenticationFailed" in msg:
+                    return denied("Xác thực MongoDB lưu trữ thất bại (sai mật khẩu/URI). Chạy: .venv/bin/python -m web.manage set-mongo-password", 502)
+                return denied(f"Lỗi kết nối cơ sở dữ liệu lưu trữ: {type(exc).__name__}", 502)
             public = oauth_browser_get or request.url.path in {
                 '/api/auth/status',
                 '/api/auth/login',
@@ -209,11 +217,11 @@ def register_auth(app, stylesheet_url="/static/styles.css"):
                 '/api/auth/google/desktop-start',
                 '/api/auth/google/desktop-poll',
             }
-            first_setup = not auth.enabled and request.url.path == '/api/auth/setup' and request.method == 'POST'
-            if not auth.enabled and not public and not first_setup:
+            first_setup = not auth_enabled and request.url.path == '/api/auth/setup' and request.method == 'POST'
+            if not auth_enabled and not public and not first_setup:
                 return denied('Cần tạo tài khoản quản trị đầu tiên.', 401)
             tokens = None
-            if auth.enabled and not public and request.url.path != '/api/auth/setup':
+            if auth_enabled and not public and request.url.path != '/api/auth/setup':
                 session = request.state.session
                 if session is None:
                     return denied('Cần đăng nhập để tiếp tục.', 401)

@@ -82,7 +82,7 @@ pm2 logs mongodb-manager
 
 Sau khi cập nhật backend, chờ tác vụ đang chạy hoàn tất rồi dùng `pm2 restart mongodb-manager`. Để triển khai bằng systemd hoặc mở qua tên miền HTTPS, xem [hướng dẫn triển khai](README_WEB.md) và [cấu hình mẫu](deploy/).
 
-Bấm avatar để sửa tài khoản web. Nếu mất mật khẩu, chọn **Quên mật khẩu?** và nhập mã khôi phục. Popup cũng có hướng dẫn đặt lại từ terminal trên máy quản trị khi mất mã.
+Bấm avatar để sửa tài khoản web. Nếu mất mật khẩu, chọn **Quên mật khẩu?** và nhập mã khôi phục. Popup cũng có hướng dẫn đặt lại từ terminal trên máy quản trị khi mất mã. Sau khi đổi mật khẩu cụm MongoDB đang dùng làm bộ nhớ lưu trữ của Manager, chạy `.venv/bin/python -m web.manage set-mongo-password` để cập nhật lại URI đã mã hóa trong `storage_config.json`.
 
 </details>
 

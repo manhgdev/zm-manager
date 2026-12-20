@@ -21,6 +21,7 @@ def main():
     admin.add_argument('--replace', action='store_true', help='Đặt lại tài khoản và vô hiệu hóa các phiên cũ sau khi restart')
     domain = sub.add_parser('configure-domain')
     domain.add_argument('--url', required=True, help='https://mongo.example.com; dùng local để trở về localhost')
+    sub.add_parser('set-mongo-password', help='Cập nhật mật khẩu MongoDB mới vào storage_config.json sau khi đổi mật khẩu DB')
     args = parser.parse_args()
     directory = Path(args.data_dir).expanduser().resolve()
     if args.command == 'init-admin':
@@ -71,6 +72,27 @@ def main():
             private_json(path, {'username': args.username, 'password_hash': password_hash(password)})
             Auth(store)
         print('Đã tạo tài khoản quản trị. Khởi động lại ứng dụng để áp dụng.')
+    elif args.command == 'set-mongo-password':
+        from urllib.parse import quote, urlsplit, urlunsplit
+        from shared.manager_core.store import test_mongo_storage
+
+        store = Store(directory, app_name='mongo')
+        cfg = store._effective_cfg(store._read_config())
+        old_uri = store._decrypt_uri(cfg)
+        if not old_uri:
+            parser.error('Chưa cấu hình MongoDB trong storage_config.json.')
+        parts = urlsplit(old_uri)
+        user = parts.username or ''
+        new_pw = getpass.getpass(f'Mật khẩu MongoDB mới cho user "{user}": ')
+        if not new_pw:
+            parser.error('Mật khẩu không được để trống.')
+        hostpart = parts.netloc.rsplit('@', 1)[-1]
+        new_netloc = f"{quote(user, safe='')}:{quote(new_pw, safe='')}@{hostpart}"
+        new_uri = urlunsplit((parts.scheme, new_netloc, parts.path, parts.query, parts.fragment))
+        db_name = cfg.get('database') or 'zm_manager'
+        test_mongo_storage(new_uri, db_name)
+        store.save_storage_config('mongodb', new_uri, db_name, scope='both')
+        print(f'Đã xác thực và lưu mật khẩu MongoDB mới cho database "{db_name}". Khởi động lại Manager để áp dụng.')
     else:
         origin = '' if args.url == 'local' else public_origin(args.url)
         if origin and not (directory / 'admin.json').exists():

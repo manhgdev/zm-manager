@@ -32,7 +32,9 @@ async function api(path, data){
     const hdrs = {'Content-Type':'application/json','X-MongoDB-Manager':'1','X-CSRF-Token':csrf};
     if (appKind) hdrs['X-ZM-App'] = appKind;
     const response = await fetch('/api'+path,{method:data?'POST':'GET',headers:hdrs,body:data?JSON.stringify(data):undefined,signal:ctrl.signal});
-    const result = await response.json();
+    const text = await response.text();
+    let result = {};
+    try{result = text ? JSON.parse(text) : {};}catch{result = {detail: text.slice(0, 200) || ('HTTP ' + response.status)};}
     if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail:'HTTP '+response.status);
     return result;
   }catch(err){
