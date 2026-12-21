@@ -373,6 +373,7 @@ Nếu một thao tác đang giữ đúng VPS hoặc tài nguyên cụm mà thao 
 - **Đóng gói.** Chạy `bash package-web.sh` để tạo `dist/mongodb-manager-web.tar.gz`. Các bước cấu hình domain, HTTPS và service có trong [hướng dẫn triển khai](README_WEB.md).
 - **Kiểm thử.** Sau khi tạo môi trường Python, chạy `.venv/bin/python -m pytest -q`. Xem [nhật ký kiểm chứng](WEB_VALIDATION.md) để biết phạm vi đã thử trên máy thật hoặc VM.
 - **Dùng terminal.** Bộ script Bash bắt đầu tại [menu.sh](menu.sh). Luồng ghép node bằng dòng lệnh được mô tả trong [hướng dẫn join replica set](README_JOIN_REPLICA.md).
+- **Hiệu năng & chạy song song.** Job Deploy & Web Apps chỉ khóa đúng app (hoặc container database) của nó nên nhiều app trên cùng VPS chạy song song; job hệ thống (cài gói, firewall, hostname, Docker, Git) vẫn khóa cả VPS. Lịch sử tác vụ lọc ngay trên MongoDB thay vì tải toàn bộ job. Trang Cài đặt cache số bản ghi MongoDB 60 giây và hiện ngay trước khi VPS trả lời SSH. Đặt `ZM_HTTP_THREADS` (mặc định 200) cho số luồng xử lý request và `ZM_JOB_WORKERS` (mặc định 32) cho số job chạy đồng thời.
 
 Trong bảng theo dõi Ubuntu, dòng **SSH** hiển thị lần thử kết nối gần nhất khi VPS tạm ngắt. Khi kết nối lại, bảng cập nhật chặng và tiến độ, còn nhật ký giữ thời điểm ngắt để đối chiếu.
 

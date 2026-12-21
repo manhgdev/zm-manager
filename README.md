@@ -42,6 +42,17 @@ Passwords require at least 6 characters and common weak passwords are rejected, 
 
 With automatic sync enabled, switching storage copies only newer or missing records (comparing `_updated_at` so stale local data never overwrites newer cloud records). If copying fails, Manager keeps the current backend active. Separate SQLite installations do not sync continuously. When sharing a MongoDB backend across multiple hosts, Manager syncs its Fernet key automatically by default, or you can set a shared `ZM_ENCRYPTION_KEY` environment variable to keep the key off the database. If the configured MongoDB storage backend fails to connect or authenticate on startup, Manager logs a warning and falls back to local SQLite so the web UI stays reachable for updating the MongoDB URI/password. While MongoDB storage is active, Manager automatically mirrors all writes (and pulls key records such as users, OAuth, profiles, and machines in the background on startup) into local SQLite so local fallback stays up to date. Update both Web and Desktop before using a shared MongoDB database.
 
+## Deploy & Web Apps cache
+
+Reopening **Deploy & Web Apps** or switching its tabs paints the last app list from the browser cache immediately, then refreshes live status over SSH in the background. The page re-renders only when the data changed, and it skips the update while a popup is open or an input has focus. VPS scan results are cached for 60 seconds, and a scan already in progress is reused instead of starting another one. **Refresh** clears both caches and loads fresh data.
+
+## Performance & concurrency
+
+- Deploy & Web Apps jobs lock only their own app (or database container) and hold a shared read lock on the VPS, so jobs for different apps on the same VPS run in parallel. System-wide jobs (packages, firewall, hostname, Docker, Git) still lock the whole VPS.
+- Job history and "active install/upgrade" checks query MongoDB server-side (filtered by machine, newest first, limited, indexed on first use) instead of downloading every job.
+- Settings caches the MongoDB record count for 60 seconds and paints before the selected VPS answers over SSH. Switching menus shows a loading state immediately.
+- Sync HTTP endpoints get up to `ZM_HTTP_THREADS` threads (default 200) so slow SSH calls no longer starve the UI, and background jobs run on `ZM_JOB_WORKERS` workers (default 32).
+
 ## Key Features
 
 ### ZM VPS Manager

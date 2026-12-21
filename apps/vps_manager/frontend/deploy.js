@@ -473,18 +473,43 @@ function deployBadgeMeta(state) {
 }
 
 const deployTabs = new Map();
+const deployDiscoverInflight = new Map();
+const DEPLOY_DISCOVER_FRESH_MS = 60000;
 
-async function deployPage(view, path, rev) {
+function deployCachedApps(path) {
+  const key = path + '/apps';
+  if (vpsGetCache.has(key)) return vpsGetCache.get(key);
+  const entry = window.zmUiCache?.getEntry('vps:' + key);
+  if (!entry?.data) return null;
+  vpsGetCache.set(key, entry.data);
+  return entry.data;
+}
+
+function fetchDeployDiscover(path, force = false) {
+  if (!force && deployDiscoverInflight.has(path)) return deployDiscoverInflight.get(path);
+  const req = api(path + '/deploy/discover').then(res => {
+    window.zmUiCache?.set('vps:' + path + '/deploy/discover', res);
+    return res;
+  }).finally(() => {
+    if (deployDiscoverInflight.get(path) === req) deployDiscoverInflight.delete(path);
+  });
+  deployDiscoverInflight.set(path, req);
+  return req;
+}
+
+async function deployPage(view, path, rev, freshApps = null) {
   const hostId = $('#hosts').value;
   const activeTab = deployTabs.get(hostId) || sessionStorage.getItem('vps-deploy-tab:' + hostId) || 'apps';
-  if (!vpsGetCache.has(path + '/apps')) {
+  // Stale-while-revalidate: paint cached apps instantly, refresh live status in the background.
+  const cachedApps = freshApps || deployCachedApps(path);
+  if (!cachedApps) {
     view.innerHTML = `<div class="loading"><span class="spinner"></span> ${escapeHTML(vt('Đang tải danh sách ứng dụng…', 'Loading deployed apps…'))}</div>`;
   }
   let data = {apps: [], status_error: ''};
   let dbData = {databases: [], docker_ready: false, error: ''};
   try {
     const [appsRes, dbRes] = await Promise.all([
-      api(path + '/apps?refresh=true'),
+      cachedApps ? Promise.resolve(cachedApps) : api(path + '/apps?refresh=true'),
       api(path + '/databases').catch(() => ({databases: [], docker_ready: false, error: ''})),
     ]);
     data = appsRes;
@@ -495,6 +520,17 @@ async function deployPage(view, path, rev) {
     return;
   }
   if (rev !== revision) return;
+  if (cachedApps && !freshApps) {
+    api(path + '/apps?refresh=true').then(res => {
+      if (rev !== revision || !view.isConnected || $('dialog')?.open) return;
+      const focused = document.activeElement;
+      if (focused && view.contains(focused) && focused.matches('input, textarea, select')) return;
+      if (JSON.stringify(res) === JSON.stringify(cachedApps)) return;
+      const scroller = view.closest('main') || document.scrollingElement;
+      const top = scroller?.scrollTop || 0;
+      deployPage(view, path, rev, res).then(() => { if (scroller) scroller.scrollTop = top; });
+    }).catch(() => {});
+  }
 
   const apps = data.apps || [];
   const databases = dbData.databases || [];
@@ -543,6 +579,7 @@ async function deployPage(view, path, rev) {
   refreshBtn.innerHTML = VPS_REFRESH_SVG + ' ' + escapeHTML(vt('Làm mới', 'Refresh'));
   refreshBtn.onclick = () => {
     vpsGetCache.clear();
+    deployDiscoverInflight.delete(path);
     window.zmUiCache?.del('vps:' + path + '/apps');
     window.zmUiCache?.del('vps:' + path + '/deploy/discover');
     render();
@@ -1082,7 +1119,7 @@ async function deployPage(view, path, rev) {
       discoverPanel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
     }
     try {
-      const res = await api(path + '/deploy/discover');
+      const res = await fetchDeployDiscover(path, !silent);
       if (rev !== revision) return;
       if (Array.isArray(res.used_ports)) liveUsedPorts = res.used_ports;
       const found = res.discovered || [];
@@ -1102,7 +1139,14 @@ async function deployPage(view, path, rev) {
   }
 
   scanBtn.onclick = () => scanManualApps({silent: false});
-  scanManualApps({silent: true});
+  const cachedDiscover = window.zmUiCache?.getEntry('vps:' + path + '/deploy/discover');
+  if (cachedDiscover?.data) {
+    if (Array.isArray(cachedDiscover.data.used_ports)) liveUsedPorts = cachedDiscover.data.used_ports;
+    renderDiscovered(cachedDiscover.data.discovered || []);
+  }
+  if (!cachedDiscover || Date.now() - cachedDiscover.ts > DEPLOY_DISCOVER_FRESH_MS || deployDiscoverInflight.has(path)) {
+    scanManualApps({silent: true});
+  }
 
   function openControlModal(app, op) {
     modal(

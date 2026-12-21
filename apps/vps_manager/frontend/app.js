@@ -622,6 +622,8 @@ async function render(){
   $('#title').textContent=$('#crumb').textContent=vpsEnglish?(englishLabels[titles[section]]||titles[section]):titles[section];
   document.title=$('#title').textContent+' — ZM VPS Manager';
   for(const link of document.querySelectorAll('nav a')){const active=link.hash==='#'+section;link.setAttribute('aria-current',active?'page':'false');link.classList.toggle('active',active);}
+  if(view.closest('main').dataset.prevSection!==section&&section!=='terminal'){view.innerHTML='<section class="panel"><div class="panel-body">'+vt('Đang tải…','Loading…')+'</div></section>';}
+  view.closest('main').dataset.prevSection=section;
   if(section==='settings'){await settingsPageVps(view,rev);return;}
   if(section==='integrations'){await window.zmIntegrationsPage({container:view,csrfToken:csrf,auth:currentAuth,en:vpsEnglish});return;}
   if(section==='users'){await window.zmUsersPage({container:view,csrfToken:csrf,auth:currentAuth,en:vpsEnglish});return;}
@@ -1616,11 +1618,11 @@ async function settingsPageVps(view,rev){
   let info={backend:'sqlite',database:'zm_manager',sqlite_count:0,mongo_count:null,uri_masked:''};
   let hostInfo=null;
   const hasHost=Boolean($('#hosts')?.value);
+  view.innerHTML='<section class="panel"><div class="panel-body">'+vt('Đang tải…','Loading…')+'</div></section>';
+  const hostReq=hasHost?api(endpoint()).catch(()=>null):Promise.resolve(null);
   try{if(!previewMode)info=await api('storage/config');}catch{}
-  if(hasHost){
-    try{hostInfo=await api(endpoint());}catch{}
-  }
   if(rev!==revision)return;
+  const paint=()=>{
   const ico=d=>'<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+d+'</svg>';
   const usersBtn=currentAuth?.can_manage_users?'<button type="button" class="button small" data-tone="info" id="vps-manage-users">'+ico('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>')+' '+vt('Quản lý người dùng →','Manage users →')+'</button>':'';
   const hostName=hostInfo?.host||$('#hosts')?.selectedOptions?.[0]?.textContent||'';
@@ -1642,4 +1644,7 @@ async function settingsPageVps(view,rev){
   $('#vps-open-storage').onclick=()=>window.zmStorageModal({csrfToken:csrf,en:vpsEnglish,openModal:modal,closeModal:()=>$('dialog').close(),onSwitched:()=>location.reload()}).catch(err=>modal('Storage',escapeHTML(err.message),async()=>{}));
   $('#vps-edit-admin').onclick=()=>managerLogin(true);
   if($('#vps-manage-users'))$('#vps-manage-users').onclick=()=>{location.hash='users';};
+  };
+  paint();
+  if(hasHost)hostReq.then(h=>{if(h&&rev===revision){hostInfo=h;paint();}});
 }

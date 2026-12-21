@@ -103,6 +103,21 @@ class _SqliteBackend:
             rows = db.execute("SELECT value FROM records WHERE kind=? ORDER BY rowid", (kind,)).fetchall()
         return [json.loads(self.cipher.decrypt(row[0].encode())) for row in rows]
 
+    def query(self, kind, match=None, limit=None, newest_first=False, predicate=None):
+        rows = self.all(kind)
+        if newest_first:
+            rows.reverse()
+        out = []
+        for row in rows:
+            if match and any(row.get(k) != v for k, v in match.items()):
+                continue
+            if predicate and not predicate(row):
+                continue
+            out.append(row)
+            if limit and len(out) >= limit:
+                break
+        return out
+
     def save_many(self, records):
         saved = []
         now_ts = time.time()
@@ -168,6 +183,7 @@ class _MongoBackend:
         self._cache_lock = threading.RLock()
         self._all_cache = {}
         self._item_cache = {}
+        self._indexed = set()
 
     def _ensure_cipher(self):
         if self._cipher_synced:
@@ -284,6 +300,32 @@ class _MongoBackend:
                     self._item_cache[(kind, item["id"])] = (time.monotonic() + 8.0, item)
         return [dict(item) for item in docs]
 
+    def query(self, kind, match=None, limit=None, newest_first=False, predicate=None):
+        """Server-side filtered read so hot paths never download a whole collection (e.g. thousands of jobs)."""
+        col = self._col(kind)
+        if match and kind not in self._indexed:
+            self._indexed.add(kind)
+            try:
+                col.create_index([(k, 1) for k in match] + [("created_at", -1)], background=True)
+            except Exception as exc:
+                _log.debug("Index creation skipped for %s: %s", kind, exc)
+        cursor = col.find(self._ws_filter(dict(match or {})))
+        if newest_first:
+            cursor = cursor.sort([("created_at", -1), ("_id", -1)])
+        if limit and not predicate:
+            cursor = cursor.limit(int(limit))
+        else:
+            cursor = cursor.batch_size(max(int(limit or 100), 50))
+        out = []
+        for doc in cursor:
+            item = self._decode_doc(doc)
+            if predicate and not predicate(item):
+                continue
+            out.append(item)
+            if limit and len(out) >= limit:
+                break
+        return out
+
     def save_many(self, records):
         from pymongo import ReplaceOne
 
@@ -374,6 +416,9 @@ class _DualBackend:
 
     def all(self, kind):
         return self.mongo.all(kind)
+
+    def query(self, kind, match=None, limit=None, newest_first=False, predicate=None):
+        return self.mongo.query(kind, match, limit, newest_first, predicate)
 
     def save_many(self, records):
         saved = self.mongo.save_many(records)
@@ -636,10 +681,16 @@ class Store:
             "mongo_error": self._mongo_error,
         }
         if self._mongo is not None:
-            try:
-                info["mongo_count"] = self._mongo.count_all()
-            except Exception:
-                info["mongo_count"] = None
+            # count_all scans every remote collection; reuse the result briefly so Settings opens instantly.
+            cached = getattr(self, "_mongo_count_cache", None)
+            if cached and cached[0] is self._mongo and cached[1] > time.monotonic():
+                info["mongo_count"] = cached[2]
+            else:
+                try:
+                    info["mongo_count"] = self._mongo.count_all()
+                    self._mongo_count_cache = (self._mongo, time.monotonic() + 60, info["mongo_count"])
+                except Exception:
+                    info["mongo_count"] = None
         return info
 
     def save_storage_config(self, backend: str, uri: str = "", database: str = "zm_manager", scope: str = "both"):
@@ -691,6 +742,10 @@ class Store:
     def all(self, kind):
         self._ensure_fresh()
         return self._active.all(kind)
+
+    def query(self, kind, match=None, limit=None, newest_first=False, predicate=None):
+        self._ensure_fresh()
+        return self._active.query(kind, match, limit, newest_first, predicate)
 
     def save_many(self, records):
         self._ensure_fresh()

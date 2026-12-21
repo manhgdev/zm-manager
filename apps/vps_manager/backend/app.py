@@ -693,7 +693,7 @@ def register(app):
                                        checked=time.time(),data=data),ident)
                 except (RuntimeError,OSError) as exc:
                     raise HTTPException(422,str(exc)) from None
-            active_install=any(j.get("machine_id")==ident and j.get("action")=="vps_install" and j["status"] in {"running","queued"} for j in store.all("jobs"))
+            active_install=any(j["status"] in {"running","queued"} for j in store.query("jobs", {"machine_id": ident, "action": "vps_install"}, limit=20, newest_first=True))
             return dict(cached["data"], ssh_host=machine.get("host", ""), ssh_port=machine.get("port", 22),
                         ssh_user=machine.get("user", ""), mode=machine.get("mode", "ssh"),
                         active_install=active_install, checked_at=cached["checked"],
@@ -1134,11 +1134,10 @@ def register(app):
 
     @app.get("/api/vps/machines/{ident}/jobs")
     def jobs(ident: str):
-        return [
-            j
-            for j in reversed(app.state.store.all("jobs"))
-            if j.get("machine_id") == ident and str(j.get("action", "")).startswith("vps_")
-        ][:50]
+        return app.state.store.query(
+            "jobs", {"machine_id": ident}, limit=50, newest_first=True,
+            predicate=lambda j: str(j.get("action", "")).startswith("vps_"),
+        )
 
     def _saved_cloudflare_token():
         try:
@@ -1702,7 +1701,14 @@ def register(app):
     def queue_job(ident,action,body,machine,actor=None):
         key = uuid4().hex
         try:
-            app.state.slots.reserve(key, set(), machine_keys(machine), job_id=key)
+            bd = body if isinstance(body, dict) else body.model_dump()
+            sub = bd.get("app_id") if action in {"deploy-run", "deploy-control", "deploy-remove"} else \
+                  bd.get("container_name") if action == "db-control" else None
+            if sub:
+                # Per-app jobs run in parallel with each other; system-wide jobs (packages, firewall...) still exclude them.
+                app.state.slots.reserve(key, machine_keys(machine), {("app", ident, str(sub))}, job_id=key)
+            else:
+                app.state.slots.reserve(key, set(), machine_keys(machine), job_id=key)
         except Busy as exc:
             raise HTTPException(
                 409,
@@ -2333,7 +2339,9 @@ def create_app(data_dir=None):
     @asynccontextmanager
     async def lifespan(app):
         ws_stores = init_app_state(app, data_dir, app_name="vps")
-        with ThreadPoolExecutor(max_workers=16) as app_pool:
+        import anyio.to_thread
+        anyio.to_thread.current_default_thread_limiter().total_tokens = int(os.getenv("ZM_HTTP_THREADS", "200"))
+        with ThreadPoolExecutor(max_workers=int(os.getenv("ZM_JOB_WORKERS", "32"))) as app_pool:
             app.state.pool = app_pool
             app.state.stop = threading.Event()
             for ws_id, ws_store in ws_stores:

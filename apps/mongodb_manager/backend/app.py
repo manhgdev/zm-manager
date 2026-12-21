@@ -96,7 +96,11 @@ def create_app(data_dir=None):
         ws_stores = init_app_state(app, data_dir, app_name="mongo")
         if scheduler_enabled(app.state.system_store):
             rename_generated_machines(app.state.system_store)
-        app.state.pool = ThreadPoolExecutor(max_workers=8)
+        # Sync endpoints (SSH, Mongo store) share AnyIO's default 40-thread pool; a few slow SSH calls
+        # starved it and froze the whole UI including static files. Jobs also shared only 8 workers.
+        import anyio.to_thread
+        anyio.to_thread.current_default_thread_limiter().total_tokens = int(os.getenv("ZM_HTTP_THREADS", "200"))
+        app.state.pool = ThreadPoolExecutor(max_workers=int(os.getenv("ZM_JOB_WORKERS", "32")))
         app.state.stop = threading.Event()
         for ws_id, ws_store in ws_stores:
             for job in ws_store.all("jobs"):
@@ -229,7 +233,7 @@ def create_app(data_dir=None):
     def state():
         store = app.state.store
         return {"profiles": [public_profile(v) for v in store.all("profiles")], "machines": [public_machine(v) for v in store.all("machines")],
-                "jobs": [j for j in reversed(store.all("jobs")) if not str(j.get("action", "")).startswith("vps_")][0:100], "backup_schedules": store.all(SCHEDULES),
+                "jobs": store.query("jobs", limit=100, newest_first=True, predicate=lambda j: not str(j.get("action", "")).startswith("vps_")), "backup_schedules": store.all(SCHEDULES),
                 "local_only": not bool(app.state.auth.origin)}
 
     @app.put("/api/profiles/{record_id}/backup-schedule")
@@ -1252,9 +1256,10 @@ def create_app(data_dir=None):
         kinds = {"ubuntu_upgrade": {"ubuntu_upgrade"}, "mongo_upgrade": {"mongo_upgrade", "arbiter_upgrade", "install"}}
         if action not in kinds:
             raise ValueError("Tác vụ nâng cấp không hợp lệ.")
-        jobs = app.state.store.all("jobs")
-        return next((job for job in reversed(jobs) if job.get("machine_id") == machine_id
-                     and (job["action"] in kinds[action] or job.get("resource") == "packages") and job["status"] in {"queued", "running"}), None)
+        found = app.state.store.query("jobs", {"machine_id": machine_id}, limit=1, newest_first=True,
+                                      predicate=lambda job: (job["action"] in kinds[action] or job.get("resource") == "packages")
+                                      and job["status"] in {"queued", "running"})
+        return found[0] if found else None
 
     @app.get("/api/jobs/{job_id}")
     def job_status(job_id: str):
