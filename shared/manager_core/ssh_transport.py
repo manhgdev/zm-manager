@@ -175,18 +175,20 @@ def register_key_store(store) -> None:
 
 
 def _iter_key_stores(store=None):
-    seen = set()
+    # Strictly scope key lookups to the caller's or active request's workspace store.
+    # Never fall back to global _KEY_STORES across other workspaces when a store/request context exists.
     if store is not None:
-        seen.add(id(store))
         yield store
+        return
     try:
         from shared.manager_core.workspaces import _ACTIVE_STORE
         active = _ACTIVE_STORE.get()
-        if active is not None and id(active) not in seen:
-            seen.add(id(active))
+        if active is not None:
             yield active
+            return
     except Exception:
         pass
+    seen = set()
     for ref in reversed(_KEY_STORES):
         s = ref()
         if s is not None and id(s) not in seen:

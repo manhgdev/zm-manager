@@ -657,3 +657,72 @@ def test_google_oauth_desktop_nonce_requires_server_start_and_poll_secret(direct
         assert redir.status_code == 302
         reused = api.get(f'/api/auth/google/login?desktop_nonce={nonce}', follow_redirects=False)
         assert reused.status_code == 400
+
+
+def test_round2_sftp_local_oci_profile_ssrf_and_cross_workspace_ssh_key(directory):
+    from gateway.app import create_app as create_gateway_app
+    from shared.manager_core.ssh_transport import identity_file, save_ssh_key_to_store
+    from apps.vps_manager.backend import sftp_service
+
+    with TestClient(
+        create_gateway_app(directory),
+        base_url='http://127.0.0.1',
+        headers={'X-MongoDB-Manager': '1'},
+    ) as admin_api, TestClient(
+        create_gateway_app(directory),
+        base_url='http://127.0.0.1',
+        headers={'X-MongoDB-Manager': '1'},
+    ) as user_api:
+        login(admin_api)
+        assert admin_api.post('/api/auth/settings', json={'allow_registration': True}).status_code == 200
+        reg = user_api.post('/api/auth/register', json={'username': 'lowpriv', 'password': 'Valid-User-Pass-2026!'})
+        assert reg.status_code == 200
+        user_api.headers['X-CSRF-Token'] = reg.json()['csrf']
+
+        # 1. Non-admin is blocked from SFTP __local__ (host file read/write/delete/transfer)
+        assert user_api.get('/api/vps/machines/__local__/sftp/list?path=/').status_code == 403
+        assert user_api.get('/api/vps/machines/__local__/sftp/file?path=/etc/hosts').status_code == 403
+        assert user_api.put('/api/vps/machines/__local__/sftp/file', json={'path': '/tmp/x', 'content': 'pwn'}).status_code == 403
+        assert user_api.post('/api/vps/machines/__local__/sftp/delete', json={'paths': ['/tmp/x']}).status_code == 403
+        assert user_api.post('/api/vps/sftp/transfer', json={'source_machine': '__local__', 'target_machine': '__local__', 'paths': ['/etc/hosts'], 'target_dir': '/tmp'}).status_code == 403
+        # Admin CAN still use SFTP __local__
+        assert admin_api.get(f'/api/vps/machines/__local__/sftp/list?path={directory}').status_code == 200
+
+        # 2. Cross-workspace db://ssh-keys/<id> isolation
+        admin_store = admin_api.app.state.workspaces.get_store('default')
+        user_ws = reg.json()['workspace_id']
+        user_store = admin_api.app.state.workspaces.get_store(user_ws)
+        saved_key = save_ssh_key_to_store(admin_store, 'admin_id_ed25519', '-----BEGIN OPENSSH PRIVATE KEY-----\nADMINKEY\n-----END OPENSSH PRIVATE KEY-----')
+        # Admin store resolves its own key
+        with identity_file({'identity': saved_key['path']}, store=admin_store) as key_path:
+            assert key_path and 'ADMINKEY' in open(key_path).read()
+        # User store MUST NOT resolve Admin's key via global _KEY_STORES
+        with pytest.raises(RuntimeError):
+            with identity_file({'identity': saved_key['path']}, store=user_store):
+                pass
+
+        # 3. Non-admin blocked from OCI instance_principal
+        assert user_api.post('/api/vps/oci/accounts', json={'name': 'HostOCI', 'auth': 'instance_principal', 'region': 'ap-singapore-1'}).status_code == 403
+
+        # 4. Non-admin blocked from MongoDB Profile internal seeds (SSRF) and local tls_ca
+        assert user_api.post('/api/profiles', json={'name': 'LocalDB', 'seeds': ['127.0.0.1:27017']}).status_code == 403
+        assert user_api.post('/api/profiles/probe', json={'name': 'MetaDB', 'seeds': ['169.254.169.254:27017']}).status_code == 403
+        assert user_api.post('/api/profiles', json={'name': 'TlsProbe', 'seeds': ['mongo.example.com:27017'], 'tls': True, 'tls_ca': '/etc/passwd'}).status_code == 403
+        # Admin CAN still save local MongoDB profiles
+        assert admin_api.post('/api/profiles', json={'name': 'AdminLocalDB', 'seeds': ['127.0.0.1:27017']}).status_code == 200
+
+        # 5. SFTP _open_ssh_client disables look_for_keys & allow_agent when using db://ssh-keys/
+        captured = {}
+        orig_connect = sftp_service.paramiko.SSHClient.connect
+        try:
+            def fake_connect(self, **kwargs):
+                captured.update(kwargs)
+            sftp_service.paramiko.SSHClient.connect = fake_connect
+            sftp_service._open_ssh_client(
+                {'host': 'vps.example.com', 'port': 22, 'user': 'ubuntu', 'ssh_auth': 'key', 'identity': saved_key['path']},
+                store=admin_store,
+            )
+        finally:
+            sftp_service.paramiko.SSHClient.connect = orig_connect
+        assert captured.get('look_for_keys') is False
+        assert captured.get('allow_agent') is False

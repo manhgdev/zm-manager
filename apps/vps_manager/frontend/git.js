@@ -1,5 +1,5 @@
 async function gitPage(view, path, rev) {
-  view.textContent = vt('Đang đọc Git và SSH key…', 'Reading Git and SSH keys…');
+  if (view.dataset.sameView !== '1') view.textContent = vt('Đang đọc Git và SSH key…', 'Reading Git and SSH keys…');
   const state = await api(path+'/git/status');
   if (rev !== revision) return;
   const e = escapeHTML;

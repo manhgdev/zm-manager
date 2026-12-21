@@ -578,7 +578,34 @@ async function goVpsBack(){
 }
 function viewSectionFromDom(){return $('#view')?.closest('main')?.dataset.section||'overview';}
 if($('#page-back'))$('#page-back').onclick=()=>{goVpsBack();};
+function vpsScroller(){
+  for(let el=$('#view')?.parentElement;el&&el!==document.body;el=el.parentElement){
+    const oy=getComputedStyle(el).overflowY;
+    if((oy==='auto'||oy==='scroll')&&el.scrollHeight>el.clientHeight)return el;
+  }
+  return document.scrollingElement||document.documentElement;
+}
+// Re-rendering the same page (job finished, Refresh, #jobs polling) keeps the scroll position and
+// lets pages skip their full-page spinner via view.dataset.sameView.
+let _vpsRenderKey='',_vpsRenderToken=0;
 async function render(){
+  const view=$('#view'),key=(location.hash||'')+'|'+($('#hosts')?.value||''),token=++_vpsRenderToken;
+  const same=Boolean(view)&&key===_vpsRenderKey&&view.childElementCount>0;
+  _vpsRenderKey=key;
+  const scroller=vpsScroller(),top=same?scroller.scrollTop:0;
+  if(view){
+    view.dataset.sameView=same?'1':'';
+    view.style.minHeight=same&&top>0?view.offsetHeight+'px':'';
+  }
+  try{return await renderSection();}
+  finally{
+    if(token===_vpsRenderToken&&view){
+      view.dataset.sameView='';
+      requestAnimationFrame(()=>{if(same&&top>0)scroller.scrollTop=top;view.style.minHeight='';});
+    }
+  }
+}
+async function renderSection(){
   stopOverview();
   const rev=++revision,view=$('#view'),hashBase=location.hash.slice(1).split('?')[0],savedTab=localStorage.getItem('vps-active-tab');
   const section=Object.hasOwn(titles,hashBase)?hashBase:(Object.hasOwn(titles,savedTab)?savedTab:'overview');

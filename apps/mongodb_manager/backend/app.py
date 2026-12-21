@@ -255,12 +255,28 @@ def create_app(data_dir=None):
         value["password"] = value["password"] or ""
         return public_profile(app.state.store.save("profiles", value, record_id))
 
+    def _require_non_admin_profile_policy(request: Request, body: Profile):
+        if not app.state.auth.enabled:
+            return
+        session = getattr(request.state, "session", None)
+        if session and session.get("role") == "admin":
+            return
+        if (body.tls_ca or "").strip():
+            raise HTTPException(403, "Chỉ Admin mới có quyền chỉ định đường dẫn chứng chỉ CA cục bộ trên máy chủ.")
+        for seed in body.seeds:
+            try:
+                public_endpoint(seed)
+            except ValueError:
+                raise HTTPException(403, "Chỉ Admin mới có quyền kết nối MongoDB tới địa chỉ nội bộ hoặc localhost.") from None
+
     @app.post("/api/profiles")
-    def add_profile(body: Profile):
+    def add_profile(body: Profile, request: Request):
+        _require_non_admin_profile_policy(request, body)
         return save_profile(body)
 
     @app.put("/api/profiles/{record_id}")
-    def edit_profile(record_id: str, body: Profile):
+    def edit_profile(record_id: str, body: Profile, request: Request):
+        _require_non_admin_profile_policy(request, body)
         return save_profile(body, record_id)
 
     def probe_value(body):
@@ -270,12 +286,14 @@ def create_app(data_dir=None):
         return discover(value)
 
     @app.post("/api/profiles/probe")
-    def probe_profile(body: ProfileProbe):
+    def probe_profile(body: ProfileProbe, request: Request):
+        _require_non_admin_profile_policy(request, body)
         value, status = probe_value(body)
         return {"profile": public_profile(value), "status": status}
 
     @app.post("/api/profiles/adopt")
-    def adopt_profile(body: ProfileAdopt):
+    def adopt_profile(body: ProfileAdopt, request: Request):
+        _require_non_admin_profile_policy(request, body)
         value, status = probe_value(body)
         value = dict(value)
         value["verified_at"] = status["checked_at"]

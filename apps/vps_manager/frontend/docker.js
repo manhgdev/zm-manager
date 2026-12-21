@@ -20,7 +20,7 @@ function formatBytes(bytes){
 }
 async function dockerPage(view,path,rev){
   const host=$('#hosts').value,savedTab=dockerTabs.get(host)||sessionStorage.getItem('vps-docker-tab:'+host);
-  view.innerHTML='<div class="loading"><span class="spinner"></span>'+escapeHTML(vt('Đang kiểm tra Docker…','Checking Docker…'))+'</div>';
+  if(view.dataset.sameView!=='1')view.innerHTML='<div class="loading"><span class="spinner"></span>'+escapeHTML(vt('Đang kiểm tra Docker…','Checking Docker…'))+'</div>';
   const state=await api(path+'/docker/status');
   if(rev!==revision)return;
   const containers=state.containers||[],hasRunning=containers.some(c=>c.State==='running');

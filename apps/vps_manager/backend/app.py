@@ -970,8 +970,12 @@ def register(app):
     def oci_accounts():
         return [oci_firewall.public_account(a) for a in app.state.store.all("oci-accounts")]
 
-    def save_oci(body, ident=None):
+    def save_oci(body, request: Request, ident=None):
         values = body.model_dump()
+        if values["auth"] == "instance_principal" and app.state.auth.enabled:
+            session = getattr(request.state, "session", None)
+            if not session or session.get("role") != "admin":
+                raise HTTPException(403, "Chỉ Admin mới có quyền dùng xác thực OCI Instance Principal của máy chủ.")
         values["private_key"] = body.private_key.get_secret_value().strip()
         values["passphrase"] = body.passphrase.get_secret_value()
         if ident:
@@ -987,12 +991,12 @@ def register(app):
         return oci_firewall.public_account(app.state.store.save("oci-accounts", values, ident))
 
     @app.post("/api/vps/oci/accounts", status_code=201)
-    def oci_add(body: OciAccount):
-        return save_oci(body)
+    def oci_add(body: OciAccount, request: Request):
+        return save_oci(body, request)
 
     @app.put("/api/vps/oci/accounts/{ident}")
-    def oci_edit(ident: str, body: OciAccount):
-        saved = save_oci(body, ident)
+    def oci_edit(ident: str, body: OciAccount, request: Request):
+        saved = save_oci(body, request, ident)
         app.state.store.delete("oci-cost-reports", ident)
         return saved
 
@@ -2127,10 +2131,18 @@ def register(app):
 
     sftp_transfers = sftp_service.TransferManager()
 
-    def sftp_machine(ident: str):
+    def sftp_machine(ident: str, request: Request):
+        is_admin = (not app.state.auth.enabled) or bool(
+            getattr(request.state, "session", None) and request.state.session.get("role") == "admin"
+        )
         if ident == "__local__":
+            if not is_admin:
+                raise HTTPException(403, "Chỉ Admin mới có quyền truy cập tệp cục bộ (local).")
             return {"id": "__local__", "name": "Local", "mode": "local"}
-        return record("machines", ident)
+        machine = record("machines", ident)
+        if machine.get("mode") == "local" and not is_admin:
+            raise HTTPException(403, "Chỉ Admin mới có quyền truy cập tệp cục bộ (local).")
+        return machine
 
     class SftpPathBody(BaseModel):
         path: str = Field(min_length=1, max_length=4096)
@@ -2192,65 +2204,65 @@ def register(app):
         target_dir: str = Field(min_length=1, max_length=4096)
 
     @app.get("/api/vps/machines/{ident}/sftp/list")
-    def sftp_list(ident: str, path: str = Query(default="", max_length=4096), show_hidden: bool = False, fallback: bool = False):
+    def sftp_list(ident: str, request: Request, path: str = Query(default="", max_length=4096), show_hidden: bool = False, fallback: bool = False):
         try:
-            return sftp_service.list_dir(sftp_machine(ident), path=path, show_hidden=show_hidden, fallback_parent=fallback, store=app.state.store)
+            return sftp_service.list_dir(sftp_machine(ident, request), path=path, show_hidden=show_hidden, fallback_parent=fallback, store=app.state.store)
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None
 
     @app.post("/api/vps/machines/{ident}/sftp/mkdir")
-    def sftp_mkdir(ident: str, body: SftpPathBody):
+    def sftp_mkdir(ident: str, body: SftpPathBody, request: Request):
         try:
-            return sftp_service.mkdir(sftp_machine(ident), body.path, store=app.state.store)
+            return sftp_service.mkdir(sftp_machine(ident, request), body.path, store=app.state.store)
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None
 
     @app.post("/api/vps/machines/{ident}/sftp/touch")
-    def sftp_touch(ident: str, body: SftpPathBody):
+    def sftp_touch(ident: str, body: SftpPathBody, request: Request):
         try:
-            return sftp_service.touch(sftp_machine(ident), body.path, store=app.state.store)
+            return sftp_service.touch(sftp_machine(ident, request), body.path, store=app.state.store)
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None
 
     @app.post("/api/vps/machines/{ident}/sftp/rename")
-    def sftp_rename(ident: str, body: SftpRenameBody):
+    def sftp_rename(ident: str, body: SftpRenameBody, request: Request):
         try:
-            return sftp_service.rename(sftp_machine(ident), body.old_path, body.new_path, store=app.state.store)
+            return sftp_service.rename(sftp_machine(ident, request), body.old_path, body.new_path, store=app.state.store)
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None
 
     @app.post("/api/vps/machines/{ident}/sftp/delete")
-    def sftp_delete(ident: str, body: SftpDeleteBody):
+    def sftp_delete(ident: str, body: SftpDeleteBody, request: Request):
         try:
-            return sftp_service.delete_paths(sftp_machine(ident), body.paths, store=app.state.store)
+            return sftp_service.delete_paths(sftp_machine(ident, request), body.paths, store=app.state.store)
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None
 
     @app.post("/api/vps/machines/{ident}/sftp/chmod")
-    def sftp_chmod(ident: str, body: SftpChmodBody):
+    def sftp_chmod(ident: str, body: SftpChmodBody, request: Request):
         try:
-            return sftp_service.chmod(sftp_machine(ident), body.path, body.mode, recursive=body.recursive, store=app.state.store)
+            return sftp_service.chmod(sftp_machine(ident, request), body.path, body.mode, recursive=body.recursive, store=app.state.store)
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None
 
     @app.get("/api/vps/machines/{ident}/sftp/file")
-    def sftp_read_file(ident: str, path: str = Query(min_length=1, max_length=4096)):
+    def sftp_read_file(ident: str, request: Request, path: str = Query(min_length=1, max_length=4096)):
         try:
-            return sftp_service.read_text_file(sftp_machine(ident), path, store=app.state.store)
+            return sftp_service.read_text_file(sftp_machine(ident, request), path, store=app.state.store)
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None
 
     @app.put("/api/vps/machines/{ident}/sftp/file")
-    def sftp_write_file(ident: str, body: SftpWriteFileBody):
+    def sftp_write_file(ident: str, body: SftpWriteFileBody, request: Request):
         try:
-            return sftp_service.write_text_file(sftp_machine(ident), body.path, body.content, store=app.state.store)
+            return sftp_service.write_text_file(sftp_machine(ident, request), body.path, body.content, store=app.state.store)
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None
 
     @app.get("/api/vps/machines/{ident}/sftp/download")
-    def sftp_download(ident: str, paths: list[str] = Query(min_length=1)):
+    def sftp_download(ident: str, request: Request, paths: list[str] = Query(min_length=1)):
         try:
-            filename, media_type, iterator = sftp_service.prepare_download(sftp_machine(ident), paths, store=app.state.store)
+            filename, media_type, iterator = sftp_service.prepare_download(sftp_machine(ident, request), paths, store=app.state.store)
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None
         safe_hdr = filename.replace('"', "")
@@ -2270,16 +2282,16 @@ def register(app):
     ):
         try:
             return await sftp_service.upload_from_request_stream(
-                sftp_machine(ident), path, filename, request, offset=offset, store=app.state.store
+                sftp_machine(ident, request), path, filename, request, offset=offset, store=app.state.store
             )
         except (OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(422, str(exc)) from None
 
     @app.post("/api/vps/sftp/transfer", status_code=202)
-    def sftp_transfer(body: SftpTransferBody):
+    def sftp_transfer(body: SftpTransferBody, request: Request):
         try:
-            src = sftp_machine(body.source_machine)
-            dst = sftp_machine(body.target_machine)
+            src = sftp_machine(body.source_machine, request)
+            dst = sftp_machine(body.target_machine, request)
             return sftp_transfers.start(
                 current_workspace_id(), src, dst, body.paths, body.target_dir, op=body.op, store=app.state.store
             )
@@ -2287,13 +2299,13 @@ def register(app):
             raise HTTPException(422, str(exc)) from None
 
     @app.post("/api/vps/sftp/transfer-multi", status_code=202)
-    def sftp_transfer_multi(body: SftpMultiTransferBody):
-        src = sftp_machine(body.source_machine)
+    def sftp_transfer_multi(body: SftpMultiTransferBody, request: Request):
+        src = sftp_machine(body.source_machine, request)
         ws_id = current_workspace_id()
         results = []
         for target_id in dict.fromkeys(body.target_machines):
             try:
-                dst = sftp_machine(target_id)
+                dst = sftp_machine(target_id, request)
                 job = sftp_transfers.start(
                     ws_id, src, dst, body.paths, body.target_dir, op="copy", store=app.state.store
                 )

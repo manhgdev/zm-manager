@@ -122,7 +122,8 @@ async function sftpPage(view,path,rev){
   if(rev!==revision)return;
   const byHost=(a,b)=>String(a.name||a.host||'').localeCompare(String(b.name||b.host||''),undefined,{numeric:true,sensitivity:'base'});
   servers.sort((a,b)=>(Number(Boolean(a.profile_id))-Number(Boolean(b.profile_id)))||byHost(a,b));
-  if(!servers.some(s=>s.id==='__local__'||s.mode==='local')){
+  const allowLocal=previewMode||(typeof currentAuth==='object'&&currentAuth&&(!currentAuth.enabled||currentAuth.role==='admin'));
+  if(allowLocal&&!servers.some(s=>s.id==='__local__'||s.mode==='local')){
     servers.unshift({id:'__local__',name:vt('Local (máy hiện tại)','Local (this machine)'),mode:'local',host:'localhost'});
   }
   const currentHost=$('#hosts')?.value||servers.find(s=>s.id!=='__local__')?.id||servers[0]?.id||'';

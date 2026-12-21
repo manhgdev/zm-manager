@@ -6,7 +6,7 @@ async function sysadminPage(view,path,rev){
     while(v>=1024&&i<u.length-1){v/=1024;i++;}
     return v.toFixed(v>=10||i===0?0:1)+' '+u[i];
   };
-  view.innerHTML='<div class="loading"><span class="spinner"></span> '+vt('Đang đọc User & Ổ đĩa từ VPS…','Loading users & storage…')+'</div>';
+  if(view.dataset.sameView!=='1')view.innerHTML='<div class="loading"><span class="spinner"></span> '+vt('Đang đọc User & Ổ đĩa từ VPS…','Loading users & storage…')+'</div>';
   let data;
   try{data=await api(path+'/sysadmin');}
   catch(err){if(rev===revision)view.innerHTML='<div class="callout error">'+escapeHTML(err.message)+'</div>';return;}
