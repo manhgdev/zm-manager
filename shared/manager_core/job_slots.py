@@ -104,7 +104,8 @@ class JobSlots:
 
     def _claim(self, meta, key, owner, reads, writes, job_id):
         def encode(keys):
-            return [f"{kind}:{value}" for kind, value in keys]
+            # Keys may carry more than two parts, e.g. ("app", machine_id, app_id) for per-app jobs.
+            return [":".join(str(part) for part in item) for item in keys]
         now = time.time()
         lease = dict(owner=owner, job=job_id, session=self.session, instance=self.instance,
                      reads=encode(reads), writes=encode(writes), expires=now + LEASE)

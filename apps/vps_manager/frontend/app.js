@@ -117,7 +117,7 @@ $('#popup').onsubmit=async e=>{
   $('#fields [role=alert]')?.remove();
   if(button){button.disabled=true;button.innerHTML='<span class="spinner"></span> '+escapeHTML(button.textContent.trim());}
   try{const res=await onConfirm(new FormData(e.target));if(res!==false)$('dialog').close();}
-  catch(err){let p=$('#fields [role=alert]');if(!p){p=document.createElement('p');p.setAttribute('role','alert');$('#fields').append(p);}p.textContent=err.message;}
+  catch(err){let p=$('#fields [role=alert]');if(!p){p=document.createElement('p');p.setAttribute('role','alert');p.className='callout error';p.style.margin='12px 0 0';$('#fields').append(p);}p.textContent='✗ '+vt('Không thực hiện được: ','Failed: ')+(err.message||err);p.scrollIntoView({block:'nearest',behavior:'smooth'});}
   finally{if(button){button.disabled=false;button.innerHTML=origHtml;}}
 };
 const titles={servers:'Máy chủ',git:'Git & SSH Key',overview:'Tổng quan VPS',software:'Software Center',docker:'Docker & Compose',deploy:'Deploy & Web Apps',firewall:'Firewall',terminal:'SSH Terminal',sftp:'SFTP',sysadmin:'User & Ổ đĩa',domains:'Nginx & tên miền',jobs:'Lịch sử tác vụ',integrations:'Google & Email',settings:'Cài đặt',users:'Người dùng'};

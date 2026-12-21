@@ -72,3 +72,28 @@ def test_two_runners_share_reservations_and_expire_dead_leases(monkeypatch):
     finally:
         a.close()
         b.close()
+
+
+def test_shared_lease_accepts_per_app_keys():
+    from types import SimpleNamespace
+
+    class Meta:
+        def __init__(self):
+            self.leases = []
+
+        def update_one(self, query, update, upsert=False):
+            if "$push" in update:
+                self.leases.append(update["$push"]["leases"])
+            return SimpleNamespace(matched_count=1)
+
+        def find_one(self, *args, **kwargs):
+            return {}
+
+    meta = Meta()
+    store = SimpleNamespace(mongo_coordination=lambda: meta, workspace_id="ws")
+    slots = JobSlots()
+    machine = dict(id="m1", mode="ssh", host="example.net")
+    slots.reserve("job", machine_keys(machine), {("app", "m1", "app-1")}, job_id="job", store=store)
+    slots.stop.set()
+    assert meta.leases[0]["writes"] == ["app:m1:app-1"]
+    assert sorted(meta.leases[0]["reads"]) == ["host:example.net", "machine:m1"]

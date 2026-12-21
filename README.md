@@ -46,6 +46,8 @@ With automatic sync enabled, switching storage copies only newer or missing reco
 
 Reopening **Deploy & Web Apps** or switching its tabs paints the last app list from the browser cache immediately, then refreshes live status over SSH in the background. The page re-renders only when the data changed, and it skips the update while a popup is open or an input has focus. VPS scan results are cached for 60 seconds, and a scan already in progress is reused instead of starting another one. **Refresh** clears both caches and loads fresh data.
 
+When MongoDB storage coordinates jobs, per-app reservations such as **Deploy / Update**, app control, and database container control are stored as shared leases like `app:<machine>:<app>`. If a popup action fails, its error appears in a red callout below the form.
+
 ## Performance & concurrency
 
 - Deploy & Web Apps jobs lock only their own app (or database container) and hold a shared read lock on the VPS, so jobs for different apps on the same VPS run in parallel. System-wide jobs (packages, firewall, hostname, Docker, Git) still lock the whole VPS.
