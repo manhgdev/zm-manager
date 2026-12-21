@@ -497,12 +497,24 @@ function fetchDeployDiscover(path, force = false) {
   return req;
 }
 
+function deployScroller(view) {
+  for (let el = view.parentElement; el && el !== document.body; el = el.parentElement) {
+    const oy = getComputedStyle(el).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight) return el;
+  }
+  return document.scrollingElement || document.documentElement;
+}
+
 async function deployPage(view, path, rev, freshApps = null) {
   const hostId = $('#hosts').value;
   const activeTab = deployTabs.get(hostId) || sessionStorage.getItem('vps-deploy-tab:' + hostId) || 'apps';
   // Stale-while-revalidate: paint cached apps instantly, refresh live status in the background.
   const cachedApps = freshApps || deployCachedApps(path);
-  if (!cachedApps) {
+  // Re-rendering the same tab (job finished, refresh, background update) keeps the current scroll position.
+  const scroller = deployScroller(view);
+  const sameView = view.dataset.deployView === path + '|' + activeTab && Boolean(view.querySelector('[data-dptab]'));
+  const keepTop = sameView ? scroller.scrollTop : null;
+  if (!cachedApps && !sameView) {
     view.innerHTML = `<div class="loading"><span class="spinner"></span> ${escapeHTML(vt('Đang tải danh sách ứng dụng…', 'Loading deployed apps…'))}</div>`;
   }
   let data = {apps: [], status_error: ''};
@@ -520,15 +532,21 @@ async function deployPage(view, path, rev, freshApps = null) {
     return;
   }
   if (rev !== revision) return;
+  view.dataset.deployView = path + '|' + activeTab;
+  if (keepTop !== null) {
+    view.style.minHeight = view.offsetHeight + 'px';
+    requestAnimationFrame(() => {
+      scroller.scrollTop = keepTop;
+      view.style.minHeight = '';
+    });
+  }
   if (cachedApps && !freshApps) {
     api(path + '/apps?refresh=true').then(res => {
       if (rev !== revision || !view.isConnected || $('dialog')?.open) return;
       const focused = document.activeElement;
       if (focused && view.contains(focused) && focused.matches('input, textarea, select')) return;
       if (JSON.stringify(res) === JSON.stringify(cachedApps)) return;
-      const scroller = view.closest('main') || document.scrollingElement;
-      const top = scroller?.scrollTop || 0;
-      deployPage(view, path, rev, res).then(() => { if (scroller) scroller.scrollTop = top; });
+      deployPage(view, path, rev, res);
     }).catch(() => {});
   }
 

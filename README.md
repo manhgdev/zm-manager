@@ -44,7 +44,7 @@ With automatic sync enabled, switching storage copies only newer or missing reco
 
 ## Deploy & Web Apps cache
 
-Reopening **Deploy & Web Apps** or switching its tabs paints the last app list from the browser cache immediately, then refreshes live status over SSH in the background. The page re-renders only when the data changed, and it skips the update while a popup is open or an input has focus. VPS scan results are cached for 60 seconds, and a scan already in progress is reused instead of starting another one. **Refresh** clears both caches and loads fresh data.
+Reopening **Deploy & Web Apps** or switching its tabs paints the last app list from the browser cache immediately, then refreshes live status over SSH in the background. The page re-renders only when the data changed, and it skips the update while a popup is open or an input has focus. VPS scan results are cached for 60 seconds, and a scan already in progress is reused instead of starting another one. **Refresh** clears both caches and loads fresh data. When the same tab re-renders, for example after a deploy job finishes, the old content stays on screen until the new data arrives, and the scroll position is kept.
 
 When MongoDB storage coordinates jobs, per-app reservations such as **Deploy / Update**, app control, and database container control are stored as shared leases like `app:<machine>:<app>`. If a popup action fails, its error appears in a red callout below the form.
 
