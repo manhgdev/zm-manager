@@ -8,6 +8,10 @@ A unified, self-hosted web control plane combining **MongoDB Manager** (`http://
 
 ---
 
+## Copy a MongoDB connection string
+
+In MongoDB Manager, open **Settings → Connection string → Copy with password**. The preview keeps `<PASSWORD>` masked. Only the copy action retrieves the saved profile password and URL-encodes it in the clipboard URI. Anonymous profiles copy without credentials. Treat the clipboard contents as a secret.
+
 ## Development on Mac and primary VPS
 
 When both installations share a MongoDB workspace, use the VPS for production. macOS skips automatic backup dispatch for MongoDB-backed workspaces by default. Manual actions still run on the machine where you submit them and can affect real VPS resources. Set `ZM_MANAGER_ROLE=dev` to disable scheduling explicitly, or `ZM_MANAGER_ROLE=primary` to enable it. Choose one primary scheduler.

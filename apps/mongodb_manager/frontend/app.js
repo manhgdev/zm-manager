@@ -870,6 +870,12 @@ async function render(){
   }
 }
 
+async function connectionForClipboard(template,profileId){
+  if(demo||!template.includes('<PASSWORD>'))return template;
+  const {password}=await api('/profiles/'+encodeURIComponent(profileId)+'/reveal-password',{method:'POST'});
+  if(!password)throw new Error(dataLabel('Hồ sơ chưa lưu mật khẩu. Hãy lưu mật khẩu rồi thử lại.','Save a password in the profile before copying.'));
+  return template.replace('<PASSWORD>',encodeURIComponent(password));
+}
 function modal(title,body,footer='',subtitle=''){
   $('#modal-content').innerHTML=`<div class="modal-header"><div><div class="eyebrow">${demo?uiText("CHẾ ĐỘ XEM THỬ"):'MONGODB MANAGER'}</div><h2>${title}</h2>${subtitle?`<p>${subtitle}</p>`:''}</div><button class="icon-button" data-act="modal-close" aria-label="${uiText("Đóng")}">×</button></div>${body}${footer?`<div class="modal-footer">${footer}</div>`:''}`;
   if(!$('#modal').open)$('#modal').showModal();
@@ -2003,7 +2009,37 @@ document.addEventListener('click',async event=>{
     if(act==='connection'){
       const p=profile();if(!p)return;
       const connection=`mongodb://${p.username?encodeURIComponent(p.username)+':<PASSWORD>@':''}${p.seeds.join(',')}/?authSource=${encodeURIComponent(p.auth_db)}${p.replica_set?'&replicaSet='+encodeURIComponent(p.replica_set):''}${p.tls?'&tls=true':''}`;
-      modal(uiText("Chuỗi kết nối ứng dụng"),`<div class="modal-body"><p>Thay <code>&lt;PASSWORD&gt;</code> ${uiText("bằng mật khẩu đã URL-encode. Chuỗi này không hiển thị mật khẩu đã lưu.")}</p><pre>${esc(connection)}</pre></div>`,button(uiText("Đóng"),'modal-close'));return;
+      const withPassword=!!p.username&&!demo;
+      const hint=withPassword
+        ?dataLabel('Mật khẩu được ẩn ở đây. Bản sao sẽ chứa mật khẩu đã lưu và được mã hóa URL.','The password is hidden here. The copy includes the URL-encoded saved password.')
+        :demo&&p.username?dataLabel('Bản xem thử chỉ sao chép chuỗi mẫu.','Preview copies the template only.'):'';
+      const label=withPassword?dataLabel('Sao chép kèm mật khẩu','Copy with password'):dataLabel('Sao chép','Copy');
+      modal(uiText("Chuỗi kết nối ứng dụng"),`<div class="modal-body">${hint?'<p>'+esc(hint)+'</p>':''}<pre data-connection>${esc(connection)}</pre><div id="form-error" role="status"></div></div>`,
+        button(uiText("Đóng"),'modal-close')+button(label,'connection-copy','copy','primary',`data-id="${esc(p.id)}"`));return;
+    }
+    if(act==='connection-copy'){
+      target.disabled=true;
+      const status=$('#modal #form-error');
+      status.textContent='';
+      const template=$('#modal [data-connection]').textContent;
+      const raw=await connectionForClipboard(template,target.dataset.id);
+      if(!target.isConnected||!$('#modal').open)return;
+      let ok=false;
+      try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(raw);ok=true;}}catch{}
+      if(!ok){
+        const copy=event=>{
+          if(!event.clipboardData)return;
+          event.clipboardData.setData('text/plain',raw);
+          event.preventDefault();
+          ok=true;
+        };
+        document.addEventListener('copy',copy);
+        try{ok=document.execCommand('copy')&&ok;}catch{ok=false;}
+        finally{document.removeEventListener('copy',copy);}
+      }
+      if(!ok)throw new Error(dataLabel('Không sao chép được. Kiểm tra quyền clipboard.','Copy failed. Check clipboard permissions.'));
+      status.textContent=dataLabel('Đã sao chép chuỗi kết nối.','Connection string copied.');
+      return;
     }
     if(act==='help'){
       modal(uiText("Bắt đầu sử dụng"),`<div class="modal-body"><ol class="step-list"><li><strong>${uiText("Kết nối MongoDB đang chạy")}</strong>${uiText("Thêm hồ sơ với seed, replica set và tài khoản có đủ quyền. Không cần SSH để xem cụm hoặc quản lý user.")}</li><li><strong>${uiText("Quản lý VPS")}</strong>${uiText("Thêm máy SSH bằng mật khẩu hoặc key/agent. Kiểm tra known_hosts và sudo -n trước; chạy Kiểm tra môi trường.")}</li><li><strong>${uiText("Cài một VPS mới")}</strong>${uiText("Cài package trước, sau đó tạo replica set một node. Setup thành công sẽ tạo hồ sơ kết nối tự động.")}</li><li><strong>${uiText("Theo dõi tác vụ")}</strong>${uiText("Xem trước đích, xác nhận rồi chạy. Mở Lịch sử tác vụ để xem tiến độ và kết quả.")}</li></ol><div class="section-title"></div><div class="callout neutral">${uiText("Web lắng nghe trên localhost. Nếu chạy trên VPS, dùng SSH tunnel:")}<br><code>ssh -L 8765:127.0.0.1:8765 user@vps</code></div></div>`,button(uiText("Đã hiểu"),'modal-close'));return;
