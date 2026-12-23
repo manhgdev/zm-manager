@@ -124,7 +124,23 @@ async function api(path, options={}) {
   if(verb!=='GET'&&!path.startsWith('/auth/')&&path!=='/plans'&&path!=='/machines/connection-test'&&!/^\/profiles\/[^/]+\/documents$/.test(path)){statusCache.clear();queryCache.clear();window.zmUiCache?.del('mongo:');}
   return data;
 }
-function toast(message,error=false){const el=document.createElement('div');el.className='toast'+(error?' error':'');el.textContent=message;$('#toasts').append(el);setTimeout(()=>el.remove(),5500);}
+function toast(message,error=false){
+  const dialog=$('#modal');
+  const el=document.createElement('div');
+  el.className='toast'+(error?' error':'');
+  el.textContent=message;
+  if(dialog.open){
+    dialog.querySelector('.modal-toast')?.remove();
+    el.classList.add('modal-toast');
+    el.setAttribute('role',error?'alert':'status');
+    $('#modal-content').append(el);
+    if(el.showPopover){
+      el.popover='manual';
+      el.showPopover();
+    }
+  }else $('#toasts').append(el);
+  setTimeout(()=>el.remove(),error?5500:2500);
+}
 function errorBox(message){return `<div class="callout error">${esc(message)}</div>`;}
 function empty(title,message,action='profile-new',label=uiText("Kết nối cụm MongoDB"),glyph='cluster'){return `<div class="empty"><span class="empty-icon">${icon(glyph)}</span><h2>${title}</h2><p>${message}</p>${action?button(label,action,'plus','primary'):''}</div>`;}
 const MONGO_NAV_STACK_KEY='mongo-nav-stack';
@@ -2038,7 +2054,7 @@ document.addEventListener('click',async event=>{
         finally{document.removeEventListener('copy',copy);}
       }
       if(!ok)throw new Error(dataLabel('Không sao chép được. Kiểm tra quyền clipboard.','Copy failed. Check clipboard permissions.'));
-      status.textContent=dataLabel('Đã sao chép chuỗi kết nối.','Connection string copied.');
+      toast(dataLabel('✓ Đã sao chép chuỗi kết nối','✓ Connection string copied'));
       return;
     }
     if(act==='help'){

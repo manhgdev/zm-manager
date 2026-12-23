@@ -424,3 +424,17 @@ input[type=search]{-webkit-appearance:none;appearance:none}
 
 
 
+
+.toast.modal-toast {
+  position: fixed;
+  inset: max(20px, env(safe-area-inset-top)) 0 auto;
+  margin: 0 auto;
+  width: fit-content;
+  max-width: calc(100vw - 32px);
+  border: 0;
+  z-index: 110;
+  pointer-events: none;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+}

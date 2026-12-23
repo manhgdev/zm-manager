@@ -10,7 +10,7 @@ A unified, self-hosted web control plane combining **MongoDB Manager** (`http://
 
 ## Copy a MongoDB connection string
 
-In MongoDB Manager, open **Settings → Connection string → Copy with password**. The preview keeps `<PASSWORD>` masked. Only the copy action retrieves the saved profile password and URL-encodes it in the clipboard URI. Anonymous profiles copy without credentials. Treat the clipboard contents as a secret.
+In MongoDB Manager, open **Settings → Connection string → Copy with password**. The preview keeps `<PASSWORD>` masked. Only the copy action retrieves the saved profile password and URL-encodes it in the clipboard URI. A short toast above the dialog confirms the copy without shifting the preview. Anonymous profiles copy without credentials. Treat the clipboard contents as a secret.
 
 ## Development on Mac and primary VPS
 
